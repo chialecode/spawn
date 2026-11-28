@@ -1,6 +1,6 @@
 # SPAWN 开发与贡献指南
 
-AI Agent 与程序员遵循同一套规则：开工前先读 [AGENTS.md](AGENTS.md)、[项目关键事实](docs/project-baseline.md) 与[开发流程](docs/dev-rules/development-workflow.md)。项目已完成 `M1`（旧记录 1）治理契约基线与 `M2`（旧记录 2）原生启动器、游戏数据清理及单机成就 Overlay 闭环，`M3` 单机修改器安全管家与每周发布也已合入（旧记录 7）；后续按 `M4` ~ `M6` 路线推进，进行中的工作见 Issues。
+AI Agent 与程序员遵循同一套规则：开工前先读 [AGENTS.md](AGENTS.md)、[项目关键事实](docs/project-baseline.md) 与[开发流程](docs/dev-rules/development-workflow.md)。项目已完成 `M1`（旧记录 1）治理契约基线与 `M2`（旧记录 2）原生启动器、游戏数据清理及单机成就 Overlay 闭环，`M3` 单机修改器安全管家与正式版构建更新链路也已合入（旧记录 7，每周工作流后续按 旧记录 77 收敛为只读 `Release Build Check`）；后续按 `M4` ~ `M6` 路线推进，进行中的工作见 Issues。
 
 ---
 

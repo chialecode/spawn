@@ -37,20 +37,19 @@ git log --format="%H | %s | %(trailers:key=Signed-off-by,valueonly)" origin/main
 - **Dependabot**（[`.github/dependabot.yml`](../../.github/dependabot.yml)）：版本更新 PR 在[每周维护](development-workflow.md#weekly)时处理，NuGet 兼容更新按低风险，主版本与 Actions 更新按高风险；安全修复随时尽快处理。
 - **低频调用**：优先单次 `gh api` / `gh pr view` 获取所需字段，不写高频轮询，遇 `403` / `429` 限流不暴力重试。
 
-## 4. 正式版每周发布流水线（`release.yml`）与发布开关
+## 4. 正式版每周构建校验流水线（`release.yml`）
 
 <a id="weekly-release"></a>
 
-依据 [ADR-0007](../decisions/0007-weekly-release-and-signed-in-app-update.md) §3.2（`D-30`），SPAWN 正式版（`spawn` 通道）通过 [`.github/workflows/release.yml`](../../.github/workflows/release.yml) 每周自动构建并在获得明确仓库开关授权后发布 GitHub Release：
+依据 [ADR-0007](../decisions/0007-weekly-release-and-signed-in-app-update.md) §3.2 与 [D-36](../decisions/confirmed-decisions.md#d-36)，SPAWN 正式版（`spawn` 通道）通过只读工作流 [`.github/workflows/release.yml`](../../.github/workflows/release.yml)（`Release Build Check`）每周一无条件执行完整校验、签名构建与隔离安装演练并留存 7 天产物，**不自动创建 GitHub Release 或打 `v*` 标签**：
 
-1. **严格触发与并发边界**：
-   - 仅允许 `schedule`（`0 0 * * 1`，每周一 00:00 UTC / 北京时间 08:00）与手动 `workflow_dispatch`（布尔输入 `publish`，默认 `false`，便于随时 dry-run 演练）触发；**严禁**配置 `push` 或 `pull_request` 触发。
-   - 顶层 `permissions: {}` 显式置空；顶层 `concurrency` 固定为 `group: release` 且 `cancel-in-progress: false`，避免正在构建或发布的正式版流程被并发运行打断。
-2. **四任务流水线与最小权限**：
-   - **`plan`（`ubuntu-24.04`，`contents: read`）**：拉取完整历史与标签（`fetch-depth: 0`、`persist-credentials: false`），执行 `python3 -B scripts/release.py --plan`；基于 `NEXT_BASE_VERSION` 主次版本线检索 `v<主>.<次>.*` 标签，无标签时首发取 `NEXT_BASE_VERSION`，否则统计上一标签以来 `main` 的 first-parent 提交数，为 `0` 则跳过本周发布，大于 `0` 则补丁号 `+1` 输出 `release=true` 与 `version`。
-   - **`check`（`windows-2025`，`contents: read`，`CI=true`）**：在 `release == 'true'` 时执行 `dotnet restore`、`dotnet build Spawn.sln -c Release`、带临时数据目录隔离及离线网络绊线（`http://127.0.0.1:9`）的全量 `dotnet test Spawn.sln -c Release --no-build`，并依次运行 `python -B scripts/test_release.py`、`python -B scripts/check_docs.py` 与 `git diff --check`。
-   - **`build`（`windows-2025`，`environment: release`，`contents: read`，`CI=true`）**：由 `scripts/package.py` 下载官方 NSIS `3.13`（`nsis-3.13.zip`）、核对钉扎的 SHA-256 后解压到工作区内 Git 忽略的 `.tools/nsis-3.13/`，不用 runner 预装的安装器编译器；将 `release` 环境 Secret `UPDATE_SIGNING_KEY_PEM` 写入 `RUNNER_TEMP` 随机临时文件（禁止回显、执行 `scripts/release.py --build --version <X>` 后在 `finally` 中强制删除；本机默认从仓库外 `%APPDATA%\spawn-release\update-signing.key` 读取且拒绝仓库目录内私钥），运行隔离 `spawn-test` 安装演练（`scripts/release.py --drill-install --version <X>`），并将 `dist/spawn/` 完整 8 件产物以 7 天留存期上传（`if-no-files-found: error`）。
-   - **`publish`（`ubuntu-24.04`，全文件唯一 `contents: write` 任务）**：仅在 `vars.RELEASE_PUBLISH == '1'` 且（定时触发或手动勾选 `inputs.publish == true`）时执行；下载产物后先完成 `sha256sum -c SHA256SUMS`、`VERSION.txt`（`channel=release` 与版本号匹配）校验及 `openssl dgst -sha256 -verify`（使用仓内 `release-keys/98ada0750903e1ab.pub.pem` 复核 `update-windows-x64.json.sig`），再以 `gh release create v<X> ... --draft --target <github.sha>` 创建草稿 Release（上传 6 个可下载资产 + `SHA256SUMS`，以 `notes.md` 生成发布说明），核验草稿全部 7 个资产非空存在后调用 `gh release edit v<X> --draft=false --latest` 转正为最新正式版。
-3. **发布开关与远端配置**：
-   - `release` 环境、签名 Secret（`UPDATE_SIGNING_KEY_PEM`）与发布开关（`RELEASE_PUBLISH=1`）的远端配置，以及本机私钥迁移到 `%APPDATA%\spawn-release\update-signing.key` 见 [#9](https://github.com/chialecode/spawn/issues/9)；移除或修改发布开关变量即可随时停止自动发布，不影响手动 dry-run 演练与 `check` / `build` 校验。
-   - Agent 不手动打 `v*` 标签、不手动调用 `gh release` 发布正式版；正式版只经本工作流发布。
+1. **严格触发、并发与只读边界**：
+   - 仅允许 `schedule`（`0 0 * * 1`，每周一 00:00 UTC / 北京时间 08:00）与无参数手动 `workflow_dispatch:`（无 `inputs` / 无 `publish` 开关）触发；**严禁**配置 `push`、`pull_request` 或 `pull_request_target` 触发。
+   - 顶层 `permissions: {}` 显式置空；全部作业仅持 `permissions: { contents: read }`，全文件零 `contents: write` 权限；顶层 `concurrency` 固定为 `group: release-build-check` 且 `cancel-in-progress: false`，避免正在运行的每周校验被打断。
+2. **三任务只读流水线（全部守卫 `refs/heads/main`）**：
+   - **`plan`（`ubuntu-24.04`，`if: github.ref == 'refs/heads/main'`，`contents: read`）**：拉取完整历史与标签（`fetch-depth: 0`、`persist-credentials: false`），执行 `python3 -B scripts/release.py --plan` 计算本次校验版本号。
+   - **`check`（`windows-2025`，`needs: plan`，`if: github.ref == 'refs/heads/main'`，`contents: read`，`CI=true`）**：每周一无条件运行（不以 `needs.plan.outputs.release == 'true'` 跳过），执行 `dotnet restore`、`dotnet build Spawn.sln -c Release`、带临时数据目录隔离及离线网络绊线（`http://127.0.0.1:9`）的全量 `dotnet test Spawn.sln -c Release --no-build`，并依次运行 `python -B scripts/test_release.py`、`python -B scripts/test_package.py`、`python -B scripts/check_docs.py` 与 `git diff --check`。
+   - **`build`（`windows-2025`，`needs: [plan, check]`，`if: github.ref == 'refs/heads/main'`，`environment: release`，`contents: read`，`CI=true`）**：由 `scripts/package.py --fetch-nsis` 下载官方 NSIS `3.13`（`nsis-3.13.zip`）、核对钉扎的 SHA-256 后解压到工作区内 Git 忽略的 `.tools/nsis-3.13/`，不用 runner 预装的安装器编译器；将 `release` 环境 Secret `UPDATE_SIGNING_KEY_PEM` 仅在签名步骤写入 `RUNNER_TEMP` 随机临时文件（禁止回显、执行 `scripts/release.py --build --version <X>` 后在 `finally` 中强制删除；本机默认从仓库外 `%APPDATA%\spawn-release\update-signing.key` 读取且拒绝仓库目录内私钥），运行隔离 `spawn-test` 安装演练（`scripts/release.py --drill-install --version <X>`），复核 `dist/spawn/` 完整 8 件产物并以 `actions/upload-artifact` 留存 7 天（`retention-days: 7`、`if-no-files-found: error`、`overwrite: true`）。工作流内不含 `publish` 作业、`actions/download-artifact`、`gh release` 或 `vars.RELEASE_PUBLISH`。
+3. **远端配置与手动发布边界**：
+   - `release` 环境与签名 Secret（`UPDATE_SIGNING_KEY_PEM`）的远端配置，以及本机私钥存放于 `%APPDATA%\spawn-release\update-signing.key` 见 [#9](https://github.com/chialecode/spawn/issues/9)；远端 `RELEASE_PUBLISH` 变量已移除，不再经 CI 自动发布 GitHub Release。
+   - 本机手动构建与签名工具（`scripts/release.py`）保持完好；对外正式版发布须由用户在具体动作上明确授权后手动执行，Agent 不擅自打 `v*` 标签或调用 `gh release` 发布正式版。

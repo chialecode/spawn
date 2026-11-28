@@ -44,8 +44,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "SPAWN 开发者与 AI Agent 工作入口：开始工作、issue 与小 PR 流程要点、按变更触发阅读与工程安全红线",
-      "reviewed": "2026-11-27",
-      "basis": "#71：增补 PR 审核前先从 PR 分支更新本机开发版供用户实测规则"
+      "reviewed": "2026-11-29",
+      "basis": "#77 / D-36：同步正式版每周工作流收敛为只读 Release Build Check（保留 7 天产物留存、不自动发布）"
     },
     {
       "path": "CLAUDE.md",
@@ -62,8 +62,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "SPAWN 开发环境要求、最小交付闭环、DCO 分支规范与验证门禁指南",
-      "reviewed": "2026-11-24",
-      "basis": "D-34：开发流程统一为 issue 驱动"
+      "reviewed": "2026-11-29",
+      "basis": "#77 / D-36：同步 M3 正式版构建更新链路与只读 Release Build Check 口径"
     },
     {
       "path": "DESIGN.md",
@@ -178,27 +178,27 @@
       "kind": "decision",
       "status": "active",
       "owner": "维护者",
-      "scope": "ADR-0007：正式版每周发布流水线、BCL ECDSA P-256 签名应用内更新、自包含打包与开发版逐提交重装",
-      "reviewed": "2026-11-24",
-      "basis": "D-34：开发流程统一为 issue 驱动"
+      "scope": "ADR-0007：正式版只读每周构建校验流水线（Release Build Check）、BCL ECDSA P-256 签名应用内更新、自包含打包与开发版自动重装",
+      "reviewed": "2026-11-29",
+      "basis": "#77 / D-36：每周工作流调整为只读 Release Build Check，保留 7 天产物留存并移除 publish 作业与自动发布"
     },
     {
       "path": "docs/decisions/README.md",
       "kind": "index",
       "status": "active",
       "owner": "维护者",
-      "scope": "架构决策记录（ADR-0001~0006）、已确认决策与工程事项台账总索引",
-      "reviewed": "2026-11-24",
-      "basis": "D-34：开发流程统一为 issue 驱动"
+      "scope": "架构决策记录（ADR-0001~0007）、已确认决策与工程事项台账总索引",
+      "reviewed": "2026-11-29",
+      "basis": "#77 / D-36：更新决策范围至 D-36 并同步 ADR-0007 修订摘要"
     },
     {
       "path": "docs/decisions/confirmed-decisions.md",
       "kind": "decision",
       "status": "active",
       "owner": "维护者",
-      "scope": "已确认决策总表 D-01～D-35 与可逆工程默认值 A-01～A-06",
-      "reviewed": "2026-11-27",
-      "basis": "#71：更新 D-34/D-35（静默重装不触碰开始菜单快捷方式、PR 审核前预装开发版）"
+      "scope": "已确认决策总表 D-01～D-36 与可逆工程默认值 A-01～A-06",
+      "reviewed": "2026-11-29",
+      "basis": "#77：新增 D-36 并标注修订 D-30（每周发布工作流收敛为只读 Release Build Check，保留 7 天产物留存）"
     },
     {
       "path": "docs/decisions/open-questions.md",
@@ -206,8 +206,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "上游事项台账：OSS-01～OSS-07 上游适配与合规事项，原 LOOP-* 与用户事项的去向",
-      "reviewed": "2026-11-24",
-      "basis": "D-34：开发流程统一为 issue 驱动"
+      "reviewed": "2026-11-29",
+      "basis": "#77 / D-36：标注 ACT-010 自动发布开关已取消，#9 仅保留 release 环境与签名 Secret 配置"
     },
     {
       "path": "docs/delivery/m3-stage-cases.json",
@@ -215,8 +215,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "M3 阶段验收用例集（M3-A-00~22 自动化、M3-M-01~03 人工体验）",
-      "reviewed": "2026-11-24",
-      "basis": "D-34：开发流程统一为 issue 驱动",
+      "reviewed": "2026-11-29",
+      "basis": "#77 / D-36：更新 M3-A-21 与 M3-M-03 为只读 Release Build Check 三任务契约",
       "retireAfter": "M3"
     },
     {
@@ -323,9 +323,9 @@
       "kind": "rule",
       "status": "active",
       "owner": "维护者",
-      "scope": "Git 与远端：分支与提交、PR 与合并、规则集与仓库设置镜像、正式版发布流水线",
-      "reviewed": "2026-11-26",
-      "basis": "#36：同步 repository-quality NSIS 只编译检查与 actions/cache@* 白名单"
+      "scope": "Git 与远端：分支与提交、PR 与合并、规则集与仓库设置镜像、正式版每周构建校验流水线",
+      "reviewed": "2026-11-29",
+      "basis": "#77 / D-36：同步 release.yml 为只读 Release Build Check（三任务无条件运行、7 天产物留存、无 publish 作业）"
     },
     {
       "path": "docs/dev-rules/local-files-and-references.md",
@@ -341,9 +341,9 @@
       "kind": "rule",
       "status": "active",
       "owner": "维护者",
-      "scope": "两级质量门禁设计（check_docs.py / quick_gate.py / Stage Gate + IAT 与每周发布工作流审计）与测试前台静音规范",
-      "reviewed": "2026-11-27",
-      "basis": "#71：同步隔离快捷方式演练边界与 PR 审前开发版安装时机"
+      "scope": "两级质量门禁设计（check_docs.py / quick_gate.py / Stage Gate + IAT 与每周构建校验工作流审计）与测试前台静音规范",
+      "reviewed": "2026-11-29",
+      "basis": "#77 / D-36：同步 ReleaseWorkflowGateTests 校验红线至只读 Release Build Check 三任务契约"
     },
     {
       "path": "docs/dev-rules/repo-map.md",
@@ -360,8 +360,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "SPAWN M1~M6 里程碑演进路线图与 AC-* 阶段准出验收门槛定义（含 AC-12b）",
-      "reviewed": "2026-11-24",
-      "basis": "D-34：开发流程统一为 issue 驱动"
+      "reviewed": "2026-11-29",
+      "basis": "#77 / D-36：同步 M3 准出标准与 AC-25 为只读每周构建校验工作流契约"
     },
     {
       "path": "docs/engineering/technology-selection.md",
@@ -378,8 +378,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "SPAWN 全仓自有 Markdown 与受管 JSON 文档唯一权威注册表",
-      "reviewed": "2026-11-27",
-      "basis": "#71、#39：同步受影响治理与流程文档及 data-and-security.md / spawn-launcher.md 审查日期与基线说明"
+      "reviewed": "2026-11-29",
+      "basis": "#77 / D-36：同步 release.yml 只读每周构建校验相关全部受管文档的审查日期、范围与基线说明"
     },
     {
       "path": "docs/governance/documentation-policy.md",
@@ -468,8 +468,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "SPAWN 结构化功能需求（REQ-SPW/PRG/ACH/WFL/NEX/SEC）与非功能需求（NFR）正本",
-      "reviewed": "2026-11-22",
-      "basis": "M3 v1.1：新增 NFR-09 正式版可信分发与签名自动更新"
+      "reviewed": "2026-11-29",
+      "basis": "#77 / D-36：同步 NFR-09 为只读每周构建校验流水线（Release Build Check）与用户授权手动发布"
     },
     {
       "path": "docs/research/01-ui-architecture-and-blueprint.md",

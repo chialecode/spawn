@@ -3,8 +3,10 @@
 - **状态**：Accepted
 - **日期**：2026-11-22
 - **维护角色**：维护者
-- **关联决策与需求**：`D-15`、`D-23`、`D-30` ~ `D-33`；`NFR-05`、`NFR-06`、`NFR-07`、`NFR-09`、`REQ-SEC-01`；验收 `AC-25`
-- **后续修订**：2026-11-24 安装器改为 NSIS（[D-35](confirmed-decisions.md#d-35)）。下文否决 NSIS 的“与 Inno 同类无收益”与发布工作流下载 Inno Setup 的做法不再适用；应用内更新的静默参数改为 `/S /RELAUNCH`，其余更新链路（签名清单、校验链、安装时机、重启契约）不变
+- **关联决策与需求**：`D-15`、`D-23`、`D-30` ~ `D-33`、`D-36`；`NFR-05`、`NFR-06`、`NFR-07`、`NFR-09`、`REQ-SEC-01`；验收 `AC-25`
+- **后续修订**：
+  - 2026-11-24 安装器改为 NSIS（[D-35](confirmed-decisions.md#d-35)）。下文否决 NSIS 的“与 Inno 同类无收益”与发布工作流下载 Inno Setup 的做法不再适用；应用内更新的静默参数改为 `/S /RELAUNCH`，其余更新链路（签名清单、校验链、安装时机、重启契约）不变。
+  - 2026-11-29 每周工作流由自动发布收敛为只读构建校验（[D-36](confirmed-decisions.md#d-36)，[#77](https://github.com/chialecode/spawn/issues/77)）：`.github/workflows/release.yml` 更名为 `Release Build Check`（并发组 `release-build-check`），移除 `publish` 作业、`workflow_dispatch` 的 `publish` 输入、`vars.RELEASE_PUBLISH` 与全部 `contents: write` 权限；`plan` → `check` → `build` 三任务均守卫 `refs/heads/main` 且每周一无条件执行，`build` 保留 7 天 `actions/upload-artifact` 产物留存；本机 `scripts/release.py` 打包签名与正式版签名应用内更新链路保持不变。
 - **部分替代**：[上游事项台账](open-questions.md) `LOOP-05` 中“`M6` 收官阶段补齐 Ed25519 离线公钥验签在线更新引擎”的承接阶段与签名算法；`%ProgramFiles%\spawn\Overlay\` 自签名证书部署见 [#27](https://github.com/chialecode/spawn/issues/27)
 
 ---
@@ -38,19 +40,17 @@
 
 | 通道 | 构建方式 | 如何更新 |
 | :--- | :--- | :--- |
-| 正式版 `spawn` | GitHub Actions 每周构建，**自包含** `win-x64`，剥离全部 `*.pdb`（另出符号包） | 应用内每 24 小时检查一次，ECDSA 验签 + SHA-256 校验后静默安装并恢复窗口/托盘状态 |
+| 正式版 `spawn` | GitHub Actions 每周构建校验（`Release Build Check`，留存 7 天产物）+ 本机 `scripts/release.py` 手动构建/发布，**自包含** `win-x64`，剥离全部 `*.pdb`（另出符号包） | 应用内每 24 小时检查一次，ECDSA 验签 + SHA-256 校验后静默安装并恢复窗口/托盘状态 |
 | 开发版 `spawn-dev` | 本机 `package.py --install-dev`，依赖框架发布，保留托管 `*.pdb`，剥离原生 `*.pdb` | **永不自查更新**；Agent 每次合并进 `main` 后自动重装（`D-34`，原为每次本地提交后，`D-32`） |
 | 测试身份 `spawn-test` / `spawn-dev-test` | 仅自动化演练 | 不更新 |
 
-### 3.2 每周发布流水线（`D-30`）
+### 3.2 每周构建校验流水线（`D-36`，修订原 `D-30`）
 
-- **触发**：`schedule: "0 0 * * 1"`（北京时间每周一 08:00）+ 手动 `workflow_dispatch`（输入 `publish` 默认 `false`）；**绝不**由 `push` / `pull_request` 触发。
-- **仅限 `main`**：`plan` 任务带 `if: github.ref == 'refs/heads/main'`（`check` / `build` / `publish` 随之跳过），`publish` 的 `if` 再显式前置 `github.ref == 'refs/heads/main' &&`；GitHub `release` 环境的 Deployment branches and tags 设为 Selected branches 且只允许 `main`（[#9](https://github.com/chialecode/spawn/issues/9)），从其它分支手动触发既不会构建也无法取用签名私钥。由 `ReleaseWorkflowGateTests` 断言。
-- **是否构建**：`plan` 任务计算自上一个 `v<主>.<次>.*` 标签以来 `main` 的 first-parent 提交数（每个 Squash 合入的 PR 对应一个），为 `0` 则本周跳过；首次发布没有标签，直接构建。
-- **版本号**：版本线取 `NEXT_BASE_VERSION` 的 `主.次`，新版本为已有最高补丁号 `+1`，首个版本为 `NEXT_BASE_VERSION` 本身；开发版为 `<下一正式版本>-dev.<UTC 时间戳>`。
-- **任务链**：`plan`（ubuntu，只读）→ `check`（windows-2025，等价 `quick_gate`：构建、全量测试、`check_docs`、`git diff --check`）→ `build`（windows-2025，`environment: release`，自包含打包、签名更新清单、隔离安装演练、上传 7 天构建产物）→ `publish`（ubuntu，**唯一**拥有 `contents: write` 的任务）。
-- **发布开关**：`publish` 仅在 `main` 分支、`vars.RELEASE_PUBLISH == '1'` 且（定时触发或手动输入 `publish=true`）时运行。该仓库变量即用户一次性给出的长期发布授权（[#9](https://github.com/chialecode/spawn/issues/9)），关闭变量即可随时停发。
-- **发布步骤**：`sha256sum -c SHA256SUMS` → 核对 `VERSION.txt` 通道与版本 → `openssl` 以仓库内公钥（`release-keys/98ada0750903e1ab.pub.pem`）复核清单签名 → `gh release create v<版本> --draft` 上传全部文件 → 逐项核对资产齐全 → 转为正式版并标记 `--latest`。
+- **触发**：`schedule: "0 0 * * 1"`（北京时间每周一 08:00）+ 无参数手动 `workflow_dispatch:`（无 `inputs` / 无 `publish` 开关）；**绝不**由 `push` / `pull_request` / `pull_request_target` 触发。
+- **仅限 `main` 且无条件每周运行**：`plan`、`check`、`build` 三任务均显式带 `if: github.ref == 'refs/heads/main'`，移除原 `needs.plan.outputs.release == 'true'` 跳过门禁，确保每周一即使无新提交也完整验证工具链、测试与签名打包链路；GitHub `release` 环境的 Deployment branches and tags 设为 Selected branches 且只允许 `main`（[#9](https://github.com/chialecode/spawn/issues/9)），从其它分支手动触发既不会构建也无法取用签名私钥。由 `ReleaseWorkflowGateTests` 断言。
+- **版本号**：`plan` 任务运行 `python3 -B scripts/release.py --plan` 计算版本号：版本线取 `NEXT_BASE_VERSION` 的 `主.次`，新版本为已有最高 `v<主>.<次>.*` 补丁号 `+1`，尚无标签时为 `NEXT_BASE_VERSION` 本身；开发版为 `<下一正式版本>-dev.<UTC 时间戳>`。
+- **三任务只读链**：`plan`（`ubuntu-24.04`，`contents: read`）→ `check`（`windows-2025`，`contents: read`，等价 `quick_gate`：构建、全量测试、`test_release.py`、`test_package.py`、`check_docs.py`、`git diff --check`）→ `build`（`windows-2025`，`environment: release`，`contents: read`，钉扎 NSIS `3.13` 自包含打包、签名更新清单、隔离 `spawn-test` 安装演练、包完整性复核、以 `actions/upload-artifact` 上传留存 7 天的 8 件构建产物）。顶层 `permissions: {}`，并发组为 `release-build-check`（`cancel-in-progress: false`）。
+- **无自动发布边界**：工作流移除 `publish` 作业、`actions/download-artifact`、`gh release`、`vars.RELEASE_PUBLISH` 与任何 `contents: write` 权限；清单验签与 `SHA256SUMS` 校验在 `scripts/release.py --build` 内闭环完成。对外正式版发布需由用户对具体动作授权后经本机工具手动完成。
 - **供应链**：所有 `uses:` 以 40 位提交 SHA 钉扎并遵守 7 天冷却；顶层 `permissions: {}`；签名私钥本机存放于仓库外 `%APPDATA%\spawn-release\update-signing.key`（PKCS#8 PEM，发布脚本拒绝读取仓库目录内的私钥），CI 仅存在于 `release` 环境 Secret `UPDATE_SIGNING_KEY_PEM`，在 `build` 任务内写入 `RUNNER_TEMP` 临时文件并在 `finally` 中删除，严禁回显。
 
 ### 3.3 签名应用内更新（`D-31`）
@@ -78,6 +78,6 @@ Agent 每次本地 `git commit` 或 `git commit --amend` 成功后，立即执�
 
 ## 4. 后果
 
-- **正向**：新电脑装完即用；安装包不再携带 `82MB` 调试符号；正式版每周有改动才发、无改动不发，发布可随时由仓库变量停止；更新链条全程验签且零新增依赖。
+- **正向**：新电脑装完即用；安装包不再携带 `82MB` 调试符号；每周一无条件只读构建校验持续暴露工具链与打包退化并留存 7 天产物，同时彻底消除 CI 写仓库与误发 Release 风险；更新链条全程验签且零新增依赖。
 - **代价**：正式版安装包因自带运行时变大（Worker 再带一份运行时，依赖 LZMA2 固实压缩去重，实际体积由 `M3-W10` 实测记录）；签名私钥丢失将导致已安装正式版无法再自动更新，需用户离线备份（[#10](https://github.com/chialecode/spawn/issues/10)）。
 - **未覆盖**：差分更新包、正式版 Authenticode 签名（`Q-001` 默认不采购）、`%ProgramFiles%` Overlay 自签名证书部署（仍属 `LOOP-05`）。

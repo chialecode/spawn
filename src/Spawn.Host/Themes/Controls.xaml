@@ -1103,4 +1103,105 @@
         <Setter Property="IsIndeterminate" Value="True" />
     </Style>
 
+    <!-- 17. Row button that stays in layout but only shows on row hover or keyboard focus (#84: one persistent button per row).
+         Only works inside a ListBoxItem; give the host ListBox KeyboardNavigation.TabNavigation="Continue" so Tab reaches every row's buttons. -->
+    <Style x:Key="HoverRevealRowButtonStyle" TargetType="Button" BasedOn="{StaticResource SecondaryCapsuleButtonStyle}">
+        <Setter Property="Opacity" Value="0" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                <Setter Property="Opacity" Value="1" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                <Setter Property="Opacity" Value="1" />
+            </DataTrigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter Property="Opacity" Value="1" />
+                <!-- The base capsule style has no focus visual; mark which revealed button has keyboard focus. -->
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- 16. "高级选项" disclosure (#84): settings pages show common options first; the rest sit in a collapsed expander. -->
+    <Style x:Key="AdvancedOptionsExpanderStyle" TargetType="Expander">
+        <Setter Property="Header" Value="高级选项" />
+        <Setter Property="IsExpanded" Value="False" />
+        <Setter Property="Margin" Value="0,4,0,0" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Expander">
+                    <StackPanel>
+                        <ToggleButton x:Name="HeaderToggle"
+                                      Content="{TemplateBinding Header}"
+                                      IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                      AutomationProperties.Name="{TemplateBinding Header}"
+                                      HorizontalAlignment="Left"
+                                      Cursor="Hand"
+                                      FocusVisualStyle="{x:Null}">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Border x:Name="Bd"
+                                            Background="Transparent"
+                                            CornerRadius="8"
+                                            BorderThickness="1"
+                                            BorderBrush="Transparent"
+                                            Padding="6,10,10,10"
+                                            Margin="-6,0,0,0">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path x:Name="Chevron"
+                                                  Data="M 0,0 L 4,4 L 0,8"
+                                                  Width="8"
+                                                  Height="8"
+                                                  Stroke="{DynamicResource SecondaryTextBrush}"
+                                                  StrokeThickness="1.6"
+                                                  StrokeStartLineCap="Round"
+                                                  StrokeEndLineCap="Round"
+                                                  VerticalAlignment="Center"
+                                                  RenderTransformOrigin="0.5,0.5"
+                                                  Margin="2,0,10,0">
+                                                <Path.RenderTransform>
+                                                    <RotateTransform x:Name="ChevronRotate" Angle="0" />
+                                                </Path.RenderTransform>
+                                            </Path>
+                                            <TextBlock x:Name="Label"
+                                                       Text="{TemplateBinding Content}"
+                                                       FontSize="{StaticResource FontSizeBody}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource SecondaryTextBrush}"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter TargetName="Chevron" Property="RenderTransform">
+                                                <Setter.Value>
+                                                    <RotateTransform Angle="90" />
+                                                </Setter.Value>
+                                            </Setter>
+                                            <Setter TargetName="Label" Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
+                                        </Trigger>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ItemHoverBrush}" />
+                                            <Setter TargetName="Label" Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
+                                        </Trigger>
+                                        <Trigger Property="IsKeyboardFocused" Value="True">
+                                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+                        <ContentPresenter x:Name="ExpandSite" Visibility="Collapsed" />
+                    </StackPanel>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsExpanded" Value="True">
+                            <Setter TargetName="ExpandSite" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
 </ResourceDictionary>

@@ -188,7 +188,11 @@ public sealed partial class SaveSnapshotRowViewModel : ObservableObject
     public SaveSnapshotTriggerKind TriggerKind => Snapshot.TriggerKind;
 
     public IReadOnlyList<SaveBranchTipPillViewModel> BranchTipPills { get; }
-    public bool HasBranchTipPills => BranchTipPills.Count > 0;
+
+    /// <summary>只有一条路线时不显示路线名（#84）：标签、标题后缀都只是重复「主路线」。</summary>
+    public bool ShowBranchNames { get; }
+
+    public bool HasBranchTipPills => ShowBranchNames && BranchTipPills.Count > 0;
 
     [ObservableProperty]
     private bool _isSelected;
@@ -203,7 +207,9 @@ public sealed partial class SaveSnapshotRowViewModel : ObservableObject
 
     public string DisplayTitle => !string.IsNullOrWhiteSpace(Note)
         ? Note!.Trim()
-        : $"{UiFormatters.FormatSaveTriggerLabel(TriggerKind)} · {BranchDisplayName}";
+        : ShowBranchNames
+            ? $"{UiFormatters.FormatSaveTriggerLabel(TriggerKind)} · {BranchDisplayName}"
+            : UiFormatters.FormatSaveTriggerLabel(TriggerKind);
 
     public string TriggerLabel => UiFormatters.FormatSaveTriggerLabel(TriggerKind);
 
@@ -239,7 +245,15 @@ public sealed partial class SaveSnapshotRowViewModel : ObservableObject
 
     public string PlaytimeText => UiFormatters.FormatDurationHms(Snapshot.PlaytimeActiveSeconds);
 
+    public string PlaytimeShortText => UiFormatters.FormatPlaytimeShort(Snapshot.PlaytimeActiveSeconds);
+
+    /// <summary>默认显示：什么时候备份的、当时玩了多久（「已玩 41 小时」）。</summary>
     public string MetaLineText => string.Create(
+        CultureInfo.InvariantCulture,
+        $"{TimestampText} · 已玩 {PlaytimeShortText}");
+
+    /// <summary>技术细节：再加上大小与文件数（含注册表项）。</summary>
+    public string MetaLineTechnicalText => string.Create(
         CultureInfo.InvariantCulture,
         $"{TimestampText} · {SizeText} · {FileCountText} · 已玩 {PlaytimeText}");
 
@@ -248,9 +262,11 @@ public sealed partial class SaveSnapshotRowViewModel : ObservableObject
     public SaveSnapshotRowViewModel(
         SaveGraphRowLayout graphLayout,
         string? activeBranchName,
-        IReadOnlyDictionary<string, string> branchColorByName)
+        IReadOnlyDictionary<string, string> branchColorByName,
+        bool showBranchNames = true)
     {
         GraphLayout = graphLayout ?? throw new ArgumentNullException(nameof(graphLayout));
+        ShowBranchNames = showBranchNames;
         _isPinned = graphLayout.IsPinned;
         _note = graphLayout.Node.Snapshot.Note;
 
@@ -422,7 +438,8 @@ public sealed partial class SaveSidebarGameItemViewModel : ObservableObject
                     : string.Create(CultureInfo.InvariantCulture, $"{SnapshotCount} 个备份");
             }
 
-            return IsWatching ? "自动备份中" : "未备份";
+            // No pill for "never backed up": the subtitle already says so (#84, no duplicated status).
+            return IsWatching ? "自动备份中" : string.Empty;
         }
     }
 
@@ -436,9 +453,11 @@ public sealed partial class SaveSidebarGameItemViewModel : ObservableObject
             }
 
             string timePart = LastSnapshotAtUtc.HasValue
-                ? LastSnapshotAtUtc.Value.ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.InvariantCulture)
-                : "刚刚";
-            return $"{SaveBranchItemViewModel.FormatBranchDisplayName(ActiveBranchName)} · {timePart}";
+                ? $"上次备份 {UiFormatters.FormatRelativeTime(LastSnapshotAtUtc.Value)}"
+                : "上次备份 刚刚";
+            return string.Equals(ActiveBranchName, "main", StringComparison.OrdinalIgnoreCase)
+                ? timePart
+                : $"{SaveBranchItemViewModel.FormatBranchDisplayName(ActiveBranchName)} · {timePart}";
         }
     }
 
@@ -515,6 +534,37 @@ public sealed partial class ManagedSaveGameOverviewItemViewModel : ObservableObj
     public string LastSnapshotText => Overview.LastSnapshotAtUtc.HasValue
         ? $"最近备份 {Overview.LastSnapshotAtUtc.Value.ToLocalTime():yyyy-MM-dd HH:mm}"
         : "还没有备份";
+
+    /// <summary>
+    /// Row status for players (#84): when the last backup happened, plus cloud state only if cloud sync is set up.
+    /// A sync conflict is already shown by the row's 「⚠ 进度不同」 pill and amber 「同步」 button, so it is not repeated here.
+    /// </summary>
+    public string PlayerStatusText
+    {
+        get
+        {
+            string backup = Overview.LastSnapshotAtUtc.HasValue
+                ? $"上次备份 {UiFormatters.FormatRelativeTime(Overview.LastSnapshotAtUtc.Value)}"
+                : "还没有备份";
+            if (!HasCloudEndpoint || HasCloudConflict)
+            {
+                return backup;
+            }
+
+            return Overview.LastSyncedAtUtc.HasValue
+                ? $"{backup} · 云同步 {UiFormatters.FormatRelativeTime(Overview.LastSyncedAtUtc.Value)}"
+                : $"{backup} · 等待云同步";
+        }
+    }
+
+    /// <summary>Unplayed games have nothing to back up yet; only played games count toward "还没有备份" warnings.</summary>
+    public bool HasBeenPlayed => Game?.HasEverPlayed ?? true;
+
+    /// <summary>Amber "还没有备份": played at least once and never backed up.</summary>
+    public bool HasNeverBackedUp => SnapshotCount == 0 && HasBeenPlayed;
+
+    /// <summary>The route pill only matters when the player switched away from the main route.</summary>
+    public bool IsOnSideRoute => !string.Equals(ActiveBranchName, "main", StringComparison.OrdinalIgnoreCase);
 
     public string CloudStatusText => HasCloudConflict
         ? "两台电脑的进度不同"

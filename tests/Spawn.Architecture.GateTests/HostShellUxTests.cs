@@ -1199,6 +1199,69 @@ public sealed class HostShellUxTests
     }
 
     [Fact]
+    public async Task MissingInstallFolder_UnpluggedDriveIsNotPairedOrBannered_AndStaleFlagIsRecheckedOnLaunch()
+    {
+        await using var env = await TestShellHarness.CreateAsync();
+        char? freeLetter = "ZYXWVUTSRQPONMLKJIHGFED".Cast<char?>().FirstOrDefault(c => !Directory.Exists($"{c}:\\"));
+        Assert.True(freeLetter.HasValue, "Test needs one unused drive letter.");
+
+        string copyDir = env.CreateFakeGameDirectory("Hades", "Hades.exe");
+        await env.SeedGameAsync(new GameRecord
+        {
+            GameId = "game-hades-usb",
+            Title = "Hades",
+            InstallDir = $"{freeLetter}:\\Games\\Hades",
+            ExecutableRelPath = "Hades.exe",
+            SteamAppId = 1145360,
+            TotalActiveSec = 600,
+        });
+        await env.SeedGameAsync(new GameRecord
+        {
+            GameId = "game-hades-ssd",
+            Title = "Hades",
+            InstallDir = copyDir,
+            ExecutableRelPath = "Hades.exe",
+            SteamAppId = 1145360,
+        });
+        string comebackDir = Path.Combine(env.TempRoot, "games", "Comeback");
+        await env.SeedGameAsync(new GameRecord
+        {
+            GameId = "game-comeback",
+            Title = "Comeback",
+            InstallDir = comebackDir,
+            ExecutableRelPath = "Comeback.exe",
+        });
+
+        await env.MainVm.InitializeAsync();
+        await env.MainVm.MissingInstallRefreshTask;
+
+        // An unplugged drive: flagged on the game, but never paired with the other install and no banner.
+        GameListItemViewModel usbVm = env.MainVm.AllGames.Single(g => g.GameId == "game-hades-usb");
+        Assert.True(usbVm.IsInstallMissing);
+        Assert.True(usbVm.IsInstallDriveMissing);
+        Assert.False(usbVm.HasRelocatedCopy);
+        Assert.Equal("硬盘未连接", usbVm.SidebarRightTag);
+        Assert.Contains("硬盘没有连接", usbVm.MissingInstallHeadline, StringComparison.Ordinal);
+
+        // A folder that vanished from a connected drive raises the banner.
+        GameListItemViewModel comebackVm = env.MainVm.AllGames.Single(g => g.GameId == "game-comeback");
+        Assert.True(comebackVm.IsInstallMissing);
+        Assert.False(comebackVm.IsInstallDriveMissing);
+        Assert.Equal(1, env.MainVm.MissingInstallGameCount);
+        Assert.Equal(0, env.MainVm.RelocatedMissingGameCount);
+
+        // The folder comes back (moved back in Explorer): launching re-checks instead of trusting the stale flag.
+        env.CreateFakeGameDirectory("Comeback", "Comeback.exe");
+        await env.MainVm.LaunchOrStopSpecificGameCommand.ExecuteAsync(comebackVm);
+        await env.MainVm.MissingInstallRefreshTask;
+
+        Assert.NotNull(env.Launch.GetActiveSession("game-comeback"));
+        Assert.False(comebackVm.IsInstallMissing);
+        Assert.Equal(0, env.MainVm.MissingInstallGameCount);
+        Assert.False(env.MainVm.ShowMissingGamesBanner);
+    }
+
+    [Fact]
     public async Task RelocateMissingGame_UsesPickedFolderAfterConfirmation_AndRefusesFolderOwnedByAnotherGame()
     {
         await using var env = await TestShellHarness.CreateAsync();

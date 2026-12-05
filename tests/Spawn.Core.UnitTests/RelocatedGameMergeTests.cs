@@ -87,15 +87,36 @@ public sealed class RelocatedGameMergeTests
         Assert.False(differentResult.Succeeded);
         Assert.Contains("不是同一款游戏", differentResult.FailureReason, StringComparison.Ordinal);
 
-        // 3. A copy that already has its own history is not silently dropped.
+        // 3. A copy that already has its own history is not silently dropped: finished play time, a session that never
+        //    completed (still running or crashed, so no totals yet), or trainers.
         string playedDir = sandbox.CreateSubDirectory("new_library", "Played");
         await File.WriteAllBytesAsync(Path.Combine(playedDir, "HollowTrail.exe"), new byte[4096]);
         GameRecord played = await SeedRecordAsync(sandbox, "Hollow Trail", playedDir, "HollowTrail.exe", steamAppId: 111);
         await SeedPlaytimeAsync(sandbox, played.GameId, activeSec: 60);
         GameRelocationMergeResult playedResult = await library.MergeRelocatedDuplicateAsync(missing.GameId, played.GameId);
         Assert.False(playedResult.Succeeded);
+        Assert.Contains("新位置那条", playedResult.FailureReason, StringComparison.Ordinal);
         Assert.Contains("游玩记录", playedResult.FailureReason, StringComparison.Ordinal);
         await sandbox.Database.DeleteGameAsync(played.GameId);
+
+        GameRecord openSession = await SeedRecordAsync(sandbox, "Hollow Trail", playedDir, "HollowTrail.exe", steamAppId: 111);
+        await sandbox.Database.InsertPlaySessionAsync(new PlaySessionRecord
+        {
+            SessionId = SpawnId.NewUlid(),
+            GameId = openSession.GameId,
+            StartedUtc = DateTimeOffset.UtcNow.AddMinutes(-5),
+        });
+        GameRelocationMergeResult openSessionResult = await library.MergeRelocatedDuplicateAsync(missing.GameId, openSession.GameId);
+        Assert.False(openSessionResult.Succeeded);
+        Assert.Contains("游玩记录", openSessionResult.FailureReason, StringComparison.Ordinal);
+        await sandbox.Database.DeleteGameAsync(openSession.GameId);
+
+        GameRecord withTrainer = await SeedRecordAsync(sandbox, "Hollow Trail", playedDir, "HollowTrail.exe", steamAppId: 111);
+        await SeedTrainerAsync(sandbox, withTrainer.GameId);
+        GameRelocationMergeResult trainerResult = await library.MergeRelocatedDuplicateAsync(missing.GameId, withTrainer.GameId);
+        Assert.False(trainerResult.Succeeded);
+        Assert.Contains("修改器", trainerResult.FailureReason, StringComparison.Ordinal);
+        await sandbox.Database.DeleteGameAsync(withTrainer.GameId);
 
         // 4. The new folder must still hold the game's executable.
         string emptyDir = sandbox.CreateSubDirectory("new_library", "Empty");
@@ -127,17 +148,67 @@ public sealed class RelocatedGameMergeTests
     }
 
     [Fact]
+    public async Task MergeRelocatedDuplicate_MovedPatchedGame_MergesAndKeepsPatchBackupWithOriginal()
+    {
+        await using var sandbox = new TestSandbox();
+        await sandbox.Database.InitializeAsync();
+        using var guard = new AntiCheatGuardService(residualProcessProbe: static () => []);
+        var library = CreateLibrary(sandbox, guard);
+
+        // The original had the offline achievement patch installed by SPAWN (backup row is keyed to its GameId).
+        var original = new GameRecord
+        {
+            GameId = SpawnId.NewUlid(),
+            Title = "Copper Valley",
+            InstallDir = Path.Combine(sandbox.RootDirectory, "old_library", "Copper Valley"),
+            ExecutableRelPath = "CopperValley.exe",
+            SteamAppId = 2024,
+            AchievementCaptureMode = AchievementCaptureMode.GbeForkActivated,
+        };
+        await sandbox.Database.UpsertGameAsync(original);
+        await SeedPlaytimeAsync(sandbox, original.GameId, activeSec: 900);
+        await sandbox.Database.SetEnablerStateAsync(original.GameId, hasEnablerDeployed: true, originalApiDllSha256: new string('d', 64), backupDllPath: "steam_api64.dll.spawn_vanilla_bak");
+
+        // The patch files moved with the folder, so the re-imported copy also looks patched, but owns no backup row.
+        string movedDir = sandbox.CreateSubDirectory("new_library", "Copper Valley");
+        await WriteSteamGameAsync(movedDir, "CopperValley.exe", steamAppId: 2024);
+        GameRecord copy = await SeedRecordAsync(sandbox, "Copper Valley", movedDir, "CopperValley.exe", steamAppId: 2024);
+        await sandbox.Database.UpsertGameAsync(copy with { AchievementCaptureMode = AchievementCaptureMode.GbeForkActivated });
+
+        GameRelocationMergeResult result = await library.MergeRelocatedDuplicateAsync(original.GameId, copy.GameId);
+
+        Assert.True(result.Succeeded, result.FailureReason);
+        Assert.Equal(original.GameId, result.Game!.GameId);
+        Assert.Equal(Path.TrimEndingDirectorySeparator(movedDir), result.Game.InstallDir, ignoreCase: true);
+        Assert.Equal(900, result.Game.TotalActiveSec);
+        Assert.NotNull(await sandbox.Database.GetEnablerBackupAsync(original.GameId));
+        Assert.Null(await library.GetGameByIdAsync(copy.GameId));
+    }
+
+    [Fact]
     public void RelocatedGameMatcher_PrefersStoreIds_FallsBackToTitleAndExe_AndRejectsAmbiguousCopies()
     {
         GameRecord missing = Record("missing", "Night Harbor", @"D:\Old\NightHarbor", @"bin\NightHarbor.exe", steamAppId: 42);
 
-        // Steam AppID decides when both sides have one, whatever the folder or title looks like.
-        Assert.True(RelocatedGameMatcher.IsSameGame(missing, Record("a", "Night Harbor GOTY", @"E:\New\NH", "Launcher.exe", steamAppId: 42)));
+        // Matching Steam AppIDs pair the records when the title or the executable also agrees (titles get re-cleaned
+        // between scans, the executable rarely moves) ...
+        Assert.True(RelocatedGameMatcher.IsSameGame(missing, Record("a", "Night Harbor GOTY", @"E:\New\NH", @"bin\NightHarbor.exe", steamAppId: 42)));
+        Assert.True(RelocatedGameMatcher.IsSameGame(missing, Record("a2", "night harbor", @"E:\New\NH", "Launcher.exe", steamAppId: 42)));
+        // ... but an id alone never does, and different ids never pair.
+        Assert.False(RelocatedGameMatcher.IsSameGame(missing, Record("a3", "Harbor Lights", @"E:\New\HL", "Launcher.exe", steamAppId: 42)));
         Assert.False(RelocatedGameMatcher.IsSameGame(missing, Record("b", "Night Harbor", @"E:\New\NightHarbor", @"bin\NightHarbor.exe", steamAppId: 43)));
 
-        // GOG id decides next.
+        // Spacewar's placeholder AppID 480 identifies nothing: two different games sharing it never pair, and the
+        // same game still pairs through title + executable.
+        GameRecord alpha = Record("alpha", "Alpha Quest", @"D:\Old\Collection\Alpha", "Alpha.exe", steamAppId: 480);
+        Assert.False(RelocatedGameMatcher.IsSameGame(alpha, Record("beta", "Beta Racer", @"D:\Old\Collection\Beta", "Beta.exe", steamAppId: 480)));
+        Assert.True(RelocatedGameMatcher.IsSameGame(alpha, Record("alpha-2", "Alpha Quest", @"E:\Alpha", "Alpha.exe", steamAppId: 480)));
+        Assert.True(RelocatedGameMatcher.IsSameGame(alpha, Record("alpha-3", "Alpha Quest", @"E:\Alpha", "Alpha.exe", steamAppId: 7000)));
+
+        // GOG id next, with the same title-or-executable cross-check.
         GameRecord gogMissing = Record("gog-missing", "Lantern", @"D:\Old\Lantern", "Lantern.exe", gogGameId: "1207");
-        Assert.True(RelocatedGameMatcher.IsSameGame(gogMissing, Record("c", "Lantern (Deluxe)", @"E:\Lantern", "Game.exe", gogGameId: "1207")));
+        Assert.True(RelocatedGameMatcher.IsSameGame(gogMissing, Record("c", "Lantern (Deluxe)", @"E:\Lantern", "Lantern.exe", gogGameId: "1207")));
+        Assert.False(RelocatedGameMatcher.IsSameGame(gogMissing, Record("c2", "Ember Tide", @"E:\Ember", "Ember.exe", gogGameId: "1207")));
         Assert.False(RelocatedGameMatcher.IsSameGame(gogMissing, Record("d", "Lantern", @"E:\Lantern", "Lantern.exe", gogGameId: "9999")));
 
         // Without shared store ids, title and the executable inside the folder must both match.

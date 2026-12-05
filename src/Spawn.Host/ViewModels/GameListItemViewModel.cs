@@ -71,6 +71,15 @@ public sealed partial class GameListItemViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(MissingInstallDetailText))]
     private bool _isInstallMissing;
 
+    /// <summary>
+    /// The drive (or network share) the install folder lives on is not connected at all, as opposed to the folder
+    /// itself having been moved or deleted. Such games are never paired with a copy elsewhere.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SidebarRightTag))]
+    [NotifyPropertyChangedFor(nameof(MissingInstallHeadline))]
+    private bool _isInstallDriveMissing;
+
     /// <summary>The same game imported again from another folder, when exactly one such record exists.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasRelocatedCopy))]
@@ -84,12 +93,16 @@ public sealed partial class GameListItemViewModel : ObservableObject
         ? string.Empty
         : HasRelocatedCopy
             ? "找不到游戏文件，但在新位置找到了同一款游戏"
-            : "找不到游戏文件：原来的文件夹不在了，可能被移动、改名、删除，或所在的硬盘没有连接";
+            : IsInstallDriveMissing
+                ? "找不到游戏文件：它所在的硬盘没有连接，连上后会自动恢复"
+                : "找不到游戏文件：原来的文件夹不在了，可能被移动、改名或删除";
 
     public string MissingInstallDetailText => !IsInstallMissing
         ? string.Empty
         : HasRelocatedCopy
-            ? $"原来的位置：{Record.InstallDir}\n新的位置：{RelocatedCopy!.Record.InstallDir}"
+            ? string.Equals(Title, RelocatedCopy!.Title, StringComparison.Ordinal)
+                ? $"原来的位置：{Record.InstallDir}\n新的位置：{RelocatedCopy.Record.InstallDir}"
+                : $"原来的位置：{Record.InstallDir}\n新的位置：{RelocatedCopy.Record.InstallDir}（游戏库里显示为《{RelocatedCopy.Title}》）"
             : $"原来的位置：{Record.InstallDir}";
 
     public string GameId => Record.GameId;
@@ -181,7 +194,11 @@ public sealed partial class GameListItemViewModel : ObservableObject
 
     public bool HasEverPlayed => Record.TotalPlaytimeSec > 0 || Record.LastPlayedUtc.HasValue || IsRunning;
 
-    public string SidebarRightTag => IsRunning ? "运行中" : IsInstallMissing ? "找不到文件" : PlatformShortLabel;
+    public string SidebarRightTag => IsRunning
+        ? "运行中"
+        : IsInstallMissing
+            ? IsInstallDriveMissing ? "硬盘未连接" : "找不到文件"
+            : PlatformShortLabel;
 
     public double CompletionPercent => TotalAchievements <= 0
         ? 0.0

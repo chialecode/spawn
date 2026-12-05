@@ -76,6 +76,10 @@ public partial class MainWindow : Window
         _viewModel.EditGamePropertiesHandler = ShowGamePropertiesDialog;
         _viewModel.FolderPickerHandler = ShowFolderPicker;
 
+        // Coming back to the window after plugging a drive in or moving a folder in Explorer refreshes the
+        // "找不到文件" state without a restart (#96).
+        Activated += (_, _) => _viewModel.RecheckInstallFolders();
+
         _placementSaveDebounceTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
         {
             Interval = TimeSpan.FromMilliseconds(400),
@@ -1072,7 +1076,8 @@ public partial class MainWindow : Window
             Multiselect = false,
         };
 
-        if (!string.IsNullOrWhiteSpace(request.InitialDirectory) && Directory.Exists(request.InitialDirectory))
+        // The view model already resolved an existing folder off the UI thread.
+        if (!string.IsNullOrWhiteSpace(request.InitialDirectory))
         {
             dialog.InitialDirectory = request.InitialDirectory;
         }

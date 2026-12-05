@@ -646,7 +646,7 @@ public sealed class GameLibraryService : IGameLibraryService
         if (copyHistory is not null)
         {
             return GameRelocationMergeResult.Fail(
-                $"新位置的《{copy.Title}》已经有自己的{copyHistory}，为免丢失没有自动合并。可以先把不需要的那一条从游戏库移除。");
+                $"新位置那条《{copy.Title}》已经有自己的{copyHistory}，为免丢失没有自动合并。");
         }
 
         string targetInstallDir = copy.InstallDir;
@@ -662,12 +662,38 @@ public sealed class GameLibraryService : IGameLibraryService
             return GameRelocationMergeResult.Fail($"去掉重复的《{copy.Title}》失败，没有合并。");
         }
 
-        GameRecord? relocated = await RelocateGameDirectoryAsync(missing.GameId, targetInstallDir, cancellationToken)
-            .ConfigureAwait(false);
+        GameRecord? relocated;
+        try
+        {
+            relocated = await RelocateGameDirectoryAsync(missing.GameId, targetInstallDir, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            if (_logger.IsEnabled(LogLevel.Warning))
+            {
+                _logger.LogWarning(ex, "Relocating {GameId} to {TargetDir} failed while merging a moved duplicate.", missing.GameId, targetInstallDir);
+            }
+
+            relocated = null;
+        }
+
         if (relocated is null)
         {
             // Keep the game playable from its new folder: bring the duplicate back as a fresh import.
-            GameRecord? restored = await ImportGameAsync(targetInstallDir, cancellationToken).ConfigureAwait(false);
+            GameRecord? restored = null;
+            try
+            {
+                restored = await ImportGameAsync(targetInstallDir, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                if (_logger.IsEnabled(LogLevel.Warning))
+                {
+                    _logger.LogWarning(ex, "Re-importing {TargetDir} after a failed merge also failed.", targetInstallDir);
+                }
+            }
+
             return GameRelocationMergeResult.Fail(restored is not null
                 ? $"没能把《{missing.Title}》改到新位置，已恢复新位置的那条记录。"
                 : $"没能把《{missing.Title}》改到新位置，请在设置里重新扫描新位置所在的游戏文件夹。");
@@ -686,13 +712,20 @@ public sealed class GameLibraryService : IGameLibraryService
     }
 
     /// <summary>
-    /// Names the player-visible history a game record owns (play time, save backups, trainers, offline achievement
-    /// patch), or <see langword="null"/> when it has none and can be removed without losing anything.
+    /// Names the player-visible history a game record owns (play sessions, save backups, trainers, an offline
+    /// achievement patch SPAWN installed for this record), or <see langword="null"/> when it has none and can be removed
+    /// without losing anything.
     /// </summary>
+    /// <remarks>
+    /// The patch counts only through this record's own backup row: a patched game that was moved carries its patch
+    /// files (and so a patched capture mode) to the new folder, but the backup row still belongs to the original record.
+    /// </remarks>
     private async Task<string?> DescribeOwnHistoryAsync(GameRecord game, CancellationToken cancellationToken)
     {
         var kinds = new List<string>(4);
-        if (game.TotalPlaytimeSec > 0 || game.LastPlayedUtc.HasValue)
+        if (game.TotalPlaytimeSec > 0
+            || game.LastPlayedUtc.HasValue
+            || (await _database.GetPlaySessionsByGameAsync(game.GameId, limit: 1, cancellationToken: cancellationToken).ConfigureAwait(false)).Count > 0)
         {
             kinds.Add("游玩记录");
         }
@@ -712,8 +745,7 @@ public sealed class GameLibraryService : IGameLibraryService
             kinds.Add("修改器");
         }
 
-        if (game.AchievementCaptureMode == AchievementCaptureMode.GbeForkActivated
-            || await _database.GetEnablerBackupAsync(game.GameId, cancellationToken).ConfigureAwait(false) is not null)
+        if (await _database.GetEnablerBackupAsync(game.GameId, cancellationToken).ConfigureAwait(false) is not null)
         {
             kinds.Add("离线成就补丁");
         }

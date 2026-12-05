@@ -38,27 +38,42 @@ public static class RelocatedGameMatcher
     }
 
     /// <summary>
-    /// Store ids decide when both records carry one (Steam AppID first, then GOG id); otherwise the title and the
-    /// main executable's path inside the game folder must both match.
+    /// Steam emulators fall back to Spacewar's AppID for games without a real one, so it identifies nothing.
+    /// </summary>
+    private const int PlaceholderSteamAppId = 480;
+
+    /// <summary>
+    /// When both records carry a real store id (Steam AppID first, then GOG id) the ids must agree, and the title or
+    /// the main executable's path inside the game folder must agree too, so a wrong or shared id alone never pairs two
+    /// different games. Without shared store ids the title and the executable path must both match.
     /// </summary>
     public static bool IsSameGame(GameRecord a, GameRecord b)
     {
         ArgumentNullException.ThrowIfNull(a);
         ArgumentNullException.ThrowIfNull(b);
 
-        if (a.SteamAppId is int steamA && b.SteamAppId is int steamB)
+        bool sameTitle = string.Equals(a.Title.Trim(), b.Title.Trim(), StringComparison.OrdinalIgnoreCase);
+        bool sameExe = string.Equals(
+            NormalizeRelativePath(a.ExecutableRelPath),
+            NormalizeRelativePath(b.ExecutableRelPath),
+            StringComparison.OrdinalIgnoreCase);
+
+        if (RealSteamAppId(a) is int steamA && RealSteamAppId(b) is int steamB)
         {
-            return steamA == steamB;
+            return steamA == steamB && (sameTitle || sameExe);
         }
 
         if (!string.IsNullOrWhiteSpace(a.GogGameId) && !string.IsNullOrWhiteSpace(b.GogGameId))
         {
-            return string.Equals(a.GogGameId.Trim(), b.GogGameId.Trim(), StringComparison.OrdinalIgnoreCase);
+            return string.Equals(a.GogGameId.Trim(), b.GogGameId.Trim(), StringComparison.OrdinalIgnoreCase)
+                && (sameTitle || sameExe);
         }
 
-        return string.Equals(a.Title.Trim(), b.Title.Trim(), StringComparison.OrdinalIgnoreCase)
-            && string.Equals(NormalizeRelativePath(a.ExecutableRelPath), NormalizeRelativePath(b.ExecutableRelPath), StringComparison.OrdinalIgnoreCase);
+        return sameTitle && sameExe;
     }
+
+    private static int? RealSteamAppId(GameRecord record) =>
+        record.SteamAppId is int id && id > 0 && id != PlaceholderSteamAppId ? id : null;
 
     private static string NormalizeRelativePath(string? path) =>
         (path ?? string.Empty).Trim().Replace('/', '\\').TrimStart('.', '\\');

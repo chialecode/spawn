@@ -384,7 +384,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _unimportedLocalGamesHintText = string.Empty;
 
-    // Games whose install folder disappeared, e.g. after the player moved their library (#96).
+    // Games whose install folder disappeared, e.g. after the player moved their library (#96). Counts games on a
+    // connected drive only: a drive that is simply unplugged is flagged per game but does not raise the banner.
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowMissingGamesBanner))]
     [NotifyPropertyChangedFor(nameof(MissingGamesBannerText))]
@@ -402,6 +403,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     private HashSet<string> _lastMissingGameIds = new(StringComparer.OrdinalIgnoreCase);
     private int _missingInstallRefreshVersion;
+    private long _lastInstallFolderRecheckTicks;
+
+    // Games whose record is being merged or relocated right now; launching them meanwhile is refused.
+    private readonly HashSet<string> _libraryEditBusyGameIds = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// The latest background check of game install folders, started by every library reload. Exposed so callers
@@ -432,19 +437,19 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             {
                 return string.Create(
                     CultureInfo.InvariantCulture,
-                    $"有 {missing} 款游戏换了位置：原来的文件夹找不到了，但在新位置找到了同一款游戏。合并后，原来的游玩记录、存档备份和修改器都会保留。");
+                    $"有 {missing} 款游戏换了位置，合并后游玩记录和存档备份都会保留");
             }
 
             if (relocated > 0)
             {
                 return string.Create(
                     CultureInfo.InvariantCulture,
-                    $"有 {missing} 款游戏找不到文件（文件夹被移动、删除，或硬盘没有连接），其中 {relocated} 款在新位置找到了同一款游戏，可以直接合并。");
+                    $"有 {missing} 款游戏找不到文件，其中 {relocated} 款在新位置找到了，可以合并");
             }
 
             return string.Create(
                 CultureInfo.InvariantCulture,
-                $"有 {missing} 款游戏找不到文件（文件夹被移动、删除，或硬盘没有连接）。可以在游戏页重新指定位置，或从游戏库移除。");
+                $"有 {missing} 款游戏找不到文件，可以重新指定位置或从游戏库移除");
         }
     }
 
@@ -729,6 +734,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         && !IsSelectedGameLaunchBlockedByMissingFiles
         && PrimaryLaunchButtonPhase is GameLaunchButtonPhase.Idle or GameLaunchButtonPhase.Running;
 
+    // Folder state is re-checked whenever the window is activated or a missing game is selected, so a drive that comes
+    // back re-enables the button without a restart.
     private bool IsSelectedGameLaunchBlockedByMissingFiles =>
         SelectedGame is { IsInstallMissing: true } game
         && PrimaryLaunchButtonPhase == GameLaunchButtonPhase.Idle
@@ -1155,6 +1162,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         if (oldValue is not null)
         {
             oldValue.IsSelected = false;
+        }
+
+        if (newValue is { IsInstallMissing: true } && !_isApplyingInternalSelection)
+        {
+            RecheckInstallFolders();
         }
 
         bool gameIdChanged = !string.Equals(oldValue?.GameId, newValue?.GameId, StringComparison.OrdinalIgnoreCase);
@@ -2199,10 +2211,29 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (_libraryEditBusyGameIds.Contains(targetGameId))
+        {
+            ShowStatusBanner($"正在更新《{game.Title}》的位置，请稍候再启动", isError: true);
+            return;
+        }
+
         if (game.IsInstallMissing)
         {
-            ShowStatusBanner($"找不到《{game.Title}》的游戏文件，先把它合并到新位置或重新指定位置", isError: true);
-            return;
+            // The flag may be stale (drive plugged back in, folder moved back): look again before refusing.
+            string installDir = game.Record.InstallDir;
+            bool folderBack = await Task.Run(() => !string.IsNullOrWhiteSpace(installDir) && Directory.Exists(installDir))
+                .ConfigureAwait(true);
+            if (!folderBack)
+            {
+                ShowStatusBanner($"找不到《{game.Title}》的游戏文件，先把它合并到新位置或重新指定位置", isError: true);
+                return;
+            }
+
+            game.IsInstallMissing = false;
+            game.IsInstallDriveMissing = false;
+            game.RelocatedCopy = null;
+            MissingInstallRefreshTask = RefreshMissingInstallStateAsync();
+            NotifyPrimaryLaunchButtonProperties();
         }
 
         if (GuardPhase == AntiCheatGuardPhase.CooldownLocked)
@@ -2811,7 +2842,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         const int maxListed = 8;
-        string titles = string.Join("\n", pairs.Take(maxListed).Select(static p => $"• 《{p.Missing.Title}》"));
+        string titles = string.Join("\n", pairs.Take(maxListed).Select(static p => $"• {DescribeMergePair(p.Missing, p.Copy)}"));
         if (pairs.Count > maxListed)
         {
             titles += string.Create(CultureInfo.InvariantCulture, $"\n… 共 {pairs.Count} 款");
@@ -2891,9 +2922,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
+        // Walking up an unreachable network path can stall, so find the starting folder off the UI thread.
+        string originalDir = game.Record.InstallDir;
+        string? initialDir = await Task.Run(() => FindNearestExistingDirectory(originalDir)).ConfigureAwait(true);
         string? picked = FolderPickerHandler(new ShellFolderPickerRequest(
             Title: $"选择《{game.Title}》现在所在的文件夹",
-            InitialDirectory: FindNearestExistingDirectory(game.Record.InstallDir)));
+            InitialDirectory: initialDir));
         if (string.IsNullOrWhiteSpace(picked))
         {
             return;
@@ -2951,6 +2985,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         string title = game.Title;
         IsBusyWorking = true;
+        _libraryEditBusyGameIds.Add(game.GameId);
         try
         {
             GameRecord? relocated = await _libraryService.RelocateGameDirectoryAsync(game.GameId, target).ConfigureAwait(true);
@@ -2972,6 +3007,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         finally
         {
+            _libraryEditBusyGameIds.Remove(game.GameId);
             IsBusyWorking = false;
         }
     }
@@ -2991,7 +3027,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         bool confirmed = ConfirmAction(new ShellConfirmPrompt(
             Title: $"把《{game.Title}》合并到新位置？",
-            Message: $"原来的位置找不到了：\n{game.Record.InstallDir}\n\n新的位置：\n{copy.Record.InstallDir}\n\n"
+            Message: $"原来的位置找不到了：\n{game.Record.InstallDir}\n\n新的位置：\n{copy.Record.InstallDir}{DescribeCopyTitleSuffix(game, copy)}\n\n"
                      + $"合并后，《{game.Title}》原来的游玩记录、存档备份和修改器会接到新位置上，游戏库里只留一条。"
                      + "新位置那条重复的记录会被去掉；游戏文件不会被移动或删除。",
             ConfirmLabel: "合并",
@@ -3023,7 +3059,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     private async Task<GameRelocationMergeResult> MergeRelocatedPairCoreAsync(GameListItemViewModel game, GameListItemViewModel copy)
     {
+        // Removing the duplicate raises a library event whose reload can run before this method resumes; move the
+        // library selection onto the record being kept first so that reload cannot clear it.
+        if (SelectedGame is not null && string.Equals(SelectedGame.GameId, copy.GameId, StringComparison.OrdinalIgnoreCase))
+        {
+            Interlocked.Increment(ref _userSelectionVersion);
+            SelectedGame = game;
+        }
+
         GameRelocationMergeResult result;
+        _libraryEditBusyGameIds.Add(game.GameId);
+        _libraryEditBusyGameIds.Add(copy.GameId);
         try
         {
             result = await _libraryService.MergeRelocatedDuplicateAsync(game.GameId, copy.GameId).ConfigureAwait(true);
@@ -3031,6 +3077,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             return GameRelocationMergeResult.Fail($"合并《{game.Title}》失败：{ex.Message}");
+        }
+        finally
+        {
+            _libraryEditBusyGameIds.Remove(game.GameId);
+            _libraryEditBusyGameIds.Remove(copy.GameId);
         }
 
         if (result.Succeeded)
@@ -3040,6 +3091,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         return result;
     }
+
+    private static string DescribeMergePair(GameListItemViewModel game, GameListItemViewModel copy) =>
+        string.Equals(game.Title, copy.Title, StringComparison.Ordinal)
+            ? $"《{game.Title}》"
+            : $"《{game.Title}》→ 新位置的《{copy.Title}》";
+
+    private static string DescribeCopyTitleSuffix(GameListItemViewModel game, GameListItemViewModel copy) =>
+        string.Equals(game.Title, copy.Title, StringComparison.Ordinal)
+            ? string.Empty
+            : $"\n（游戏库里显示为《{copy.Title}》）";
 
     private static string? TryNormalizeDirectory(string? path)
     {
@@ -4463,14 +4524,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private async Task RefreshMissingInstallStateAsync()
     {
         int version = Interlocked.Increment(ref _missingInstallRefreshVersion);
+        Volatile.Write(ref _lastInstallFolderRecheckTicks, Environment.TickCount64);
         var folders = AllGames.Select(static g => (g.GameId, g.Record.InstallDir)).ToList();
         try
         {
-            HashSet<string> missingIds = await Task.Run(() => folders
-                    .Where(static f => string.IsNullOrWhiteSpace(f.InstallDir) || !Directory.Exists(f.InstallDir))
-                    .Select(static f => f.GameId)
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase))
-                .ConfigureAwait(true);
+            Dictionary<string, bool> missingById = await Task.Run(() => ProbeMissingInstallFolders(folders)).ConfigureAwait(true);
 
             // A newer reload already started its own check; only the latest result may touch the UI.
             if (version != Volatile.Read(ref _missingInstallRefreshVersion) || Volatile.Read(ref _isDisposed) != 0)
@@ -4478,7 +4536,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            ApplyMissingInstallState(missingIds);
+            ApplyMissingInstallState(missingById);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
         {
@@ -4486,14 +4544,81 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void ApplyMissingInstallState(HashSet<string> missingIds)
+    /// <summary>
+    /// Re-checks install folders without a full library reload, e.g. when the window is activated after the player
+    /// plugged a drive back in or moved a folder in Explorer. Throttled so focus changes stay cheap.
+    /// </summary>
+    public void RecheckInstallFolders()
     {
-        var present = AllGames.Where(g => !missingIds.Contains(g.GameId)).ToList();
+        if (Volatile.Read(ref _isDisposed) != 0 || AllGames.Count == 0)
+        {
+            return;
+        }
+
+        long now = Environment.TickCount64;
+        if (now - Volatile.Read(ref _lastInstallFolderRecheckTicks) < InstallFolderRecheckThrottleMs)
+        {
+            return;
+        }
+
+        MissingInstallRefreshTask = RefreshMissingInstallStateAsync();
+    }
+
+    private const long InstallFolderRecheckThrottleMs = 3000;
+
+    /// <summary>
+    /// Returns the games whose install folder is gone, mapped to whether the whole drive or network share is missing
+    /// (an unplugged drive) rather than just the folder (moved, renamed or deleted).
+    /// </summary>
+    private static Dictionary<string, bool> ProbeMissingInstallFolders(IReadOnlyList<(string GameId, string InstallDir)> folders)
+    {
+        var missing = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var rootExists = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (gameId, installDir) in folders)
+        {
+            if (!string.IsNullOrWhiteSpace(installDir) && Directory.Exists(installDir))
+            {
+                continue;
+            }
+
+            string? root = null;
+            try
+            {
+                root = string.IsNullOrWhiteSpace(installDir) ? null : Path.GetPathRoot(Path.GetFullPath(installDir));
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
+            {
+                root = null;
+            }
+
+            bool driveMissing = false;
+            if (!string.IsNullOrEmpty(root))
+            {
+                if (!rootExists.TryGetValue(root, out bool exists))
+                {
+                    exists = Directory.Exists(root);
+                    rootExists[root] = exists;
+                }
+
+                driveMissing = !exists;
+            }
+
+            missing[gameId] = driveMissing;
+        }
+
+        return missing;
+    }
+
+    private void ApplyMissingInstallState(Dictionary<string, bool> missingById)
+    {
+        var present = AllGames.Where(g => !missingById.ContainsKey(g.GameId)).ToList();
         var presentById = present.ToDictionary(static g => g.GameId, StringComparer.OrdinalIgnoreCase);
         var presentRecords = present.Select(static g => g.Record).ToList();
 
+        // Only folders that vanished from a connected drive are paired: when the whole drive is unplugged the player may
+        // simply keep a second install elsewhere, and moving the history onto it would be wrong.
         var copyByMissing = new Dictionary<GameListItemViewModel, GameListItemViewModel>();
-        foreach (var game in AllGames.Where(g => missingIds.Contains(g.GameId)))
+        foreach (var game in AllGames.Where(g => missingById.TryGetValue(g.GameId, out bool driveMissing) && !driveMissing))
         {
             if (RelocatedGameMatcher.FindRelocatedCopy(game.Record, presentRecords) is { } copyRecord
                 && presentById.TryGetValue(copyRecord.GameId, out var copy))
@@ -4511,31 +4636,37 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         int relocatedCount = 0;
+        var bannerMissing = new List<string>();
         foreach (var game in AllGames)
         {
-            bool isMissing = missingIds.Contains(game.GameId);
+            bool isMissing = missingById.TryGetValue(game.GameId, out bool driveMissing);
             GameListItemViewModel? copy = isMissing
                                           && copyByMissing.TryGetValue(game, out var candidate)
                                           && !claimedCopies.Contains(candidate.GameId)
                 ? candidate
                 : null;
+            game.IsInstallDriveMissing = isMissing && driveMissing;
             game.IsInstallMissing = isMissing;
             game.RelocatedCopy = copy;
             if (copy is not null)
             {
                 relocatedCount++;
             }
+
+            if (isMissing && !driveMissing)
+            {
+                bannerMissing.Add(game.GameId);
+            }
         }
 
-        var currentMissing = AllGames.Where(static g => g.IsInstallMissing).Select(static g => g.GameId).ToList();
-        if (currentMissing.Any(id => !_lastMissingGameIds.Contains(id)))
+        if (bannerMissing.Any(id => !_lastMissingGameIds.Contains(id)))
         {
             // A newly missing game re-surfaces the banner even if the player hid it earlier this session.
             IsMissingGamesBannerDismissed = false;
         }
 
-        _lastMissingGameIds = currentMissing.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        MissingInstallGameCount = currentMissing.Count;
+        _lastMissingGameIds = bannerMissing.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        MissingInstallGameCount = bannerMissing.Count;
         RelocatedMissingGameCount = relocatedCount;
         NotifyPrimaryLaunchButtonProperties();
     }

@@ -149,9 +149,9 @@ public partial class App : Application
             if (ev.CurrentState == TrainerRuntimeState.EmergencyStopped)
             {
                 string detail = string.IsNullOrWhiteSpace(ev.Message)
-                    ? "已自动紧急停止修改器与隔离工作进程，确保受反作弊保护的游戏运行安全。"
+                    ? "检测到网游启动，已自动停止修改器，保护你的账号。"
                     : ev.Message!;
-                NotifySafetyEmergencySilent("SPAWN 安全守卫急停", detail);
+                NotifySafetyEmergencySilent("修改器已自动停止", detail);
             }
         };
         trainerSafetyGate.EmergencyStopTriggered += (_, ev) =>

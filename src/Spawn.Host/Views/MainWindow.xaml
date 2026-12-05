@@ -1,4 +1,4 @@
-<Window x:Class="Spawn.Host.Views.MainWindow"
+﻿<Window x:Class="Spawn.Host.Views.MainWindow"
         x:Name="RootWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -526,7 +526,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0"
-                                       Text="检测到该单机游戏可启用离线成就补丁（gbe_fork），激活后将自动备份原始 DLL 并支持游戏内实时跳杯。"
+                                       Text="这个游戏可以安装离线成就补丁，装好后游玩时也能弹出成就。会先备份原文件，随时可以还原原版。"
                                        FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource PrimaryTextBrush}"
                                        TextWrapping="Wrap"
@@ -537,7 +537,7 @@
                                     Height="28"
                                     Padding="12,0"
                                     FontSize="{StaticResource FontSizeCaption}"
-                                    Content="一键激活 gbe_fork"
+                                    Content="安装补丁"
                                     Command="{Binding ActivateGbeForkPatchCommand}"
                                     IsEnabled="{Binding IsBusyWorking, Converter={StaticResource EqToBool}, ConverterParameter=False}" />
                         </Grid>
@@ -556,7 +556,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0"
-                                       Text="成就收集总进度"
+                                       Text="成就进度"
                                        FontSize="{StaticResource FontSizeBody}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource PrimaryTextBrush}"
@@ -598,24 +598,24 @@
                                         </Border.Effect>
                                         <StackPanel>
                                             <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                    Content="刷新中文成就元数据"
+                                                    Content="更新成就名称和图标"
                                                     Click="OnAnyPopupMenuItemClick"
                                                     Command="{Binding RefreshChineseSchemaCommand}" />
                                             <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                    Content="重新扫描本地成就记录"
+                                                    Content="重新读取成就记录"
                                                     Click="OnAnyPopupMenuItemClick"
                                                     Command="{Binding RescanLocalAchievementsCommand}" />
                                             <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                    Content="测试游戏内跳杯弹窗"
+                                                    Content="测试成就弹窗"
                                                     Click="OnAnyPopupMenuItemClick"
                                                     Command="{Binding TestInGameOverlayToastCommand}" />
                                             <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                    Content="一键切换为 gbe_fork 增强成就补丁"
+                                                    Content="改用离线成就补丁"
                                                     Click="OnAnyPopupMenuItemClick"
                                                     Command="{Binding ActivateGbeForkPatchCommand}"
                                                     Visibility="{Binding CanActivateGbeForkOnActiveWorkbenchGame, Converter={StaticResource BoolToVis}}" />
                                             <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                    Content="还原原始 DLL"
+                                                    Content="还原原版"
                                                     Click="OnAnyPopupMenuItemClick"
                                                     Command="{Binding RestoreOriginalDllCommand}"
                                                     Visibility="{Binding CanRestoreDllOnActiveWorkbenchGame, Converter={StaticResource BoolToVis}}" />
@@ -972,7 +972,7 @@
                                                             Command="{Binding ResetUnlockedCommand}"
                                                             Visibility="{Binding IsUnlocked, Converter={StaticResource BoolToVis}}" />
                                                     <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                            Content="在弹窗中预览此成就"
+                                                            Content="预览成就弹窗"
                                                             Click="OnAnyPopupMenuItemClick"
                                                             Command="{Binding PreviewToastCommand}" />
                                                 </StackPanel>
@@ -987,7 +987,7 @@
 
                 <!-- Empty Filtered State -->
                 <TextBlock Grid.Row="2"
-                           Text="没有符合当前筛选条件的成就条目"
+                           Text="没有符合条件的成就"
                            FontSize="{StaticResource FontSizeBody}"
                            Foreground="{DynamicResource MutedTextBrush}"
                            HorizontalAlignment="Center"
@@ -1046,7 +1046,7 @@
                                     Command="{Binding ToggleVanguardWarningCommand}"
                                     DockPanel.Dock="Right" />
                         </DockPanel>
-                        <TextBlock Text="Riot Vanguard 内核驱动 (vgk.sys) 在开机时常驻。只要 vgc.exe 未活跃且未开启严格模式，您仍可为纯单机游戏托管修改器；若随后启动 Valorant/LoL，建议先重启系统或保持严格模式开启。"
+                        <TextBlock Text="电脑上装有 Riot Vanguard（Valorant / LoL 的反作弊）。它没在运行时，单机游戏仍可用修改器；之后要玩 Valorant 或 LoL，建议先重启电脑，或在设置里开启 Vanguard 严格模式。"
                                    FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    TextWrapping="Wrap"
@@ -1072,7 +1072,7 @@
                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                    TextWrapping="Wrap"
                                    Margin="0,8,0,0" />
-                        <TextBlock Text="安全红线：SPAWN 严禁对 Tier 1 / Tier 3 或无单人模式的 Tier 2 联网游戏执行修改器检索、下载、沙箱启动或热键注入。"
+                        <TextBlock Text="这是网游。为保护你的账号，不能搜索、下载或启动修改器。"
                                    FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    TextWrapping="Wrap"
@@ -1093,7 +1093,7 @@
                         <StackPanel>
                             <DockPanel LastChildFill="False">
                                 <WrapPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
-                                    <TextBlock Text="混合单机离线无 AC 校验面板"
+                                    <TextBlock Text="离线单人模式"
                                                FontSize="{StaticResource FontSizeBody}"
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource PrimaryTextBrush}"
@@ -1126,7 +1126,7 @@
                                            FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            TextWrapping="Wrap" />
-                                <TextBlock Text="此游戏的静态安全分级将始终保持 Tier 2 不被覆盖。仅当您以离线/无反作弊方式游玩单人内容且实时核验 AC 进程与会话驱动为 0 时，方可临时放行修改器。"
+                                <TextBlock Text="这个游戏有离线单人模式。只有离线游玩、反作弊没在运行时才能用修改器，每次启动修改器前都会再检查一次。"
                                            FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource MutedTextBrush}"
                                            TextWrapping="Wrap"
@@ -1137,14 +1137,14 @@
                                             Padding="12,0"
                                             FontSize="{StaticResource FontSizeCaption}"
                                             Margin="0,0,8,4"
-                                            Content="重新探测 AC 状态"
+                                            Content="重新检查"
                                             Command="{Binding RefreshLiveAntiCheatProbeCommand}" />
                                     <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                             Height="28"
                                             Padding="12,0"
                                             FontSize="{StaticResource FontSizeCaption}"
                                             Margin="0,0,8,4"
-                                            Content="确认已处于离线无 AC 模式（启用放行）"
+                                            Content="确认已离线"
                                             Command="{Binding ConfirmOfflineBypassCommand}"
                                             Visibility="{Binding IsOfflineBypassConfirmed, Converter={StaticResource InvBoolToVis}}" />
                                     <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
@@ -1152,7 +1152,7 @@
                                             Padding="12,0"
                                             FontSize="{StaticResource FontSizeCaption}"
                                             Margin="0,0,0,4"
-                                            Content="撤销离线放行确认"
+                                            Content="撤销确认"
                                             Command="{Binding RevokeOfflineBypassCommand}"
                                             Visibility="{Binding IsOfflineBypassConfirmed, Converter={StaticResource BoolToVis}}" />
                                 </WrapPanel>
@@ -1225,8 +1225,8 @@
                                                           Width="22"
                                                           Height="22"
                                                           Cursor="Hand"
-                                                          ToolTip="查看修改器来源与合规声明"
-                                                          AutomationProperties.Name="查看修改器来源与合规声明">
+                                                          ToolTip="修改器来源说明"
+                                                          AutomationProperties.Name="修改器来源说明">
                                                 <ToggleButton.Template>
                                                     <ControlTemplate TargetType="ToggleButton">
                                                         <Border x:Name="InfoBd"
@@ -1275,7 +1275,7 @@
                                                         <DropShadowEffect BlurRadius="16" ShadowDepth="4" Opacity="0.16" Color="#000000" />
                                                     </Border.Effect>
                                                     <StackPanel>
-                                                        <TextBlock Text="外部修改器来源与边界声明"
+                                                        <TextBlock Text="修改器来源说明"
                                                                    FontSize="{StaticResource FontSizeBody}"
                                                                    FontWeight="SemiBold"
                                                                    Foreground="{DynamicResource PrimaryTextBrush}" />
@@ -1302,9 +1302,11 @@
                                                    FontSize="{StaticResource FontSizeCaption}"
                                                    Foreground="{DynamicResource MutedTextBrush}" />
                                         <TextBlock Text=" · SHA-256: "
+                                                   helpers:TechnicalDetail.Only="True"
                                                    FontSize="{StaticResource FontSizeMeta}"
                                                    Foreground="{DynamicResource MutedTextBrush}" />
                                         <TextBlock Text="{Binding TrainerPinnedSha256Short}"
+                                                   helpers:TechnicalDetail.Only="True"
                                                    ToolTip="{Binding TrainerPinnedSha256Full}"
                                                    FontFamily="{StaticResource SpawnMonoFont}"
                                                    FontSize="{StaticResource FontSizeMeta}"
@@ -1314,7 +1316,7 @@
 
                                 <StackPanel Visibility="{Binding HasBoundTrainer, Converter={StaticResource InvBoolToVis}}">
                                     <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock Text="尚未绑定外部修改器"
+                                        <TextBlock Text="还没有修改器"
                                                    FontSize="{StaticResource FontSizeBody}"
                                                    FontWeight="SemiBold"
                                                    Foreground="{DynamicResource PrimaryTextBrush}"
@@ -1325,8 +1327,8 @@
                                                           Width="22"
                                                           Height="22"
                                                           Cursor="Hand"
-                                                          ToolTip="查看来源与本地托管说明"
-                                                          AutomationProperties.Name="查看来源与本地托管说明">
+                                                          ToolTip="修改器来源说明"
+                                                          AutomationProperties.Name="修改器来源说明">
                                                 <ToggleButton.Template>
                                                     <ControlTemplate TargetType="ToggleButton">
                                                         <Border x:Name="InfoBd"
@@ -1382,7 +1384,7 @@
                                             </Popup>
                                         </Grid>
                                     </WrapPanel>
-                                    <TextBlock Text="点击「匹配修改器」检索 FLiNG Trainer，或点击「导入本地文件」/ 拖入本机 .exe .zip .rar .7z"
+                                    <TextBlock Text="点「匹配修改器」在线搜索，或导入、拖入电脑上的修改器文件（.exe .zip .rar .7z）"
                                                FontSize="{StaticResource FontSizeCaption}"
                                                Foreground="{DynamicResource SecondaryTextBrush}"
                                                TextWrapping="Wrap"
@@ -1394,11 +1396,11 @@
                             <StackPanel Grid.Column="1"
                                         Orientation="Horizontal"
                                         VerticalAlignment="Center">
-                                <!-- Secondary: Unbound "导入本地文件" -->
+                                <!-- Secondary: Unbound "导入文件" -->
                                 <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                         Height="36"
                                         Margin="0,0,8,0"
-                                        Content="导入本地文件"
+                                        Content="导入文件"
                                         Command="{Binding ImportLocalTrainerCommand}"
                                         IsEnabled="{Binding IsBusy, Converter={StaticResource EqToBool}, ConverterParameter=False}"
                                         Visibility="{Binding ShowUnboundSecondaryImportButton, Converter={StaticResource BoolToVis}}" />
@@ -1465,37 +1467,37 @@
                                             </Border.Effect>
                                             <StackPanel>
                                                 <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                        Content="重新匹配"
+                                                        Content="重新搜索"
                                                         Click="OnAnyPopupMenuItemClick"
                                                         Command="{Binding MatchTrainersCommand}" />
                                                 <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                        Content="导入覆盖"
+                                                        Content="导入新版本"
                                                         Click="OnAnyPopupMenuItemClick"
                                                         Command="{Binding ImportLocalTrainerCommand}" />
                                                 <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                        Content="打开沙箱目录"
+                                                        Content="打开修改器文件夹"
                                                         Click="OnAnyPopupMenuItemClick"
                                                         Command="{Binding OpenTrainerSandboxFolderCommand}" />
                                                 <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                        Content="在浏览器打开来源网页"
+                                                        Content="打开来源网页"
                                                         Click="OnAnyPopupMenuItemClick"
                                                         Command="{Binding OpenActiveTrainerSourcePageCommand}"
                                                         Visibility="{Binding HasValidExternalSourceUrl, Converter={StaticResource BoolToVis}}" />
                                                 <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                        Content="复制来源网页链接"
+                                                        Content="复制来源链接"
                                                         Click="OnAnyPopupMenuItemClick"
                                                         Command="{Binding CopyActiveTrainerSourceUrlCommand}"
                                                         Visibility="{Binding HasValidExternalSourceUrl, Converter={StaticResource BoolToVis}}" />
                                                 <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                        Content="校验 SHA-256"
+                                                        Content="检查文件"
                                                         Click="OnAnyPopupMenuItemClick"
                                                         Command="{Binding VerifyTrainerIntegrityCommand}" />
                                                 <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                        Content="重置开关显示"
+                                                        Content="重置开关状态"
                                                         Click="OnAnyPopupMenuItemClick"
                                                         Command="{Binding ResetHotkeyProxyStatesCommand}" />
                                                 <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                        Content="在 VirusTotal 查看此哈希"
+                                                        Content="在 VirusTotal 查看"
                                                         Click="OnAnyPopupMenuItemClick"
                                                         Command="{Binding OpenVirusTotalHashCommand}" />
                                                 <Border Height="1"
@@ -1540,7 +1542,7 @@
                                 BorderThickness="1"
                                 Padding="12,0">
                             <Grid>
-                                <TextBlock Text="自定义英文检索词（留空自动用英文标准名）…"
+                                <TextBlock Text="英文搜索词（留空自动使用游戏英文名）…"
                                            FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource MutedTextBrush}"
                                            VerticalAlignment="Center"
@@ -1563,7 +1565,7 @@
                                 Padding="12,0"
                                 FontSize="{StaticResource FontSizeCaption}"
                                 Margin="8,0,0,0"
-                                Content="检索"
+                                Content="搜索"
                                 Command="{Binding MatchTrainersCommand}"
                                 IsEnabled="{Binding IsBusy, Converter={StaticResource EqToBool}, ConverterParameter=False}" />
                         <TextBlock Grid.Column="2"
@@ -1615,7 +1617,7 @@
                             Margin="0,8,0,0"
                             Visibility="{Binding ShowBrowserFallbackCard, Converter={StaticResource BoolToVis}}">
                         <StackPanel>
-                            <TextBlock Text="源站触发人机验证（403 / Challenge）— 已安全回退浏览器"
+                            <TextBlock Text="网站要求人工验证，请在浏览器里下载"
                                        FontSize="{StaticResource FontSizeBody}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource Tier1BadgeForegroundBrush}" />
@@ -1630,13 +1632,13 @@
                                         Padding="12,0"
                                         FontSize="{StaticResource FontSizeCaption}"
                                         Margin="0,0,8,0"
-                                        Content="在默认浏览器打开原页"
+                                        Content="在浏览器打开"
                                         Command="{Binding OpenFallbackBrowserCommand}" />
                                 <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                         Height="28"
                                         Padding="12,0"
                                         FontSize="{StaticResource FontSizeCaption}"
-                                        Content="导入下载后的本地文件"
+                                        Content="导入下载的文件"
                                         Command="{Binding ImportLocalTrainerCommand}" />
                             </WrapPanel>
                         </StackPanel>
@@ -1651,7 +1653,7 @@
                             Margin="0,8,0,0"
                             Visibility="{Binding ShowQuarantineCard, Converter={StaticResource BoolToVis}}">
                         <StackPanel>
-                            <TextBlock Text="修改器文件被安全软件隔离或受系统策略拦截"
+                            <TextBlock Text="修改器文件被杀毒软件或系统拦截了"
                                        FontSize="{StaticResource FontSizeBody}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource Tier23BadgeForegroundBrush}" />
@@ -1666,13 +1668,13 @@
                                         Padding="12,0"
                                         FontSize="{StaticResource FontSizeCaption}"
                                         Margin="0,0,8,0"
-                                        Content="打开修改器与安全沙箱设置"
+                                        Content="打开修改器设置"
                                         Command="{Binding OpenTrainerSettingsCommand}" />
                                 <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                         Height="28"
                                         Padding="12,0"
                                         FontSize="{StaticResource FontSizeCaption}"
-                                        Content="查看微软 Smart App Control 官方说明"
+                                        Content="查看微软说明"
                                         Command="{Binding OpenSmartAppControlDocsCommand}"
                                         Visibility="{Binding IsSmartAppControlBlocked, Converter={StaticResource BoolToVis}}" />
                             </WrapPanel>
@@ -1688,7 +1690,7 @@
                             Margin="0,8,0,0"
                             Visibility="{Binding ShowMultiExecutablePicker, Converter={StaticResource BoolToVis}}">
                         <StackPanel>
-                            <TextBlock Text="压缩包内发现多个可执行程序，请选择要托管的主修改器（其余辅助 EXE 绝不自动执行）"
+                            <TextBlock Text="压缩包里有多个程序，请选择修改器主程序（其他程序不会运行）"
                                        FontSize="{StaticResource FontSizeBody}"
                                        FontWeight="SemiBold"
                                        TextWrapping="Wrap" />
@@ -1704,7 +1706,7 @@
                                         Padding="14,0"
                                         FontSize="{StaticResource FontSizeCaption}"
                                         Margin="0,0,6,4"
-                                        Content="确认导入所选主程序"
+                                        Content="导入"
                                         Command="{Binding ConfirmExecutableChoiceCommand}" />
                                 <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                         Height="30"
@@ -1758,7 +1760,7 @@
                                                       Height="22"
                                                       Padding="7,0"
                                                       Cursor="Hand"
-                                                      ToolTip="查看检索来源与下载安全边界">
+                                                      ToolTip="搜索结果来源说明">
                                             <ToggleButton.Template>
                                                 <ControlTemplate TargetType="ToggleButton">
                                                     <Border x:Name="Bd"
@@ -1889,7 +1891,7 @@
                                                                 Padding="10,0"
                                                                 FontSize="{StaticResource FontSizeCaption}"
                                                                 Margin="0,0,6,0"
-                                                                Content="打开源站网页"
+                                                                Content="打开网页"
                                                                 ToolTip="{Binding ValidatedHttpsPageUrl}"
                                                                 Command="{Binding OpenInBrowserCommand}"
                                                                 Visibility="{Binding HasValidHttpsPageUrl, Converter={StaticResource BoolToVis}}" />
@@ -1899,7 +1901,7 @@
                                                                 FontSize="{StaticResource FontSizeCaption}"
                                                                 Margin="0,0,6,0"
                                                                 Content="复制链接"
-                                                                ToolTip="复制该外部网站来源链接"
+                                                                ToolTip="复制来源链接"
                                                                 Command="{Binding CopyPageUrlCommand}"
                                                                 Visibility="{Binding HasValidHttpsPageUrl, Converter={StaticResource BoolToVis}}" />
                                                         <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
@@ -1938,7 +1940,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0"
-                               Text="热键代理列表"
+                               Text="热键"
                                FontSize="{StaticResource FontSizeCaption}"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource SecondaryTextBrush}"
@@ -1947,14 +1949,14 @@
                         <ToggleButton x:Name="HotkeyProxyInfoToggle"
                                       Tag="{Binding}"
                                       Cursor="Hand"
-                                      ToolTip="查看热键代理工作原理与免责说明">
+                                      ToolTip="热键说明">
                             <ToggleButton.Template>
                                 <ControlTemplate TargetType="ToggleButton">
                                     <Border x:Name="Bd"
                                             CornerRadius="10"
                                             Padding="7,2"
                                             Background="Transparent">
-                                        <TextBlock Text="ⓘ 代理说明"
+                                        <TextBlock Text="ⓘ 说明"
                                                    FontSize="{StaticResource FontSizeCaption}"
                                                    Foreground="{DynamicResource MutedTextBrush}" />
                                     </Border>
@@ -2093,7 +2095,7 @@
                                                 Width="28"
                                                 Height="28"
                                                 Margin="4,0,0,0"
-                                                ToolTip="删除手动条目"
+                                                ToolTip="删除"
                                                 Command="{Binding RemoveCommand}"
                                                 Visibility="{Binding IsManualEntry, Converter={StaticResource BoolToVis}}">
                                             <Path Data="M0,0 L8,8 M8,0 L0,8"
@@ -2116,7 +2118,7 @@
                         Padding="0,8"
                         Visibility="{Binding HasBoundTrainer, Converter={StaticResource BoolToVis}}">
                     <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="自由托管手动热键："
+                        <TextBlock Text="添加热键："
                                    FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    VerticalAlignment="Center"
@@ -2149,7 +2151,7 @@
                                 Padding="12,0"
                                 FontSize="{StaticResource FontSizeCaption}"
                                 Margin="0,0,0,4"
-                                Content="添加热键条目"
+                                Content="添加"
                                 Command="{Binding AddManualHotkeyCommand}" />
                     </WrapPanel>
                 </Border>
@@ -2164,7 +2166,7 @@
                 <StackPanel>
                     <DockPanel LastChildFill="False">
                         <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
-                            <TextBlock Text="启动修改器前轻量存档快照"
+                            <TextBlock Text="开修改器前的自动备份"
                                        FontSize="{StaticResource FontSizeBody}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource PrimaryTextBrush}" />
@@ -2177,7 +2179,7 @@
                                 Height="28"
                                 Padding="12,0"
                                 FontSize="{StaticResource FontSizeCaption}"
-                                Content="立即备份当前存档"
+                                Content="立即备份"
                                 Command="{Binding CreateManualSnapshotCommand}"
                                 DockPanel.Dock="Right" />
                     </DockPanel>
@@ -2224,8 +2226,8 @@
                                                     Height="24"
                                                     Padding="10,0"
                                                     FontSize="{StaticResource FontSizeCaption}"
-                                                    Content="一键回滚"
-                                                    ToolTip="回滚前将自动创建 PreRestoreSafety 安全备份；游戏运行中不可回滚"
+                                                    Content="恢复"
+                                                    ToolTip="恢复前会先自动备份当前存档；游戏运行时不能恢复"
                                                     Command="{Binding RestoreCommand}"
                                                     IsEnabled="{Binding CanRestore}"
                                                     DockPanel.Dock="Right" />
@@ -2236,7 +2238,7 @@
                         </ItemsControl>
                     </ScrollViewer>
 
-                    <TextBlock Text="暂无启动前快照记录（首次启动修改器时将自动备份，超阈值或文件锁定时非阻塞跳过）"
+                    <TextBlock Text="还没有备份。第一次开修改器时会自动备份一次。"
                                FontSize="{StaticResource FontSizeCaption}"
                                Foreground="{DynamicResource MutedTextBrush}"
                                Margin="0,6,0,0"
@@ -2403,7 +2405,7 @@
                                                    Margin="0,7,0,0" />
                                         <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,10,0,8" />
                                         <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                Content="前往安全与游戏库设置"
+                                                Content="打开设置"
                                                 Click="OnAnyPopupMenuItemClick"
                                                 Command="{Binding OpenLibrarySettingsCommand}" />
                                     </StackPanel>
@@ -3002,7 +3004,7 @@
                                           SelectedValuePath="Value"
                                           SelectedValue="{Binding SelectedAchievementSidebarSortMode, Mode=TwoWay}" />
                                 <CheckBox Grid.Column="1"
-                                          Content="隐藏 0 成就"
+                                          Content="隐藏无成就游戏"
                                           FontSize="{StaticResource FontSizeCaption}"
                                           Margin="8,0,0,0"
                                           VerticalAlignment="Center"
@@ -3136,7 +3138,7 @@
                                 <Button Style="{StaticResource SubtleIconButtonStyle}"
                                         HorizontalAlignment="Right"
                                         VerticalAlignment="Center"
-                                        ToolTip="刷新存档库与分支状态"
+                                        ToolTip="刷新存档"
                                         AutomationProperties.Name="刷新存档库"
                                         Command="{Binding RefreshSaveHubCommand}">
                                     <Path Data="M19,8 A7.5,7.5 0 1,0 20,13.5 M19,3.8 V8.2 H14.6"
@@ -3256,7 +3258,7 @@
                                           Height="12.5"
                                           VerticalAlignment="Center" />
                                     <TextBlock Grid.Column="1"
-                                               Text="筛选游戏或分支…"
+                                               Text="筛选游戏或路线…"
                                                FontSize="{StaticResource FontSizeCaption}"
                                                Foreground="{DynamicResource MutedTextBrush}"
                                                VerticalAlignment="Center"
@@ -3291,7 +3293,7 @@
                                 </Grid>
                             </Border>
 
-                            <TextBlock Text="按游戏管理（冲突 / 最近备份优先）"
+                            <TextBlock Text="按游戏 · 最近备份在前"
                                        FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource MutedTextBrush}"
                                        Margin="16,2,12,2" />
@@ -3327,7 +3329,7 @@
                                 <Button Style="{StaticResource SubtleIconButtonStyle}"
                                         HorizontalAlignment="Right"
                                         VerticalAlignment="Center"
-                                        ToolTip="刷新修改器目录与状态"
+                                        ToolTip="刷新修改器"
                                         AutomationProperties.Name="刷新修改器目录"
                                         Command="{Binding RefreshTrainerHubCommand}">
                                     <Path Data="M19,8 A7.5,7.5 0 1,0 20,13.5 M19,3.8 V8.2 H14.6"
@@ -3483,7 +3485,7 @@
                                 </Grid>
                             </Border>
 
-                            <TextBlock Text="按游戏管理（运行中 / 已绑定优先）"
+                            <TextBlock Text="按游戏 · 运行中和已安装在前"
                                        FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource MutedTextBrush}"
                                        Margin="16,2,12,2" />
@@ -3616,7 +3618,7 @@
                                           Width="15"
                                           Height="15"
                                           VerticalAlignment="Center" />
-                                    <TextBlock Text="修改器与安全沙箱" Margin="10,0,0,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="修改器" Margin="10,0,0,0" VerticalAlignment="Center" />
                                 </StackPanel>
                             </RadioButton>
 
@@ -3949,19 +3951,19 @@
                     <StackPanel HorizontalAlignment="Center"
                                 VerticalAlignment="Center"
                                 MaxWidth="520">
-                        <TextBlock Text="在左侧选择一个游戏，或在「设置 → 常规与游戏库」配置扫描目录或导入游戏"
+                        <TextBlock Text="在左侧选一个游戏，或到「设置 → 常规与游戏库」添加游戏"
                                    FontSize="{StaticResource FontSizeBody}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    TextAlignment="Center"
                                    TextWrapping="Wrap" />
-                        <TextBlock Text="也可直接将单机游戏文件夹拖入窗口快速导入"
+                        <TextBlock Text="也可以把游戏文件夹直接拖进窗口"
                                    FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource MutedTextBrush}"
                                    TextAlignment="Center"
                                    Margin="0,8,0,0" />
 
                         <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
-                                Content="前往设置配置游戏库"
+                                Content="去设置"
                                 HorizontalAlignment="Center"
                                 Margin="0,18,0,0"
                                 Command="{Binding OpenLibrarySettingsCommand}" />
@@ -3984,7 +3986,7 @@
                                 <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                         Height="30"
                                         Padding="14,0"
-                                        Content="一键扫描导入"
+                                        Content="扫描游戏"
                                         Command="{Binding ScanDefaultLibraryCommand}" />
                             </StackPanel>
                         </Border>
@@ -4060,7 +4062,9 @@
                                 <Border CornerRadius="5"
                                         Padding="7,2"
                                         Margin="10,0,0,0"
-                                        VerticalAlignment="Center">
+                                        VerticalAlignment="Center"
+                                        ToolTip="{Binding AntiCheatTechnicalText}"
+                                        Visibility="{Binding HasAntiCheatBadge, Converter={StaticResource BoolToVis}}">
                                     <Border.Style>
                                         <Style TargetType="Border">
                                             <Setter Property="Background" Value="{DynamicResource Tier0BadgeBackgroundBrush}" />
@@ -4112,8 +4116,20 @@
                                 </Border>
                             </WrapPanel>
 
-                            <!-- Achievement Capture Channel Status Dot -->
-                            <StackPanel Orientation="Horizontal" Margin="0,7,0,0" VerticalAlignment="Center">
+                            <!-- Achievement status: players only see a line when recording is not working -->
+                            <Border helpers:TechnicalDetail.PlayerOnly="True">
+                                <TextBlock Text="{Binding ChannelPlayerStatusText}"
+                                           FontSize="{StaticResource FontSizeBody}"
+                                           Foreground="{DynamicResource WarningAmberBrush}"
+                                           Margin="0,7,0,0"
+                                           Visibility="{Binding HasChannelPlayerStatus, Converter={StaticResource BoolToVis}}" />
+                            </Border>
+
+                            <!-- Achievement Capture Channel Status Dot (technical details) -->
+                            <StackPanel Orientation="Horizontal"
+                                        helpers:TechnicalDetail.Only="True"
+                                        Margin="0,7,0,0"
+                                        VerticalAlignment="Center">
                                 <Ellipse Width="8"
                                          Height="8"
                                          Margin="0,0,7,0"
@@ -4135,9 +4151,9 @@
                                            VerticalAlignment="Center" />
                             </StackPanel>
 
-                            <!-- Tabular 3-State Playtime -->
+                            <!-- Playtime (three-state breakdown on hover) -->
                             <TextBlock Text="{Binding PlaytimeSummaryText}"
-                                       FontFamily="{StaticResource SpawnMonoFont}"
+                                       ToolTip="{Binding PlaytimeBreakdownText}"
                                        FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                        Margin="0,7,0,0" />
@@ -4231,11 +4247,11 @@
                                                     Background="{DynamicResource DividerBrush}"
                                                     Margin="6,5" />
                                             <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                    Content="存档时间机器（分支存档）"
+                                                    Content="存档备份"
                                                     Click="OnAnyPopupMenuItemClick"
                                                     Command="{Binding OpenGameSavesSubTabCommand}" />
                                             <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                    Content="管理 / 清理游戏数据"
+                                                    Content="清理游戏数据"
                                                     Click="OnAnyPopupMenuItemClick"
                                                     Command="{Binding OpenGameDataSubTabCommand}" />
                                             <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
@@ -4326,7 +4342,7 @@
                                                 Height="32"
                                                 Padding="13,0"
                                                 Margin="0,2,8,2"
-                                                Content="刷新 / 同步 PCGamingWiki"
+                                                Content="从 PCGamingWiki 更新"
                                                 Command="{Binding RefreshGameDataOnlineCommand}"
                                                 IsEnabled="{Binding IsInspectingGameData, Converter={StaticResource EqToBool}, ConverterParameter=False}" />
                                         <Button Style="{StaticResource SubtleIconButtonStyle}"
@@ -4354,7 +4370,7 @@
                                         <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                                 Height="34"
                                                 Margin="0,2,8,2"
-                                                Content="恢复上次清理"
+                                                Content="撤销上次清理"
                                                 ToolTip="{Binding UndoSnapshotToolTipText}"
                                                 Command="{Binding RestoreLastCleanupCommand}"
                                                 IsEnabled="{Binding IsBusyWorking, Converter={StaticResource EqToBool}, ConverterParameter=False}"
@@ -4371,7 +4387,7 @@
                                 <StackPanel Margin="0,8,0,0"
                                             Visibility="{Binding IsInspectingGameData, Converter={StaticResource BoolToVis}}">
                                     <ProgressBar Style="{StaticResource SlimIndeterminateProgressBarStyle}" />
-                                    <TextBlock Text="正在探测该游戏的存档、模拟器成就文件与注册表路径…"
+                                    <TextBlock Text="正在查找这个游戏的存档和数据…"
                                                FontSize="{StaticResource FontSizeCaption}"
                                                Foreground="{DynamicResource MutedTextBrush}"
                                                Margin="0,4,0,0" />
@@ -4486,7 +4502,7 @@
                                                                                 Padding="10,0"
                                                                                 FontSize="{StaticResource FontSizeCaption}"
                                                                                 Margin="0,0,6,0"
-                                                                                Content="打开目录"
+                                                                                Content="打开文件夹"
                                                                                 Command="{Binding OpenLocationCommand}"
                                                                                 Visibility="{Binding CanOpenDirectory, Converter={StaticResource BoolToVis}}" />
                                                                         <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
@@ -4510,12 +4526,12 @@
                                             Margin="0,36,0,0"
                                             MaxWidth="440"
                                             Visibility="{Binding ShowGameDataEmptyState, Converter={StaticResource BoolToVis}}">
-                                    <TextBlock Text="暂未探测到该游戏的存档、配置或注册表路径"
+                                    <TextBlock Text="还没找到这个游戏的数据"
                                                FontSize="{StaticResource FontSizeBody}"
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource PrimaryTextBrush}"
                                                TextAlignment="Center" />
-                                    <TextBlock Text="可点击上方「刷新 / 同步 PCGamingWiki」在线获取路径规则，或在启动游戏生成本地存档后再来查看。"
+                                    <TextBlock Text="可以点上方「从 PCGamingWiki 更新」，或先玩一会儿游戏再来看。"
                                                FontSize="{StaticResource FontSizeCaption}"
                                                Foreground="{DynamicResource SecondaryTextBrush}"
                                                TextAlignment="Center"
@@ -4549,7 +4565,7 @@
                             <DockPanel LastChildFill="False">
                                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
                                     <StackPanel Margin="0,0,36,0">
-                                        <TextBlock Text="已解锁总成就" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                        <TextBlock Text="已解锁成就" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" />
                                         <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
                                             <TextBlock Text="{Binding GlobalTotalUnlockedCount}"
                                                        FontFamily="{StaticResource SpawnMonoFont}"
@@ -4566,7 +4582,7 @@
                                     </StackPanel>
 
                                     <StackPanel Margin="0,0,36,0">
-                                        <TextBlock Text="100% 全成就游戏" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                        <TextBlock Text="全成就游戏" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" />
                                         <TextBlock Text="{Binding GlobalPlatinumGamesCount}"
                                                    FontFamily="{StaticResource SpawnMonoFont}"
                                                    FontSize="{StaticResource FontSizeDisplay}"
@@ -4592,7 +4608,7 @@
                                             Command="{Binding OpenOverlaySettingsCommand}" />
                                     <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                             Margin="0,2,0,2"
-                                            Content="预览当前跳杯弹窗"
+                                            Content="预览成就弹窗"
                                             Command="{Binding Settings.TriggerTestToastCommand}" />
                                 </WrapPanel>
                             </DockPanel>
@@ -4678,7 +4694,7 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
 
-                        <TextBlock Text="尚无最近解锁记录。启动单机游戏达成成就后，实时跳杯记录会显示在这里。"
+                        <TextBlock Text="还没有解锁记录。玩游戏解锁成就后会显示在这里。"
                                    FontSize="{StaticResource FontSizeBody}"
                                    Foreground="{DynamicResource MutedTextBrush}"
                                    Margin="0,18,0,0">
@@ -4712,13 +4728,20 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0"
-                                   Text="{Binding SelectedAchievementsGame.EffectiveChannelStatusText}"
-                                   FontSize="{StaticResource FontSizeBody}"
-                                   Foreground="{DynamicResource SecondaryTextBrush}"
-                                   TextWrapping="Wrap"
-                                   VerticalAlignment="Center"
-                                   Margin="0,0,12,0" />
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                            <Border helpers:TechnicalDetail.PlayerOnly="True">
+                                <TextBlock Text="{Binding SelectedAchievementsGame.ChannelPlayerStatusText}"
+                                           FontSize="{StaticResource FontSizeBody}"
+                                           Foreground="{DynamicResource WarningAmberBrush}"
+                                           TextWrapping="Wrap"
+                                           Visibility="{Binding SelectedAchievementsGame.HasChannelPlayerStatus, Converter={StaticResource BoolToVis}}" />
+                            </Border>
+                            <TextBlock Text="{Binding SelectedAchievementsGame.EffectiveChannelStatusText}"
+                                       helpers:TechnicalDetail.Only="True"
+                                       FontSize="{StaticResource FontSizeBody}"
+                                       Foreground="{DynamicResource SecondaryTextBrush}"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
                         <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                             <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                     Height="30"
@@ -4732,7 +4755,7 @@
                                     Padding="12,0"
                                     FontSize="{StaticResource FontSizeCaption}"
                                     Margin="0,2,0,2"
-                                    Content="在游戏库中管理与启动"
+                                    Content="在游戏库中查看"
                                     Command="{Binding JumpToGameInLibraryCommand}"
                                     CommandParameter="{Binding SelectedAchievementsGame.GameId}" />
                         </WrapPanel>
@@ -4817,7 +4840,7 @@
                                                VerticalAlignment="Center" />
                                 </WrapPanel>
                                 <TextBlock Text="{Binding PlaytimeSummaryText}"
-                                           FontFamily="{StaticResource SpawnMonoFont}"
+                                           ToolTip="{Binding PlaytimeBreakdownText}"
                                            FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource MutedTextBrush}"
                                            Margin="0,3,0,0" />
@@ -4879,7 +4902,7 @@
                                 </StackPanel>
 
                                 <StackPanel Margin="0,0,36,6">
-                                    <TextBlock Text="已绑定单机游戏" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                    <TextBlock Text="有修改器的游戏" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" />
                                     <TextBlock Text="{Binding BoundTrainerGamesCount}"
                                                FontFamily="{StaticResource SpawnMonoFont}"
                                                FontSize="{StaticResource FontSizeDisplay}"
@@ -4943,7 +4966,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
-                                        <TextBlock Text="修改器隔离沙箱目录（唯一建议配置 Defender 排除的目录）"
+                                        <TextBlock Text="修改器文件夹"
                                                    FontSize="{StaticResource FontSizeCaption}"
                                                    Foreground="{DynamicResource SecondaryTextBrush}" />
                                         <TextBlock Text="{Binding Settings.EffectiveTrainerSandboxRoot}"
@@ -4960,25 +4983,19 @@
                                                 Padding="12,0"
                                                 FontSize="{StaticResource FontSizeCaption}"
                                                 Margin="0,2,8,2"
-                                                Content="打开沙箱目录"
+                                                Content="打开修改器文件夹"
                                                 Command="{Binding OpenTrainerSandboxRootFolderCommand}" />
                                         <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                                 Height="28"
                                                 Padding="12,0"
                                                 FontSize="{StaticResource FontSizeCaption}"
                                                 Margin="0,2,0,2"
-                                                Content="Defender 排除与沙箱设置"
+                                                Content="修改器设置"
                                                 Command="{Binding OpenTrainerSandboxSettingsCommand}" />
                                     </WrapPanel>
                                 </Grid>
                             </Border>
 
-                            <!-- Concise Provenance & External Website Boundary Note -->
-                            <TextBlock Text="{Binding Settings.TrainerOverviewProvenanceSummary}"
-                                       FontSize="{StaticResource FontSizeCaption}"
-                                       Foreground="{DynamicResource SecondaryTextBrush}"
-                                       TextWrapping="Wrap"
-                                       Margin="0,8,0,0" />
                         </StackPanel>
                     </Border>
 
@@ -5003,7 +5020,7 @@
                                              Fill="{DynamicResource RunningGreenBrush}"
                                              Margin="0,0,7,0"
                                              VerticalAlignment="Center" />
-                                    <TextBlock Text="正在隔离沙箱中运行"
+                                    <TextBlock Text="修改器运行中"
                                                FontSize="{StaticResource FontSizeCaption}"
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource RunningGreenBrush}"
@@ -5041,7 +5058,7 @@
                                         Padding="12,0"
                                         FontSize="{StaticResource FontSizeCaption}"
                                         Margin="0,2,8,2"
-                                        Content="进入工作台"
+                                        Content="打开"
                                         Command="{Binding OpenActiveRunningTrainerWorkbenchCommand}" />
                                 <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                         Height="32"
@@ -5064,7 +5081,7 @@
                     <!-- Row 2: All Installed Trainers List Header -->
                     <DockPanel Grid.Row="2" LastChildFill="False" Margin="0,18,0,8">
                         <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
-                            <TextBlock Text="全部已安装修改器"
+                            <TextBlock Text="已安装的修改器"
                                        FontSize="{StaticResource FontSizeSection}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource PrimaryTextBrush}"
@@ -5076,7 +5093,7 @@
                                        Margin="10,0,0,0"
                                        VerticalAlignment="Center" />
                         </StackPanel>
-                        <TextBlock Text="在左侧点击任意游戏可进入完整工作台管理热键与存档快照"
+                        <TextBlock Text="点击左侧的游戏可以管理热键和备份"
                                    FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource MutedTextBrush}"
                                    VerticalAlignment="Center"
@@ -5250,16 +5267,19 @@
                                                         </TextBlock>
                                                     </Border>
                                                     <TextBlock Text="SHA-256: "
+                                                               helpers:TechnicalDetail.Only="True"
                                                                FontSize="{StaticResource FontSizeMeta}"
                                                                Foreground="{DynamicResource MutedTextBrush}"
                                                                VerticalAlignment="Center" />
                                                     <TextBlock Text="{Binding ShortSha256}"
+                                                               helpers:TechnicalDetail.Only="True"
                                                                ToolTip="{Binding FullSha256}"
                                                                FontFamily="{StaticResource SpawnMonoFont}"
                                                                FontSize="{StaticResource FontSizeMeta}"
                                                                Foreground="{DynamicResource SecondaryTextBrush}"
                                                                VerticalAlignment="Center" />
                                                     <TextBlock Text=" · "
+                                                               helpers:TechnicalDetail.Only="True"
                                                                FontSize="{StaticResource FontSizeMeta}"
                                                                Foreground="{DynamicResource MutedTextBrush}"
                                                                VerticalAlignment="Center" />
@@ -5340,29 +5360,29 @@
                                                             </Border.Effect>
                                                             <StackPanel>
                                                                 <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                                        Content="进入该游戏工作台"
+                                                                        Content="打开"
                                                                         Click="OnAnyPopupMenuItemClick"
                                                                         Command="{Binding OpenWorkbenchCommand}" />
                                                                 <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                                        Content="打开沙箱目录"
+                                                                        Content="打开修改器文件夹"
                                                                         Click="OnAnyPopupMenuItemClick"
                                                                         Command="{Binding OpenSandboxFolderCommand}" />
                                                                 <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                                        Content="在浏览器打开来源网页"
+                                                                        Content="打开来源网页"
                                                                         Click="OnAnyPopupMenuItemClick"
                                                                         Command="{Binding OpenSourcePageCommand}"
                                                                         Visibility="{Binding HasValidSourcePageUrl, Converter={StaticResource BoolToVis}}" />
                                                                 <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                                        Content="复制来源网页链接"
+                                                                        Content="复制来源链接"
                                                                         Click="OnAnyPopupMenuItemClick"
                                                                         Command="{Binding CopySourcePageUrlCommand}"
                                                                         Visibility="{Binding HasValidSourcePageUrl, Converter={StaticResource BoolToVis}}" />
                                                                 <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                                        Content="校验 SHA-256"
+                                                                        Content="检查文件"
                                                                         Click="OnAnyPopupMenuItemClick"
                                                                         Command="{Binding VerifyIntegrityCommand}" />
                                                                 <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                                        Content="在 VirusTotal 查看哈希"
+                                                                        Content="在 VirusTotal 查看"
                                                                         Click="OnAnyPopupMenuItemClick"
                                                                         Command="{Binding OpenVirusTotalCommand}" />
                                                                 <Border Height="1"
@@ -5408,7 +5428,7 @@
                                       HorizontalAlignment="Center"
                                       VerticalAlignment="Center" />
                             </Border>
-                            <TextBlock Text="尚未安装任何外部修改器"
+                            <TextBlock Text="还没有修改器"
                                        FontSize="{StaticResource FontSizeSection}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource PrimaryTextBrush}"
@@ -5424,19 +5444,19 @@
                                        HorizontalAlignment="Center"
                                        Margin="0,18,0,0">
                                 <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
-                                        Content="选择单机游戏开始匹配"
+                                        Content="选择游戏"
                                         Margin="0,0,8,6"
                                         Command="{Binding SelectFirstEligibleTrainerGameCommand}"
                                         Visibility="{Binding HasEligibleTrainerGame, Converter={StaticResource BoolToVis}}" />
                                 <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
-                                        Content="前往设置配置游戏库"
+                                        Content="去设置"
                                         Margin="0,0,8,6"
                                         Command="{Binding OpenLibrarySettingsCommand}"
                                         Visibility="{Binding HasEligibleTrainerGame, Converter={StaticResource InvBoolToVis}}" />
                                 <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                         Height="36"
                                         Margin="0,0,0,6"
-                                        Content="配置沙箱与 Defender 排除"
+                                        Content="加入杀毒软件白名单"
                                         Command="{Binding OpenTrainerSandboxSettingsCommand}" />
                             </WrapPanel>
                         </StackPanel>
@@ -5514,7 +5534,9 @@
                                     <Border CornerRadius="5"
                                             Padding="7,2"
                                             Margin="8,0,0,0"
-                                            VerticalAlignment="Center">
+                                            VerticalAlignment="Center"
+                                            ToolTip="{Binding AntiCheatTechnicalText}"
+                                            Visibility="{Binding HasAntiCheatBadge, Converter={StaticResource BoolToVis}}">
                                         <Border.Style>
                                             <Style TargetType="Border">
                                                 <Setter Property="Background" Value="{DynamicResource Tier0BadgeBackgroundBrush}" />
@@ -5709,8 +5731,8 @@
                                     BorderThickness="0,0,0,1"
                                     Padding="0,16,0,18">
                                 <StackPanel>
-                                    <TextBlock Text="手动导入单款游戏（目录或主程序 .exe）" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                    <TextBlock Text="输入或浏览选择单机游戏目录 / .exe 路径导入游戏库；也可随时将文件夹直接拖入主窗口"
+                                    <TextBlock Text="手动添加游戏" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock Text="选择游戏文件夹或主程序 .exe，也可以把文件夹直接拖进窗口"
                                                FontSize="{StaticResource FontSizeCaption}"
                                                Foreground="{DynamicResource SecondaryTextBrush}"
                                                TextWrapping="Wrap"
@@ -5729,7 +5751,7 @@
                                                 BorderThickness="1"
                                                 Padding="14,0">
                                             <Grid>
-                                                <TextBlock Text="粘贴游戏安装目录或主程序 .exe 路径…"
+                                                <TextBlock Text="粘贴游戏文件夹或 .exe 路径…"
                                                            FontSize="{StaticResource FontSizeCaption}"
                                                            Foreground="{DynamicResource MutedTextBrush}"
                                                            VerticalAlignment="Center"
@@ -5750,7 +5772,7 @@
                                             <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                                     Height="34"
                                                     Padding="12,0"
-                                                    Content="浏览目录"
+                                                    Content="选择文件夹"
                                                     Command="{Binding BrowseAndImportSingleGameFolderCommand}" />
                                             <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                                     Height="34"
@@ -5762,7 +5784,7 @@
                                                     Height="34"
                                                     Padding="14,0"
                                                     Margin="6,0,0,0"
-                                                    Content="导入游戏"
+                                                    Content="添加游戏"
                                                     Command="{Binding ImportManualGamePathCommand}" />
                                         </WrapPanel>
                                     </Grid>
@@ -5810,7 +5832,7 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="关闭窗口时最小化到系统托盘（推荐）" FontSize="{StaticResource FontSizeBody}" TextWrapping="Wrap" />
-                                        <TextBlock Text="保持后台离线成就监听与游戏内跳杯运行；右键托盘图标可随时完全退出"
+                                        <TextBlock Text="后台继续记录成就、弹出成就提示；右键托盘图标可以完全退出"
                                                    FontSize="{StaticResource FontSizeCaption}"
                                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                                    TextWrapping="Wrap"
@@ -5834,7 +5856,7 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="开机静默启动到系统托盘" FontSize="{StaticResource FontSizeBody}" TextWrapping="Wrap" />
-                                        <TextBlock Text="登录 Windows 后自动在后台启动 SPAWN 并驻留系统托盘，不弹出主窗口、不打扰桌面"
+                                        <TextBlock Text="登录 Windows 后在后台启动，不弹出窗口"
                                                    FontSize="{StaticResource FontSizeCaption}"
                                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                                    TextWrapping="Wrap"
@@ -5857,8 +5879,8 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                                        <TextBlock Text="挂机（AFK）判定静默时长" FontSize="{StaticResource FontSizeBody}" TextWrapping="Wrap" />
-                                        <TextBlock Text="游戏在前台但键鼠与手柄连续无输入超过该时长时，自动归入挂机时长"
+                                        <TextBlock Text="多久没操作算挂机" FontSize="{StaticResource FontSizeBody}" TextWrapping="Wrap" />
+                                        <TextBlock Text="游戏在前台但键鼠和手柄超过这个时间没操作时，不计入游玩时长"
                                                    FontSize="{StaticResource FontSizeCaption}"
                                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                                    TextWrapping="Wrap"
@@ -5886,10 +5908,10 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                                        <TextBlock Text="反作弊安全守卫状态"
+                                        <TextBlock Text="网游保护"
                                                    FontSize="{StaticResource FontSizeBody}"
                                                    TextWrapping="Wrap" />
-                                        <TextBlock Text="自动监控受保护网游及其守护进程，必要时物理清场并进入 15 秒安全冷却"
+                                        <TextBlock Text="玩网游时自动停用修改器等功能，网游退出 15 秒后恢复"
                                                    FontSize="{StaticResource FontSizeCaption}"
                                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                                    TextWrapping="Wrap"
@@ -5938,7 +5960,7 @@
                                                        FontWeight="SemiBold"
                                                        VerticalAlignment="Center" />
                                             <Button Style="{StaticResource AccentLinkButtonStyle}"
-                                                    Content="前往 Steam 官方申请"
+                                                    Content="去 Steam 申请"
                                                     FontSize="{StaticResource FontSizeCaption}"
                                                     Margin="12,0,0,0"
                                                     VerticalAlignment="Center"
@@ -5959,7 +5981,7 @@
                                         </StackPanel>
                                     </Grid>
 
-                                    <TextBlock Text="用于加速拉取官方成就名称、描述与图标。自定义密钥须为 32 位十六进制字符，仅保存在本机并按当前 Windows 账户加密，绝不写入明文日志。"
+                                    <TextBlock Text="用来更快获取成就名称、描述和图标。密钥是 32 位字符，只加密保存在这台电脑上。"
                                                FontSize="{StaticResource FontSizeCaption}"
                                                Foreground="{DynamicResource SecondaryTextBrush}"
                                                Margin="0,8,0,12"
@@ -6013,12 +6035,12 @@
                                                       IsChecked="{Binding ShowCustomSteamApiKey, Mode=TwoWay}" />
                                             <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
                                                     Height="34"
-                                                    Content="加密保存密钥"
+                                                    Content="保存"
                                                     Command="{Binding SaveCustomSteamApiKeyCommand}" />
                                             <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                                     Height="34"
                                                     Margin="8,0,0,0"
-                                                    Content="清除自定义"
+                                                    Content="清除"
                                                     Command="{Binding ClearCustomSteamApiKeyCommand}" />
                                         </WrapPanel>
                                     </Grid>
@@ -6036,7 +6058,7 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="成就名称与描述语言偏好" FontSize="{StaticResource FontSizeBody}" TextWrapping="Wrap" />
-                                        <TextBlock Text="同步 Steam 官方成就元数据时优先请求该语言，切换后可在游戏成就页点击刷新元数据生效"
+                                        <TextBlock Text="切换后，到游戏的成就页点「更新成就名称和图标」生效"
                                                    FontSize="{StaticResource FontSizeCaption}"
                                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                                    TextWrapping="Wrap"
@@ -6062,8 +6084,8 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                                        <TextBlock Text="默认显示隐藏成就达成条件（剧透开关）" FontSize="{StaticResource FontSizeBody}" TextWrapping="Wrap" />
-                                        <TextBlock Text="关闭时，未解锁的隐藏成就默认折叠条件，点击单条时再展开"
+                                        <TextBlock Text="默认显示隐藏成就的条件（剧透）" FontSize="{StaticResource FontSizeBody}" TextWrapping="Wrap" />
+                                        <TextBlock Text="关闭时，隐藏成就的条件默认折叠，点开才显示"
                                                    FontSize="{StaticResource FontSizeCaption}"
                                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                                    TextWrapping="Wrap"
@@ -6089,8 +6111,8 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                                        <TextBlock Text="启用游戏内成就弹窗（关闭即进入免打扰）" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                        <TextBlock Text="关闭后游玩期间不再弹出屏幕跳杯通知，成就进度仍在后台照常记录"
+                                        <TextBlock Text="游戏内成就弹窗" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBlock Text="关闭后不再弹出成就提示，成就照常记录"
                                                    FontSize="{StaticResource FontSizeCaption}"
                                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                                    TextWrapping="Wrap"
@@ -6112,8 +6134,8 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                                        <TextBlock Text="游戏内跳杯弹窗样式" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                        <TextBlock Text="选择 PS5 奖杯主题时，集齐最后一项达成 100% 将自动连发「白金奖杯」庆典弹窗"
+                                        <TextBlock Text="弹窗样式" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBlock Text="PS5 奖杯样式下，解锁全部成就时会再弹出白金奖杯"
                                                    FontSize="{StaticResource FontSizeCaption}"
                                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                                    TextWrapping="Wrap"
@@ -6140,7 +6162,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Grid.Column="0"
-                                               Text="弹窗屏幕显示位置"
+                                               Text="弹窗位置"
                                                FontSize="{StaticResource FontSizeBody}"
                                                TextWrapping="Wrap"
                                                VerticalAlignment="Center"
@@ -6167,7 +6189,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                                            <TextBlock Text="解锁提示音效" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            <TextBlock Text="提示音" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                             <StackPanel Orientation="Horizontal"
                                                         Margin="0,4,0,0"
                                                         VerticalAlignment="Center"
@@ -6235,7 +6257,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                                        <TextBlock Text="弹窗音频输出设备" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBlock Text="播放设备" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                         <TextBlock Text="{Binding AudioRoutingStatusText}"
                                                    FontSize="{StaticResource FontSizeCaption}"
                                                    Foreground="{DynamicResource SecondaryTextBrush}"
@@ -6269,8 +6291,8 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                                        <TextBlock Text="解锁提示音音量" FontSize="{StaticResource FontSizeBody}" TextWrapping="Wrap" />
-                                        <TextBlock Text="Steam 原版音效按原始响度播放（100% 与 Steam 一致），静音状态下拖动滑块将自动取消静音"
+                                        <TextBlock Text="音量" FontSize="{StaticResource FontSizeBody}" TextWrapping="Wrap" />
+                                        <TextBlock Text="100% 与 Steam 原版音量一致；静音时拖动滑块会自动取消静音"
                                                    FontSize="{StaticResource FontSizeCaption}"
                                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                                    TextWrapping="Wrap"
@@ -6308,9 +6330,9 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                                            <TextBlock Text="实时跳杯效果实测" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                            <TextBlock Text="预览当前主题、显示位置与提示音效果，弹窗采用点击穿透设计，绝不抢占游戏画面焦点"
-                                                       ToolTip="技术实现：独立 OverlayHost 进程搭配 WS_EX_NOACTIVATE + WS_EX_TRANSPARENT 置顶分层窗口"
+                                            <TextBlock Text="试一下" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            <TextBlock Text="预览当前样式、位置和提示音。弹窗不会抢走游戏的鼠标和键盘"
+                                                       ToolTip="技术实现：独立 OverlayHost 进程搭配 WS_EX_NOACTIVATE + WS_EX_TRANSPARENT 置顶分层窗口" helpers:TechnicalDetail.ToolTipOnly="True"
                                                        FontSize="{StaticResource FontSizeCaption}"
                                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                                        TextWrapping="Wrap"
@@ -6318,16 +6340,16 @@
                                         </StackPanel>
                                         <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                             <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
-                                                    Content="预览 PS5 白金连发"
+                                                    Content="预览白金奖杯"
                                                     Command="{Binding TriggerPlatinumChainTestCommand}"
                                                     Margin="0,2,8,2" />
                                             <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
-                                                    Content="立即弹出测试成就"
+                                                    Content="弹出测试成就"
                                                     Command="{Binding TriggerTestToastCommand}"
                                                     Margin="0,2,0,2" />
                                         </WrapPanel>
                                     </Grid>
-                                    <TextBlock Text="提示：建议在游戏画面设置中选择「无边框窗口化」以获得最佳游戏内弹窗显示效果（独占全屏模式下系统可能屏蔽外部置顶层）。"
+                                    <TextBlock Text="提示：游戏里选「无边框窗口」显示效果最好，独占全屏时弹窗可能被挡住。"
                                                FontSize="{StaticResource FontSizeCaption}"
                                                Foreground="{DynamicResource MutedTextBrush}"
                                                TextWrapping="Wrap"
@@ -6338,40 +6360,65 @@
 
                         <!-- Category 6: Trainer & Security Sandbox (SettingsCategory.TrainerAndSandbox) -->
                         <StackPanel Visibility="{Binding SelectedCategory, Converter={StaticResource EqToVis}, ConverterParameter=TrainerAndSandbox}">
-                            <!-- 0. Trainer Source Provenance & External Website Boundary Disclosure -->
+                            <!-- 0. Trainer source note: confirmed once before first use (D-37); full text on demand here -->
                             <Border BorderBrush="{DynamicResource DividerBrush}"
                                     BorderThickness="0,0,0,1"
-                                    Padding="0,12,0,16">
+                                    Padding="0,12,0,12">
                                 <StackPanel>
-                                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding TrainerSourceProvenanceTitle}"
-                                                   FontSize="{StaticResource FontSizeBody}"
-                                                   FontWeight="SemiBold"
-                                                   VerticalAlignment="Center" />
-                                        <Border CornerRadius="4"
-                                                Background="{DynamicResource InfoBannerBackgroundBrush}"
-                                                BorderBrush="{DynamicResource InfoBannerBorderBrush}"
-                                                BorderThickness="1"
-                                                Padding="7,1.5"
-                                                Margin="10,0,0,0"
-                                                VerticalAlignment="Center">
-                                            <TextBlock Text="非 SPAWN 内置 · 外部网站按需直连 / 本地导入"
+                                    <DockPanel LastChildFill="False">
+                                        <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding TrainerSourceProvenanceTitle}"
+                                                       FontSize="{StaticResource FontSizeBody}"
+                                                       FontWeight="SemiBold" />
+                                            <TextBlock Text="SPAWN 不内置任何修改器，修改器来自第三方网站或你的本地导入"
                                                        FontSize="{StaticResource FontSizeCaption}"
-                                                       FontWeight="SemiBold"
-                                                       Foreground="{DynamicResource AccentBrush}" />
-                                        </Border>
-                                    </WrapPanel>
-                                    <TextBlock Text="{Binding TrainerSourceProvenanceDescription}"
-                                               FontSize="{StaticResource FontSizeCaption}"
-                                               Foreground="{DynamicResource SecondaryTextBrush}"
-                                               TextWrapping="Wrap"
-                                               Margin="0,6,0,0" />
-                                    <TextBlock Text="在线检索外部站点白名单：https://flingtrainer.com · https://archive.flingtrainer.com（Opt-in） | 本地文件标识：本地导入 · 用户手动添加"
-                                               FontFamily="{StaticResource SpawnMonoFont}"
-                                               FontSize="{StaticResource FontSizeCaption}"
-                                               Foreground="{DynamicResource MutedTextBrush}"
-                                               TextWrapping="Wrap"
-                                               Margin="0,6,0,0" />
+                                                       Foreground="{DynamicResource SecondaryTextBrush}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,2,0,0" />
+                                        </StackPanel>
+                                        <ToggleButton x:Name="TrainerSourceNoteToggle"
+                                                      DockPanel.Dock="Right"
+                                                      Cursor="Hand"
+                                                      VerticalAlignment="Center"
+                                                      AutomationProperties.Name="查看修改器来源说明">
+                                            <ToggleButton.Template>
+                                                <ControlTemplate TargetType="ToggleButton">
+                                                    <Border x:Name="Bd"
+                                                            CornerRadius="14"
+                                                            Padding="12,4"
+                                                            Background="Transparent"
+                                                            BorderBrush="{DynamicResource ControlBorderBrush}"
+                                                            BorderThickness="1">
+                                                        <TextBlock x:Name="Label"
+                                                                   Text="查看"
+                                                                   FontSize="{StaticResource FontSizeCaption}"
+                                                                   Foreground="{DynamicResource PrimaryTextBrush}" />
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ItemHoverBrush}" />
+                                                        </Trigger>
+                                                        <Trigger Property="IsChecked" Value="True">
+                                                            <Setter TargetName="Label" Property="Text" Value="收起" />
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </ToggleButton.Template>
+                                        </ToggleButton>
+                                    </DockPanel>
+                                    <StackPanel Visibility="{Binding IsChecked, ElementName=TrainerSourceNoteToggle, Converter={StaticResource BoolToVis}}"
+                                                Margin="0,8,0,0">
+                                        <TextBlock Text="{Binding TrainerSourceProvenanceDescription}"
+                                                   FontSize="{StaticResource FontSizeCaption}"
+                                                   Foreground="{DynamicResource SecondaryTextBrush}"
+                                                   TextWrapping="Wrap" />
+                                        <TextBlock Text="{Binding TrainerSourceProvenanceTechnicalDetails}"
+                                                   helpers:TechnicalDetail.Only="True"
+                                                   FontSize="{StaticResource FontSizeCaption}"
+                                                   Foreground="{DynamicResource MutedTextBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,6,0,0" />
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
 
@@ -6380,8 +6427,8 @@
                                     BorderThickness="0,0,0,1"
                                     Padding="0,12,0,18">
                                 <StackPanel>
-                                    <TextBlock Text="修改器隔离沙箱根目录（建议纯英文路径）" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                    <TextBlock Text="所有已导入修改器均集中存放于此沙箱目录，是唯一允许配置杀软排除的目录。当前生效路径："
+                                    <TextBlock Text="修改器文件夹（建议用英文路径）" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock Text="导入的修改器都放在这里，杀毒软件白名单只需要加这一个文件夹。当前位置："
                                                FontSize="{StaticResource FontSizeCaption}"
                                                Foreground="{DynamicResource SecondaryTextBrush}"
                                                TextWrapping="Wrap"
@@ -6421,7 +6468,7 @@
                                                 BorderThickness="1"
                                                 Padding="14,0">
                                             <Grid>
-                                                <TextBlock Text="留空使用默认目录，或填纯英文路径（如 D:\SpawnSandbox\Trainers）"
+                                                <TextBlock Text="留空使用默认文件夹，或填英文路径（如 D:\SpawnSandbox\Trainers）"
                                                            FontSize="{StaticResource FontSizeCaption}"
                                                            Foreground="{DynamicResource MutedTextBrush}"
                                                            VerticalAlignment="Center"
@@ -6472,7 +6519,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-                                            <TextBlock Text="Windows Defender 单一沙箱排除助手"
+                                            <TextBlock Text="加入杀毒软件白名单"
                                                        FontSize="{StaticResource FontSizeBody}"
                                                        FontWeight="SemiBold"
                                                        VerticalAlignment="Center" />
@@ -6494,7 +6541,7 @@
                                                 Height="30"
                                                 Padding="12,0"
                                                 FontSize="{StaticResource FontSizeCaption}"
-                                                Content="检测状态"
+                                                Content="检查"
                                                 Command="{Binding InspectDefenderExclusionCommand}"
                                                 IsEnabled="{Binding IsDefenderWorking, Converter={StaticResource EqToBool}, ConverterParameter=False}" />
                                     </Grid>
@@ -6511,8 +6558,8 @@
                                                 Height="34"
                                                 Padding="16,0"
                                                 Margin="0,0,8,6"
-                                                Content="添加沙箱目录排除（单次管理员确认）"
-                                                ToolTip="仅通过 Windows 原生 WMI 为单一修改器沙箱目录添加 Defender 排除项"
+                                                Content="加入白名单"
+                                                ToolTip="只把修改器文件夹加入 Defender 白名单，需要管理员确认一次"
                                                 Command="{Binding RequestDefenderExclusionCommand}"
                                                 IsEnabled="{Binding IsDefenderWorking, Converter={StaticResource EqToBool}, ConverterParameter=False}"
                                                 Visibility="{Binding IsDefenderNotExcluded, Converter={StaticResource BoolToVis}}" />
@@ -6520,7 +6567,7 @@
                                                 Height="34"
                                                 Padding="14,0"
                                                 Margin="0,0,8,6"
-                                                Content="已排除 · 重新配置"
+                                                Content="重新加入"
                                                 Command="{Binding RequestDefenderExclusionCommand}"
                                                 IsEnabled="{Binding IsDefenderWorking, Converter={StaticResource EqToBool}, ConverterParameter=False}"
                                                 Visibility="{Binding IsDefenderExcluded, Converter={StaticResource BoolToVis}}" />
@@ -6528,13 +6575,13 @@
                                                 Height="34"
                                                 Padding="12,0"
                                                 Margin="0,0,8,6"
-                                                Content="复制沙箱路径"
+                                                Content="复制文件夹路径"
                                                 Command="{Binding CopySandboxPathCommand}" />
                                         <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                                 Height="34"
                                                 Padding="12,0"
                                                 Margin="0,0,0,6"
-                                                Content="打开 Defender 排除设置"
+                                                Content="打开 Defender 设置"
                                                 Command="{Binding OpenDefenderSettingsCommand}" />
                                     </WrapPanel>
 
@@ -6547,11 +6594,11 @@
                                             Margin="0,8,0,0"
                                             Visibility="{Binding ShowDefenderManualGuidance, Converter={StaticResource BoolToVis}}">
                                         <StackPanel>
-                                            <TextBlock Text="手动添加沙箱排除目录指引"
+                                            <TextBlock Text="手动加入白名单"
                                                        FontSize="{StaticResource FontSizeBody}"
                                                        FontWeight="SemiBold"
                                                        Foreground="{DynamicResource AccentBrush}" />
-                                            <TextBlock Text="1. 点击上方「复制沙箱路径」复制修改器隔离目录；&#x0a;2. 点击「打开 Defender 排除设置」（或在您的第三方安全软件中打开信任区/白名单）；&#x0a;3. 选择「添加排除项 → 文件夹」，粘贴沙箱目录并保存后，点击「检测状态」验证。"
+                                            <TextBlock Text="1. 点上方「复制文件夹路径」；&#x0a;2. 点「打开 Defender 设置」（用其他杀毒软件的话，打开它的信任区或白名单）；&#x0a;3. 选择「添加排除项 → 文件夹」，粘贴路径并保存，再点「检查」确认。"
                                                        FontSize="{StaticResource FontSizeCaption}"
                                                        Foreground="{DynamicResource PrimaryTextBrush}"
                                                        TextWrapping="Wrap"
@@ -6573,12 +6620,12 @@
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                                                <TextBlock Text="Windows 11 智能应用控制（Smart App Control）提示"
+                                                <TextBlock Text="Windows 智能应用控制已开启"
                                                            FontSize="{StaticResource FontSizeBody}"
                                                            FontWeight="SemiBold"
                                                            Foreground="{DynamicResource Tier1BadgeForegroundBrush}"
                                                            TextWrapping="Wrap" />
-                                                <TextBlock Text="智能应用控制处于强制模式时，Defender 排除项无法绕过系统拦截，且 SPAWN 绝不会尝试通过程序关闭该保护。"
+                                                <TextBlock Text="开启时，白名单也放行不了修改器。SPAWN 不会替你关闭这项保护。"
                                                            FontSize="{StaticResource FontSizeCaption}"
                                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                                            TextWrapping="Wrap"
@@ -6589,7 +6636,7 @@
                                                     Height="30"
                                                     Padding="12,0"
                                                     FontSize="{StaticResource FontSizeCaption}"
-                                                    Content="微软官方说明"
+                                                    Content="查看微软说明"
                                                     Command="{Binding OpenSmartAppControlLearnMoreCommand}"
                                                     VerticalAlignment="Center" />
                                         </Grid>
@@ -6608,9 +6655,9 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
-                                            <TextBlock Text="修改器静音策略（零注入）" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                            <TextBlock Text="默认完全静音，防止修改器背景音乐和刺耳提示音打扰游戏；“保留提示音”为实验性选项，仅对新版 FLiNG 生效"
-                                                       ToolTip="技术机制：A0 启动前预写（INI 关音乐 + 27B 静音 MIDI）+ MTA WASAPI 全端点会话静音"
+                                            <TextBlock Text="修改器声音" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            <TextBlock Text="默认完全静音，避免修改器的背景音乐和提示音打扰游戏；「保留提示音」是实验功能，只对新版 FLiNG 有效"
+                                                       ToolTip="技术机制：A0 启动前预写（INI 关音乐 + 27B 静音 MIDI）+ MTA WASAPI 全端点会话静音" helpers:TechnicalDetail.ToolTipOnly="True"
                                                        FontSize="{StaticResource FontSizeCaption}"
                                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                                        TextWrapping="Wrap"
@@ -6634,7 +6681,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Grid.Column="0"
-                                                   Text="实验性提示音音量"
+                                                   Text="提示音音量（实验）"
                                                    FontSize="{StaticResource FontSizeBody}"
                                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                                    VerticalAlignment="Center" />
@@ -6660,8 +6707,8 @@
                                         </Grid.ColumnDefinitions>
                                         <CheckBox Grid.Column="0"
                                                   Style="{StaticResource ModernSwitchCheckBoxStyle}"
-                                                  Content="启动前自动静音修改器背景音乐（自动备份原配置，随时可还原）"
-                                                  ToolTip="技术机制：A0 启动前预写（修改器 INI 静音 + 27B 纯静音 MIDI，并自动生成 .spawn_bak 备份）"
+                                                  Content="启动前关掉修改器背景音乐（会备份原设置，可还原）"
+                                                  ToolTip="技术机制：A0 启动前预写（修改器 INI 静音 + 27B 纯静音 MIDI，并自动生成 .spawn_bak 备份）" helpers:TechnicalDetail.ToolTipOnly="True"
                                                   IsChecked="{Binding TrainerEnableA0PreMute, Mode=TwoWay}"
                                                   Margin="0,0,12,0"
                                                   VerticalAlignment="Center" />
@@ -6670,8 +6717,8 @@
                                                 Height="30"
                                                 Padding="12,0"
                                                 FontSize="{StaticResource FontSizeCaption}"
-                                                Content="还原静音备份"
-                                                ToolTip="还原 A0 启动前预写备份的原始修改器配置文件"
+                                                Content="还原原设置"
+                                                ToolTip="还原 A0 启动前预写备份的原始修改器配置文件" helpers:TechnicalDetail.ToolTipOnly="True"
                                                 Command="{Binding RestoreTrainerA0BackupsCommand}" />
                                     </Grid>
                                 </StackPanel>
@@ -6688,9 +6735,9 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
-                                            <TextBlock Text="无小键盘热键代理按压时长（50–120 ms）" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                            <TextBlock Text="默认 75 ms，兼顾热键识别率与响应速度；若修改器偶发漏识别按键可适当调高"
-                                                       ToolTip="默认时序：修饰键 20 ms 前置 + 75 ms 保持 + 20 ms 释放"
+                                            <TextBlock Text="热键按下时长（50–120 ms）" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            <TextBlock Text="默认 75 ms；修改器偶尔没反应时可以调高"
+                                                       ToolTip="默认时序：修饰键 20 ms 前置 + 75 ms 保持 + 20 ms 释放" helpers:TechnicalDetail.ToolTipOnly="True"
                                                        FontSize="{StaticResource FontSizeCaption}"
                                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                                        TextWrapping="Wrap"
@@ -6714,18 +6761,18 @@
                                     </Grid>
 
                                     <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
-                                              Content="硬件扫描码兼容模式（仅极少数旧游戏热键无响应时开启，默认关闭）"
-                                              ToolTip="技术机制：启用 KEYEVENTF_SCANCODE 纯硬件扫描码发送模式以兼容旧版 DirectInput 工具"
+                                              Content="兼容模式（只在少数旧游戏热键没反应时开启）"
+                                              ToolTip="技术机制：启用 KEYEVENTF_SCANCODE 纯硬件扫描码发送模式以兼容旧版 DirectInput 工具" helpers:TechnicalDetail.ToolTipOnly="True"
                                               IsChecked="{Binding TrainerDefaultScanCodeMode, Mode=TwoWay}"
                                               Margin="0,12,0,0" />
 
                                     <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
-                                              Content="游戏退出时自动停止修改器并清理沙箱进程树（推荐）"
+                                              Content="游戏退出时自动关闭修改器（推荐）"
                                               IsChecked="{Binding TrainerStopWithGameExit, Mode=TwoWay}"
                                               Margin="0,10,0,0" />
 
                                     <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
-                                              Content="启动修改器后自动隐藏其原窗口（仍可随时点击「显示原窗口」）"
+                                              Content="启动后隐藏修改器窗口（可随时点「显示原窗口」）"
                                               IsChecked="{Binding TrainerHideOriginalWindowOnLaunch, Mode=TwoWay}"
                                               Margin="0,10,0,0" />
                                 </StackPanel>
@@ -6742,8 +6789,8 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
-                                            <TextBlock Text="启动修改器前自动备份当前存档（轻量快照）" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                            <TextBlock Text="超体积阈值或存档被占用时自动跳过，绝不阻断修改器启动；回滚前自动创建安全备份"
+                                            <TextBlock Text="开修改器前自动备份存档" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            <TextBlock Text="存档太大或正被占用时会跳过，不影响修改器启动"
                                                        FontSize="{StaticResource FontSizeCaption}"
                                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                                        TextWrapping="Wrap"
@@ -6757,7 +6804,7 @@
 
                                     <WrapPanel Orientation="Horizontal" Margin="0,12,0,0">
                                         <StackPanel Orientation="Horizontal" Margin="0,0,24,4" VerticalAlignment="Center">
-                                            <TextBlock Text="每游戏滚动保留份数："
+                                            <TextBlock Text="每个游戏保留："
                                                        FontSize="{StaticResource FontSizeBody}"
                                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                                        VerticalAlignment="Center" />
@@ -6770,7 +6817,7 @@
                                                       SelectedValue="{Binding SelectedTrainerSnapshotRetentionCount, Mode=TwoWay}" />
                                         </StackPanel>
                                         <StackPanel Orientation="Horizontal" Margin="0,0,0,4" VerticalAlignment="Center">
-                                            <TextBlock Text="单次跳过阈值："
+                                            <TextBlock Text="存档超过这个大小就跳过："
                                                        FontSize="{StaticResource FontSizeBody}"
                                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                                        VerticalAlignment="Center" />
@@ -6790,11 +6837,11 @@
                             <Border Padding="0,16,0,0">
                                 <StackPanel>
                                     <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
-                                              Content="检索修改器时包含第三方外部网站 FLiNG 归档站历史索引（archive.flingtrainer.com · Opt-in，7 天本地缓存，默认关闭）"
+                                              Content="搜索时也查 FLiNG 归档站的旧版本（archive.flingtrainer.com，默认关闭）"
                                               IsChecked="{Binding TrainerIncludeFlingArchive, Mode=TwoWay}" />
 
                                     <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
-                                              Content="vgk.sys 严格模式：检测到 Riot Vanguard 驱动驻留时一律禁止启动任何修改器"
+                                              Content="Vanguard 严格模式：电脑上装有 Riot Vanguard 时一律不启动修改器"
                                               IsChecked="{Binding TrainerStrictVanguardMode, Mode=TwoWay}"
                                               Margin="0,12,0,0" />
                                 </StackPanel>
@@ -6952,7 +6999,7 @@
                                                        FontSize="{StaticResource FontSizeBody}"
                                                        FontWeight="SemiBold"
                                                        Foreground="{DynamicResource WarningAmberBrush}" />
-                                            <TextBlock Text="仅正式版（release 通道）会检查 GitHub Releases 签名更新；开发版与源码运行永不向远端发起更新请求。"
+                                            <TextBlock Text="只有正式版会检查更新；开发版不会联网检查。"
                                                        FontSize="{StaticResource FontSizeCaption}"
                                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                                        TextWrapping="Wrap"
@@ -6994,12 +7041,12 @@
                                 <StackPanel>
                                     <TextBlock Text="更新策略" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" />
                                     <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
-                                              Content="自动检查正式版更新（启动后 60 秒检查一次，之后每 24 小时检查一次）"
+                                              Content="自动检查更新（启动一分钟后，之后每天一次）"
                                               IsChecked="{Binding Update.AutoCheckEnabled, Mode=TwoWay}"
                                               IsEnabled="{Binding Update.IsUpdateSupported}"
                                               Margin="0,12,0,0" />
                                     <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
-                                              Content="空闲且仅驻留系统托盘时自动静默安装（关闭后改为「仅提醒」）"
+                                              Content="在托盘空闲时自动安装（关闭后只提醒）"
                                               IsChecked="{Binding Update.AutoInstallWhenIdle, Mode=TwoWay}"
                                               IsEnabled="{Binding Update.IsUpdateSupported}"
                                               Margin="0,12,0,0" />
@@ -7051,10 +7098,10 @@
                             <!-- Latest 20 Update History Records -->
                             <Border Padding="0,16,0,0">
                                 <StackPanel>
-                                    <TextBlock Text="最近更新记录（最多保留 20 条）"
+                                    <TextBlock Text="最近更新记录"
                                                FontSize="{StaticResource FontSizeBody}"
                                                FontWeight="SemiBold" />
-                                    <TextBlock Text="暂无更新记录。"
+                                    <TextBlock Text="还没有更新记录"
                                                FontSize="{StaticResource FontSizeCaption}"
                                                Foreground="{DynamicResource MutedTextBrush}"
                                                Margin="0,10,0,0"
@@ -7258,7 +7305,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                                        <TextBlock Text="应用数据与运行目录" FontSize="{StaticResource FontSizeBody}" />
+                                        <TextBlock Text="数据目录" FontSize="{StaticResource FontSizeBody}" />
                                         <TextBlock Text="{Binding DataRootPath}"
                                                    FontFamily="{StaticResource SpawnMonoFont}"
                                                    FontSize="{StaticResource FontSizeMeta}"
@@ -7315,12 +7362,12 @@
                         Visibility="Collapsed"
                         IsHitTestVisible="False">
                     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <TextBlock Text="松开鼠标导入单机游戏目录或外部修改器"
+                        <TextBlock Text="松开即可导入游戏或修改器"
                                    FontSize="{StaticResource FontSizeTitle}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource AccentBrush}"
                                    HorizontalAlignment="Center" />
-                        <TextBlock Text="游戏库视图将自动入库并同步成就；「修改器」页面或游戏详情修改器子页签将自动校验魔数与 SHA-256 并导入沙箱"
+                        <TextBlock Text="在游戏库松开会添加游戏；在修改器页面松开会导入修改器"
                                    FontSize="{StaticResource FontSizeBody}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    Margin="0,6,0,0"

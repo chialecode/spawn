@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:conv="clr-namespace:Spawn.Host.Converters"
+             xmlns:helpers="clr-namespace:Spawn.Host.Helpers"
              xmlns:contracts="clr-namespace:Spawn.Contracts;assembly=Spawn.Contracts"
              xmlns:savesVm="clr-namespace:Spawn.Host.ViewModels.Saves"
              FontFamily="{DynamicResource SpawnUiFont}"
@@ -25,31 +26,33 @@
                 BorderThickness="0,0,0,1"
                 Padding="0,12,0,16">
             <StackPanel>
-                <TextBlock Text="全局存档时间机器默认策略" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" />
-                <TextBlock Text="支持 FastCDC + BLAKE3 + Zstd 块级去重与多分支树状存档；新入库游戏默认继承下方策略。"
+                <TextBlock Text="自动备份" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" />
+                <TextBlock Text="对之后添加的游戏生效。"
                            FontSize="{StaticResource FontSizeCaption}"
                            Foreground="{DynamicResource SecondaryTextBrush}"
                            TextWrapping="Wrap"
                            Margin="0,3,0,12" />
 
                 <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
-                          Content="游戏运行期间启用防撕裂静默热备（文件停止写入后自动增量快照）"
+                          Content="游玩中自动备份（每次游戏存档写完后）"
                           IsChecked="{Binding SaveAutoWatchByDefault, Mode=TwoWay}" />
 
                 <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
-                          Content="游戏退出后自动创建退出存档快照（内容无变化时自动跳过）"
+                          Content="退出游戏后自动备份（存档没变就跳过）"
                           IsChecked="{Binding SavePostExitSnapshotByDefault, Mode=TwoWay}"
                           Margin="0,10,0,0" />
 
                 <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
-                          Content="快照默认包含 [config] 配置文件（云同步仍严格仅传 [save] 防跨机分辨率冲突）"
+                          Content="备份时包含游戏设置（云同步只传存档，避免两台电脑的画面设置互相覆盖）"
                           IsChecked="{Binding SaveIncludeConfigByDefault, Mode=TwoWay}"
                           Margin="0,10,0,0" />
 
-                <DockPanel LastChildFill="False" Margin="0,14,0,0">
+                <DockPanel LastChildFill="False"
+                           helpers:TechnicalDetail.Only="True"
+                           Margin="0,14,0,0">
                     <StackPanel DockPanel.Dock="Left" MaxWidth="440">
-                        <TextBlock Text="防撕裂静默等待窗口（500–15000 ms）" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" />
-                        <TextBlock Text="默认 2500 ms：等待游戏写完整个存档后再采样，并执行前后元数据双校验。"
+                        <TextBlock Text="存档写入后的静默等待（500–15000 ms）" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" />
+                        <TextBlock Text="默认 2500 ms：文件停止写入后再采样，采样前后做元数据双校验，避免备份到写了一半的存档（防撕裂）。"
                                    FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    Margin="0,2,0,0" />
@@ -73,7 +76,7 @@
 
                 <WrapPanel Orientation="Horizontal" Margin="0,12,0,0">
                     <StackPanel Orientation="Horizontal" Margin="0,0,24,4" VerticalAlignment="Center">
-                        <TextBlock Text="非固定快照滚动保留上限："
+                        <TextBlock Text="最多保留（不含固定的）："
                                    FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    VerticalAlignment="Center" />
@@ -90,7 +93,7 @@
                                   SelectedValue="{Binding SaveDefaultMaxRollingSnapshots, Mode=TwoWay}" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,4" VerticalAlignment="Center">
-                        <TextBlock Text="单次快照体积上限："
+                        <TextBlock Text="单次备份大小上限："
                                    FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    VerticalAlignment="Center" />
@@ -110,9 +113,10 @@
             </StackPanel>
         </Border>
 
-        <!-- 2. Ludusavi Precompiled Rule Index & CAS Vault GC -->
+        <!-- 2. Ludusavi Precompiled Rule Index & CAS Vault GC (technical details only) -->
         <Border BorderBrush="{DynamicResource DividerBrush}"
                 BorderThickness="0,0,0,1"
+                helpers:TechnicalDetail.Only="True"
                 Padding="0,16">
             <StackPanel>
                 <DockPanel LastChildFill="False">
@@ -148,14 +152,21 @@
         <!-- 3. Decentralized Cloud Sync Endpoints (LocalFolder / WebDAV / S3) -->
         <Border Padding="0,16,0,0">
             <StackPanel>
-                <TextBlock Text="去中心化云同步端点（32MB SPPK · 本地目录 / WebDAV / S3）"
+                <TextBlock Text="云同步"
                            FontSize="{StaticResource FontSizeBody}"
                            FontWeight="SemiBold" />
-                <TextBlock Text="同步只上传不可变 32MB SPPK 数据包与 JSON 血缘指针，严禁同步 spawn.db；访问密钥经 Windows CurrentUser DPAPI 加密存为独立 .sec 文件。"
+                <TextBlock Text="把备份同步到你自己的网盘文件夹、NAS 或云存储，换台电脑也能接着玩。"
                            FontSize="{StaticResource FontSizeCaption}"
                            Foreground="{DynamicResource SecondaryTextBrush}"
                            TextWrapping="Wrap"
-                           Margin="0,3,0,12" />
+                           Margin="0,3,0,0" />
+                <TextBlock Text="只上传不可变的 32MB SPPK 数据包与 JSON 血缘指针，从不上传 spawn.db；访问密钥经 Windows CurrentUser DPAPI 加密，存为独立 .sec 文件。"
+                           helpers:TechnicalDetail.Only="True"
+                           FontSize="{StaticResource FontSizeCaption}"
+                           Foreground="{DynamicResource MutedTextBrush}"
+                           TextWrapping="Wrap"
+                           Margin="0,3,0,0" />
+                <Border Height="12" />
 
                 <!-- Configured Endpoints List -->
                 <ItemsControl ItemsSource="{Binding CloudSyncEndpoints}" Margin="0,0,0,12">
@@ -184,7 +195,7 @@
                                                     Margin="8,0,0,0"
                                                     VerticalAlignment="Center"
                                                     Visibility="{Binding IsDefault, Converter={StaticResource BoolToVis}}">
-                                                <TextBlock Text="默认端点"
+                                                <TextBlock Text="默认"
                                                            FontSize="{StaticResource FontSizeMeta}"
                                                            FontWeight="SemiBold"
                                                            Foreground="{DynamicResource AccentBrush}" />
@@ -238,11 +249,11 @@
                         BorderThickness="1"
                         Padding="14,12">
                     <StackPanel>
-                        <TextBlock Text="新增云同步端点" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" Margin="0,0,0,10" />
+                        <TextBlock Text="添加同步位置" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" Margin="0,0,0,10" />
 
                         <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
                             <StackPanel Margin="0,0,12,6">
-                                <TextBlock Text="端点名称" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
+                                <TextBlock Text="名称" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
                                 <TextBox Width="180"
                                          Height="30"
                                          Padding="8,4"
@@ -255,7 +266,7 @@
                             </StackPanel>
 
                             <StackPanel Margin="0,0,12,6">
-                                <TextBlock Text="同步协议" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
+                                <TextBlock Text="同步方式" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
                                 <ComboBox Style="{StaticResource SaveThemeComboBoxStyle}"
                                           Background="{DynamicResource CapsuleInputBackgroundBrush}"
                                           BorderBrush="{DynamicResource ControlBorderBrush}"
@@ -269,7 +280,7 @@
                             </StackPanel>
 
                             <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
-                                      Content="设为默认端点"
+                                      Content="设为默认"
                                       Margin="0,22,0,6"
                                       IsChecked="{Binding NewCloudEndpointIsDefault, Mode=TwoWay}" />
                         </WrapPanel>
@@ -280,7 +291,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0">
-                                <TextBlock Text="目录路径或服务端点 URL（LocalFolder / https://...）"
+                                <TextBlock Text="文件夹路径或服务器地址（https://…）"
                                            FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            Margin="0,0,0,4" />
@@ -309,7 +320,7 @@
                                    Margin="0,0,0,8"
                                    Visibility="{Binding IsNewCloudEndpointRemote, Converter={StaticResource BoolToVis}}">
                             <StackPanel Margin="0,0,12,6">
-                                <TextBlock Text="Bucket / 远程根路径" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
+                                <TextBlock Text="存储桶 / 远程文件夹" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
                                 <TextBox Width="180"
                                          Height="30"
                                          Padding="8,4"
@@ -324,7 +335,7 @@
 
                             <StackPanel Margin="0,0,12,6"
                                         Visibility="{Binding NewCloudProviderType, Converter={StaticResource EqToVis}, ConverterParameter=S3}">
-                                <TextBlock Text="Region（如 auto / us-east-1）" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
+                                <TextBlock Text="区域（例如 auto）" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
                                 <TextBox Width="148"
                                          Height="30"
                                          Padding="8,4"
@@ -352,7 +363,7 @@
                             </StackPanel>
 
                             <StackPanel Margin="0,0,0,6">
-                                <TextBlock Text="密码 / Secret Key（DPAPI 加密）" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
+                                <TextBlock Text="密码 / Secret Key（加密保存）" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
                                 <PasswordBox x:Name="EndpointSecretPasswordBox"
                                              Width="200"
                                              Height="30"
@@ -371,7 +382,7 @@
                                 Height="34"
                                 Padding="16,0"
                                 HorizontalAlignment="Left"
-                                Content="保存云同步端点"
+                                Content="保存"
                                 Click="OnSaveCloudEndpointButtonClick" />
                     </StackPanel>
                 </Border>

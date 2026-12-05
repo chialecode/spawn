@@ -917,8 +917,7 @@ public sealed partial class SpawnDatabase : IDisposable, IAsyncDisposable
                               && !isOfficialSteamPath
                               && game.PlatformSource is not (PlatformSource.SteamLocal or PlatformSource.GogOffline)
                               && captureMode is AchievementCaptureMode.PendingGbeForkActivation
-                                  or AchievementCaptureMode.SteamEmulator
-                                  or AchievementCaptureMode.None;
+                                  or AchievementCaptureMode.SteamEmulator;
 
         return new GameAchievementSummaryDto
         {

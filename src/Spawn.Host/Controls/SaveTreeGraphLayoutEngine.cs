@@ -617,11 +617,14 @@ public static class SaveTreeGraphLayoutEngine
         return lineage;
     }
 
+    // Player-facing name of the default "main" route plus the legacy label, so either wording finds it.
+    private const string MainRouteSearchAliases = "主路线 主线 main";
+
     private static bool MatchesSearch(SaveTreeNodeDto node, string keyword)
     {
         if (node.BranchName.Contains(keyword, StringComparison.OrdinalIgnoreCase)
             || (string.Equals(node.BranchName, "main", StringComparison.OrdinalIgnoreCase)
-                && "主线 (main)".Contains(keyword, StringComparison.OrdinalIgnoreCase))
+                && MainRouteSearchAliases.Contains(keyword, StringComparison.OrdinalIgnoreCase))
             || node.Snapshot.ShortId.Contains(keyword, StringComparison.OrdinalIgnoreCase)
             || node.Snapshot.SnapshotId.Contains(keyword, StringComparison.OrdinalIgnoreCase)
             || (!string.IsNullOrWhiteSpace(node.Snapshot.Note)
@@ -650,7 +653,7 @@ public static class SaveTreeGraphLayoutEngine
         {
             if (tip.Contains(keyword, StringComparison.OrdinalIgnoreCase)
                 || (string.Equals(tip, "main", StringComparison.OrdinalIgnoreCase)
-                    && "主线 (main)".Contains(keyword, StringComparison.OrdinalIgnoreCase)))
+                    && MainRouteSearchAliases.Contains(keyword, StringComparison.OrdinalIgnoreCase)))
             {
                 return true;
             }

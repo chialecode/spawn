@@ -13,7 +13,7 @@
 
 - 技术细节只是**补充**，不能替代玩家界面：关掉开关后，玩家仍然能完成所有操作，也能看到所有需要他做决定的信息。
 - 会影响账号或存档安全的提示（网游封号风险、会覆盖当前存档、操作不可撤销）始终用玩家语言显示，不收进技术细节。
-- 实现方式：XAML 元素用 `helpers:TechnicalDetail.Only="True"`（只在技术细节模式显示）或 `helpers:TechnicalDetail.PlayerOnly="True"`（只在默认模式显示）；视图模型把玩家文案和技术文案拆成两个属性（如 `StatusText` 与 `StatusTechnicalText`），不在一句话里混写。
+- 实现方式：XAML 元素用 `helpers:TechnicalDetail.Only="True"`（只在技术细节模式显示）、`helpers:TechnicalDetail.PlayerOnly="True"`（只在默认模式显示）或 `helpers:TechnicalDetail.ToolTipOnly="True"`（元素常驻，悬停提示只在技术细节模式出现）；视图模型把玩家文案和技术文案拆成两个属性（如 `StatusText` 与 `StatusTechnicalText`），不在一句话里混写。
 
 ## 2. 写作规则
 
@@ -47,27 +47,28 @@
 | 云同步内容 | **云端进度**、**待上传 / 待下载** | `SPPK` 包、增量块、清单 | 增量块、缺失块 |
 | 备份占用的磁盘空间 | **占用** | 原始大小 / 去重后实际占用 / 去重率 | 原始、实占、去重实占、去重节省 |
 | 游戏存档放在哪里 | **存档位置** | Ludusavi 规则、探测路径、`[save]` / `[config]` 类别、`HKCU` 注册表键 | Ludusavi、探测、规则 |
-| 游戏的反作弊程度 | 单机不显示；网游显示 **「网游 · 不能用修改器」**；需要先断网验证的显示 **「需离线验证」** | `AntiCheatTier` `Tier 0` ~ `Tier 3`、`VerifiedOfflineBypass` | `Tier 0 纯净单机`、离线无 AC 就绪 |
+| 游戏的反作弊程度 | 单机不显示；一律禁用修改器的网游显示 **「网游 · 不能用修改器」**；可能有离线单人模式的显示 **「有反作弊 · 修改器受限」**（修改器页里再区分 **「需确认离线模式」** / **「暂时无法确认这个游戏有没有单人模式」**），确认离线后显示 **「离线模式 · 可用修改器」** | `AntiCheatTier` `Tier 0` ~ `Tier 3`、`VerifiedOfflineBypass` | `Tier 0 纯净单机`、离线无 AC 就绪 |
 | 网游刚退出后的等待 | **网游刚退出，修改器稍后可用（15 秒）** | 反作弊余温冷却窗口（`ResidualGuardWatch`） | 余温、冷却窗口、守卫 |
-| 因安全规则跳过某个路径或操作 | **为安全起见已跳过** | 安全围栏（`GameDataSafetyFence`）拦截原因 | 安全围栏、拦截 |
+| 因安全规则跳过某个路径或操作 | **为安全起见已跳过** | 安全围栏（`GameDataSafetyFence`）拦截原因 | 安全围栏 |
 | 存放修改器的目录 | **修改器文件夹** | 沙箱目录（`vault\Sandbox\Trainers`） | 沙箱、隔离沙箱 |
 | 让杀毒软件不误删修改器 | **加入杀毒软件白名单** | Defender 排除项（`MSFT_MpPreference`） | 单一沙箱排除助手 |
 | 修改器在运行 | **修改器运行中** | `TrainerWorker` 进程、`KILL_ON_JOB_CLOSE` 作业对象 | 托管、会话 |
 | 修改器的快捷键 | **热键** | 热键代理（扫描码、按压时长 ms） | 热键代理 |
 | 下载或导入的修改器文件是否被改过 | **文件已校验** / **文件和上次不一样** | `SHA-256` 钉扎、`TOCTOU` 复核 | SHA-256、哈希、钉扎 |
 | 让单机游戏记录离线成就的补丁 | **离线成就补丁** | `gbe_fork` / Goldberg GSE、`steam_api` DLL 替换 | gbe_fork、GSE、DLL |
-| 成就记录方式 | 正常时不显示；异常时 **「成就记录未开启」** | RUNE / Goldberg / GOG Comet 等离线通道 | RUNE、双通道 |
+| 成就记录方式 | 正常或没有成就来源时不显示；需要玩家处理时显示 **「需要安装离线成就补丁」** | RUNE / Goldberg / GOG Comet 等离线通道 | RUNE、双通道 |
 | 删除游戏留下的数据 | **清理游戏数据** / **撤销上次清理** | 回收站快照、注册表导出 | |
 | 程序自己的数据库与仓库 | 不显示 | `spawn.db`、`vault\Chunks`、CAS、FastCDC、Zstd | 全部 |
-| 游玩时长 | **已玩 x 小时**（悬停显示细分） | 有效游玩 / 后台 / 挂机三态时长 | 有效游玩、挂机 |
+| 游玩时长 | **已玩 x 小时**、**上次游玩 3 天前**（悬停显示「游玩 / 后台 / 挂机」细分） | 有效游玩 / 后台 / 挂机三态时长（`hh:mm:ss`） | 有效游玩 |
 
 新增概念时先在这张表登记，再写界面文字；同一 PR 同步更新测试中的文案断言。
 
 ## 4. 修改器来源说明
 
-SPAWN 不内置、不编写、不托管任何修改器。来源说明在用户**第一次**在线搜索或导入修改器前弹出一次确认，确认后记住，不再在页面上重复长段说明；之后可在「设置 → 修改器」里随时查看（[D-37](../decisions/confirmed-decisions.md#d-37)）。每张修改器卡片和候选条目仍用短标签区分来源：「外部网站 · FLiNG Trainer」与「本地导入」。
+SPAWN 本身不包含、不制作、不分发任何修改器。来源说明在用户**第一次**在线搜索或导入修改器前弹出一次确认，确认后记住，不再在页面上重复长段说明；之后可在「设置 → 修改器」里随时查看（[D-37](../decisions/confirmed-decisions.md#d-37)）。每张修改器卡片和候选条目仍用短标签区分来源：「外部网站 · FLiNG Trainer」与「本地导入」。
 
 ## 5. 检查方式
 
 - `Spawn.Architecture.GateTests` 的字阶与对比度门禁见 [质量门禁](../dev-rules/quality-gates.md)。
+- `PlayerLanguageGateTests` 扫描 `Spawn.Host` 全部 XAML：「默认界面不再使用」列里的主要词和内部代号（门禁内维护同一份清单，过于常见的词如「全部」「原始」不在其中）不得出现在默认可见的 `Text` / `Content` / `ToolTip` / `Header` / `Title` 字面量里，只能出现在 `TechnicalDetail.Only` 元素内（悬停提示可用 `TechnicalDetail.ToolTipOnly`）；绑定到 `*Technical*` 属性的同类特性也必须带这两个标记之一。视图模型里的其他动态文案靠本表与审查把关。
 - 改界面文案的 PR 在描述里列出新增或变更的术语；审查时对照本表。

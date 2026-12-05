@@ -97,3 +97,4 @@
 2. `Themes/Controls.xaml` 中六个字号资源与 `TypeScale` 常量一一相等，`Caption` 不小于 `13`。
 3. 浅色与深色主题的主文字、次要文字、弱提示文字在主面板、侧栏、图标栏与次级提示块底色上的对比度均 `≥ 4.5:1`，且次要文字强于弱提示文字。
 4. 「显示技术细节」开关默认关闭、持久化到 `ui.show_technical_details` 并同步到 `UiPreferences`。
+5. `PlayerLanguageGateTests`：`src/Spawn.Host` XAML 默认可见的 `Text` / `Content` / `ToolTip` / `Header` / `Title` 字面量不得含[术语表](../design-rules/ui-copy-and-glossary.md#glossary)「默认界面不再使用」列里的词与内部代号（`Tier`、`SHA-256`、`SPPK` 等），只能放在 `helpers:TechnicalDetail.Only` 元素内（悬停提示可用 `TechnicalDetail.ToolTipOnly`）；修改器首次来源确认文案同样不得含程序员用语。

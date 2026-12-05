@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:conv="clr-namespace:Spawn.Host.Converters"
+             xmlns:helpers="clr-namespace:Spawn.Host.Helpers"
              xmlns:controls="clr-namespace:Spawn.Host.Controls"
              xmlns:savesVm="clr-namespace:Spawn.Host.ViewModels.Saves"
              FontFamily="{DynamicResource SpawnUiFont}"
@@ -212,7 +213,7 @@
                                     Width="28"
                                     Height="28"
                                     Margin="0,0,6,0"
-                                    ToolTip="返回存档树"
+                                    ToolTip="返回全部备份"
                                     Command="{Binding CloseCompactInspectorCommand}"
                                     Visibility="{Binding IsCompactLayout, Converter={StaticResource BoolToVis}}">
                                 <Path Data="M15,4 L7,12 L15,20 M7.5,12 H20"
@@ -249,7 +250,7 @@
                                 </Border>
                             </WrapPanel>
 
-                            <TextBlock Text="节点详情"
+                            <TextBlock Text="备份详情"
                                        FontSize="{StaticResource FontSizeCaption}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource MutedTextBrush}"
@@ -319,6 +320,7 @@
                                            Foreground="{DynamicResource SecondaryTextBrush}" />
                             </Border>
                             <TextBlock Text="{Binding SelectedNode.ShortId}"
+                                       helpers:TechnicalDetail.Only="True"
                                        FontFamily="{StaticResource SpawnMonoFont}"
                                        FontSize="{StaticResource FontSizeMeta}"
                                        Foreground="{DynamicResource MutedTextBrush}"
@@ -338,11 +340,12 @@
                                    FontSize="{StaticResource FontSizeMeta}"
                                    Foreground="{DynamicResource MutedTextBrush}"
                                    TextWrapping="Wrap"
+                                   helpers:TechnicalDetail.Only="True"
                                    Margin="0,2,0,0">
                             <Run Text="{Binding SelectedNode.FileCountText, Mode=OneWay}" />
-                            <Run Text=" · 原始 " />
+                            <Run Text=" · 原始大小 " />
                             <Run Text="{Binding SelectedNode.SizeText, Mode=OneWay}" />
-                            <Run Text=" · 实占 " />
+                            <Run Text=" · 去重后占用 " />
                             <Run Text="{Binding SelectedNode.StoredSizeText, Mode=OneWay}" />
                         </TextBlock>
 
@@ -354,7 +357,7 @@
                                 Visibility="{Binding SelectedNode.HasParent, Converter={StaticResource BoolToVis}}">
                             <TextBlock FontFamily="{StaticResource SpawnMonoFont}"
                                        FontSize="{StaticResource FontSizeCaption}"
-                                       Text="↳ 跳转至父节点快照" />
+                                       Text="↳ 查看上一个备份" />
                         </Button>
                     </StackPanel>
                 </Border>
@@ -370,7 +373,7 @@
                                 Padding="14,0"
                                 FontSize="{StaticResource FontSizeCaption}"
                                 Margin="0,0,6,4"
-                                Content="载入到游戏"
+                                Content="恢复到游戏"
                                 ToolTip="{Binding RollbackButtonToolTip}"
                                 Command="{Binding RequestRollbackSelectedCommand}"
                                 IsEnabled="{Binding CanRollbackSelected}" />
@@ -380,7 +383,7 @@
                                 Padding="12,0"
                                 FontSize="{StaticResource FontSizeCaption}"
                                 Margin="0,0,6,4"
-                                Content="从此节点开新路线"
+                                Content="从这里开新路线"
                                 Command="{Binding OpenForkPopoverFromSelectedCommand}"
                                 IsEnabled="{Binding CanForkFromSelected}" />
 
@@ -390,8 +393,8 @@
                                           Width="32"
                                           Height="32"
                                           Tag="{Binding}"
-                                          ToolTip="更多节点操作"
-                                          AutomationProperties.Name="更多节点操作" />
+                                          ToolTip="更多操作"
+                                          AutomationProperties.Name="更多操作" />
                             <Popup IsOpen="{Binding IsChecked, ElementName=NodeInspectorMoreToggle, Mode=TwoWay}"
                                    PlacementTarget="{Binding ElementName=NodeInspectorMoreToggle}"
                                    DataContext="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource Self}}"
@@ -423,16 +426,16 @@
                                                 Click="OnAnyPopupMenuItemClick"
                                                 Command="{Binding BeginEditNoteCommand}" />
                                         <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                Content="导出快照副本到文件夹…"
+                                                Content="导出这个备份…"
                                                 Click="OnAnyPopupMenuItemClick"
                                                 Command="{Binding ExportSelectedSnapshotCommand}" />
                                         <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                Content="打开游戏存档目录"
+                                                Content="打开存档文件夹"
                                                 Click="OnAnyPopupMenuItemClick"
                                                 Command="{Binding OpenSaveFolderCommand}" />
                                         <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="6,4" />
                                         <Button Style="{StaticResource DangerMenuItemButtonStyle}"
-                                                Content="删除此快照…"
+                                                Content="删除这个备份…"
                                                 Click="OnAnyPopupMenuItemClick"
                                                 Command="{Binding RequestDeleteSelectedSnapshotCommand}"
                                                 IsEnabled="{Binding CanDeleteSelectedSnapshot}" />
@@ -451,22 +454,22 @@
                             Padding="14,10"
                             Visibility="{Binding IsRollbackConfirmOpen, Converter={StaticResource BoolToVis}}">
                         <StackPanel>
-                            <TextBlock Text="确认将此快照载入到游戏？"
+                            <TextBlock Text="把这个备份恢复到游戏？"
                                        FontSize="{StaticResource FontSizeBody}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource WarningAmberBrush}" />
-                            <TextBlock Text="载入前将自动为当前磁盘存档创建安全保护快照，再原子替换游戏存档文件。"
+                            <TextBlock Text="恢复前会先自动备份你现在的存档，想换回来随时可以。"
                                        FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource PrimaryTextBrush}"
                                        TextWrapping="Wrap"
                                        Margin="0,3,0,6" />
                             <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
-                                      Content="同时还原配置文件（默认仅还原游戏存档）"
+                                      Content="同时恢复游戏设置（默认只恢复存档）"
                                       FontSize="{StaticResource FontSizeCaption}"
                                       IsChecked="{Binding RollbackIncludeConfig, Mode=TwoWay}"
                                       Margin="0,0,0,6" />
                             <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
-                                      Content="回滚并直接开启新路线（避免自动生成临时分支名）"
+                                      Content="恢复后另开一条新路线"
                                       FontSize="{StaticResource FontSizeCaption}"
                                       IsChecked="{Binding RollbackForkNewBranch, Mode=TwoWay}"
                                       Margin="0,0,0,6" />
@@ -480,7 +483,7 @@
                                      Foreground="{DynamicResource PrimaryTextBrush}"
                                      CaretBrush="{DynamicResource AccentBrush}"
                                      Text="{Binding RollbackForkNewBranchName, UpdateSourceTrigger=PropertyChanged}"
-                                     ToolTip="输入要开启的新路线名称（例如 boss-retry、ending-b）"
+                                     ToolTip="新路线名称（例如：Boss 重打、隐藏结局）"
                                      Visibility="{Binding RollbackForkNewBranch, Converter={StaticResource BoolToVis}}">
                                 <TextBox.InputBindings>
                                     <KeyBinding Key="Return" Command="{Binding ConfirmRollbackSelectedCommand}" />
@@ -501,7 +504,7 @@
                                         Padding="12,0"
                                         FontSize="{StaticResource FontSizeCaption}"
                                         Margin="0,0,6,0"
-                                        Content="确认载入到游戏"
+                                        Content="恢复"
                                         Command="{Binding ConfirmRollbackSelectedCommand}"
                                         Visibility="{Binding RollbackRequiresModMismatchConfirm, Converter={StaticResource InvBoolToVis}}" />
                                 <Button Style="{StaticResource WarningPrimaryCapsuleButtonStyle}"
@@ -509,7 +512,7 @@
                                         Padding="12,0"
                                         FontSize="{StaticResource FontSizeCaption}"
                                         Margin="0,0,6,0"
-                                        Content="忽略 Mod 差异强制载入"
+                                        Content="忽略 Mod 差异，仍然恢复"
                                         Command="{Binding ForceRollbackIgnoringModMismatchCommand}"
                                         Visibility="{Binding RollbackRequiresModMismatchConfirm, Converter={StaticResource BoolToVis}}" />
                                 <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
@@ -529,7 +532,7 @@
                             Padding="14,10"
                             Visibility="{Binding IsDeleteSnapshotConfirmOpen, Converter={StaticResource BoolToVis}}">
                         <StackPanel>
-                            <TextBlock Text="确认删除此快照？"
+                            <TextBlock Text="删除这个备份？"
                                        FontSize="{StaticResource FontSizeBody}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource DangerTextBrush}" />
@@ -544,7 +547,7 @@
                                         Padding="12,0"
                                         FontSize="{StaticResource FontSizeCaption}"
                                         Margin="0,0,6,0"
-                                        Content="确认永久删除"
+                                        Content="永久删除"
                                         Command="{Binding ConfirmDeleteSelectedSnapshotCommand}" />
                                 <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                         Height="28"
@@ -568,13 +571,13 @@
                                      FontSize="{StaticResource FontSizeCaption}"
                                      Padding="2,7"
                                      Margin="0,0,18,0"
-                                     Content="文件清单"
+                                     Content="包含的文件"
                                      IsChecked="{Binding InspectorTab, Converter={StaticResource EqToBool}, ConverterParameter={x:Static savesVm:SaveInspectorTab.Files}}" />
                         <RadioButton Style="{StaticResource UnderlineTabRadioStyle}"
                                      GroupName="SaveInspectorSubTabs"
                                      FontSize="{StaticResource FontSizeCaption}"
                                      Padding="2,7"
-                                     Content="变更对比"
+                                     Content="改动对比"
                                      IsChecked="{Binding InspectorTab, Converter={StaticResource EqToBool}, ConverterParameter={x:Static savesVm:SaveInspectorTab.Diff}}" />
                     </StackPanel>
                 </Border>
@@ -671,7 +674,8 @@
                                         <TextBlock FontFamily="{StaticResource SpawnMonoFont}"
                                                    FontSize="{StaticResource FontSizeMeta}"
                                                    Foreground="{DynamicResource MutedTextBrush}"
-                                                   ToolTip="内容完整性校验摘要 (BLAKE3)"
+                                                   ToolTip="内容校验值（BLAKE3）"
+                                                   helpers:TechnicalDetail.Only="True"
                                                    Margin="0,2,0,0">
                                             <Run Text="校验 " />
                                             <Run Text="{Binding ShortHash, Mode=OneWay}" />
@@ -697,13 +701,13 @@
                                              GroupName="SaveDiffTargetModeGroup"
                                              Height="24"
                                              FontSize="{StaticResource FontSizeCaption}"
-                                             Content="对比父节点"
+                                             Content="和上一个备份比"
                                              IsChecked="{Binding DiffTargetMode, Converter={StaticResource EqToBool}, ConverterParameter={x:Static savesVm:SaveDiffTargetMode.Parent}}" />
                                 <RadioButton Style="{StaticResource SaveFilterChipRadioStyle}"
                                              GroupName="SaveDiffTargetModeGroup"
                                              Height="24"
                                              FontSize="{StaticResource FontSizeCaption}"
-                                             Content="对比当前磁盘"
+                                             Content="和当前存档比"
                                              IsChecked="{Binding DiffTargetMode, Converter={StaticResource EqToBool}, ConverterParameter={x:Static savesVm:SaveDiffTargetMode.CurrentDisk}}" />
                             </StackPanel>
                             <TextBlock Text="{Binding DiffSummaryText}"
@@ -805,7 +809,7 @@
                         </ListBox>
 
                         <TextBlock Grid.Row="1"
-                                   Text="与对比目标之间无文件变更（内容完全一致）"
+                                   Text="没有改动，内容完全一样"
                                    FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource MutedTextBrush}"
                                    HorizontalAlignment="Center"
@@ -854,7 +858,7 @@
                                      Fill="{Binding ActiveBranchColorBrush}"
                                      Margin="0,0,7,0"
                                      VerticalAlignment="Center" />
-                            <TextBlock Text="分支"
+                            <TextBlock Text="路线"
                                        FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource MutedTextBrush}"
                                        Margin="0,0,5,0"
@@ -867,7 +871,7 @@
                                       ItemsSource="{Binding Branches}"
                                       SelectedItem="{Binding ActiveBranch, Mode=TwoWay}"
                                       DisplayMemberPath="DisplayLabel"
-                                      AutomationProperties.Name="切换当前存档分支" />
+                                      AutomationProperties.Name="切换路线" />
                         </StackPanel>
                     </Border>
 
@@ -876,7 +880,7 @@
                             Padding="12,0"
                             FontSize="{StaticResource FontSizeCaption}"
                             Margin="0,2,6,2"
-                            Content="新建分叉"
+                            Content="新路线"
                             Command="{Binding OpenForkPopoverFromSelectedCommand}"
                             IsEnabled="{Binding CanCreateSnapshot}" />
 
@@ -885,8 +889,8 @@
                         <ToggleButton x:Name="BranchMoreToggle"
                                       Style="{StaticResource SaveMorePopupToggleStyle}"
                                       Tag="{Binding}"
-                                      ToolTip="分支管理操作"
-                                      AutomationProperties.Name="分支管理操作" />
+                                      ToolTip="路线操作"
+                                      AutomationProperties.Name="路线操作" />
                         <Popup IsOpen="{Binding IsChecked, ElementName=BranchMoreToggle, Mode=TwoWay}"
                                PlacementTarget="{Binding ElementName=BranchMoreToggle}"
                                DataContext="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource Self}}"
@@ -910,7 +914,7 @@
                                     </Border.Effect>
                                     <StackPanel>
                                         <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                Content="从当前存档新建分支路线"
+                                                Content="从当前存档开新路线"
                                                 Click="OnAnyPopupMenuItemClick"
                                                 Command="{Binding OpenForkPopoverFromHeadCommand}" />
                                         <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
@@ -919,7 +923,7 @@
                                                 Command="{Binding OpenRenameBranchPopoverCommand}" />
                                         <StackPanel Visibility="{Binding HasBackgroundDeletableBranches, Converter={StaticResource BoolToVis}}">
                                             <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="6,4" />
-                                            <TextBlock Text="后台删除其他路线（不改写磁盘）"
+                                            <TextBlock Text="删除其他路线（不影响当前存档）"
                                                        FontSize="{StaticResource FontSizeCaption}"
                                                        Foreground="{DynamicResource MutedTextBrush}"
                                                        Margin="10,2,8,4" />
@@ -944,8 +948,8 @@
                                         </StackPanel>
                                         <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="6,4" />
                                         <Button Style="{StaticResource DangerMenuItemButtonStyle}"
-                                                Content="切回主线并删除当前路线…"
-                                                ToolTip="先创建安全保护快照并切回默认主线，再删除当前路线及其未固定快照"
+                                                Content="回到主路线并删除这条路线…"
+                                                ToolTip="会先备份当前存档并回到主路线，再删除这条路线上未固定的备份"
                                                 Click="OnAnyPopupMenuItemClick"
                                                 Command="{Binding RequestDeleteActiveBranchCommand}"
                                                 IsEnabled="{Binding CanDeleteActiveBranch}" />
@@ -966,7 +970,7 @@
                                 Padding="11,0"
                                 Margin="0,2,8,2">
                             <Grid>
-                                <TextBlock Text="快照备注（可选，回车创建）…"
+                                <TextBlock Text="备注（可选，回车备份）…"
                                            FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource MutedTextBrush}"
                                            VerticalAlignment="Center"
@@ -992,7 +996,7 @@
                                 Padding="16,0"
                                 FontSize="{StaticResource FontSizeBody}"
                                 Margin="0,2,6,2"
-                                Content="创建快照"
+                                Content="立即备份"
                                 Command="{Binding CreateSnapshotCommand}"
                                 IsEnabled="{Binding CanCreateSnapshot}" />
 
@@ -1028,37 +1032,37 @@
                                         <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
                                                   Margin="10,6,8,6"
                                                   FontSize="{StaticResource FontSizeCaption}"
-                                                  Content="手动快照同时包含配置文件"
-                                                  ToolTip="同时备份 [config] 类别的游戏配置文件"
+                                                  Content="备份时包含游戏设置"
+                                                  ToolTip="同时备份游戏的设置文件"
                                                   IsChecked="{Binding IncludeConfigOnSnapshot, Mode=TwoWay}" />
                                         <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
                                                   Margin="10,2,8,6"
                                                   FontSize="{StaticResource FontSizeCaption}"
-                                                  Content="创建后立即固定 (★)"
+                                                  Content="备份后自动固定（★）"
                                                   IsChecked="{Binding PinNewSnapshot, Mode=TwoWay}" />
                                         <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="6,4" />
                                         <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                Content="存档路径配置（自定义目录/文件）"
+                                                Content="存档位置…"
                                                 Click="OnAnyPopupMenuItemClick"
                                                 Command="{Binding TogglePathsDrawerCommand}" />
                                         <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                Content="云同步面板"
+                                                Content="云同步…"
                                                 Click="OnAnyPopupMenuItemClick"
                                                 Command="{Binding ToggleCloudDrawerCommand}" />
                                         <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                Content="刷新存档路径探测"
+                                                Content="重新查找存档位置"
                                                 Click="OnAnyPopupMenuItemClick"
                                                 Command="{Binding RefreshSaveLocationsCommand}" />
                                         <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                Content="导入旧版修改器前备份"
+                                                Content="导入开修改器前的自动备份"
                                                 Click="OnAnyPopupMenuItemClick"
                                                 Command="{Binding ImportLegacyPreTrainerSnapshotsCommand}" />
                                         <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                Content="打开游戏存档目录"
+                                                Content="打开存档文件夹"
                                                 Click="OnAnyPopupMenuItemClick"
                                                 Command="{Binding OpenSaveFolderCommand}" />
                                         <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                Content="存档与云同步全局设置…"
+                                                Content="存档设置…"
                                                 Click="OnAnyPopupMenuItemClick"
                                                 Command="{Binding OpenSavesSettingsCommand}" />
                                     </StackPanel>
@@ -1082,11 +1086,11 @@
                     <WrapPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
                         <RadioButton Style="{StaticResource SaveFilterChipRadioStyle}"
                                      GroupName="SaveTreeFilterChips"
-                                     Content="全部树"
+                                     Content="全部路线"
                                      IsChecked="{Binding TreeFilterMode, Converter={StaticResource EqToBool}, ConverterParameter={x:Static controls:SaveTreeFilterMode.All}}" />
                         <RadioButton Style="{StaticResource SaveFilterChipRadioStyle}"
                                      GroupName="SaveTreeFilterChips"
-                                     Content="当前分支"
+                                     Content="当前路线"
                                      IsChecked="{Binding TreeFilterMode, Converter={StaticResource EqToBool}, ConverterParameter={x:Static controls:SaveTreeFilterMode.CurrentBranch}}" />
                         <RadioButton Style="{StaticResource SaveFilterChipRadioStyle}"
                                      GroupName="SaveTreeFilterChips"
@@ -1142,14 +1146,14 @@
                     <!-- Right: Auto-Backup Toggles & Paths/Cloud Drawer Toggles -->
                     <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                         <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
-                                  Content="退出自动备份"
-                                  ToolTip="通过 SPAWN 启动游戏时自动生效：退出游戏后自动保存一份快照"
+                                  Content="退出后备份"
+                                  ToolTip="从 SPAWN 启动游戏时生效：退出游戏后自动备份一次"
                                   FontSize="{StaticResource FontSizeCaption}"
                                   Margin="0,2,10,2"
                                   IsChecked="{Binding PostExitSnapshotEnabled, Mode=TwoWay}" />
                         <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
-                                  Content="实时防撕裂热备"
-                                  ToolTip="通过 SPAWN 启动游戏时自动生效：监听游戏存档写入稳定后自动备份"
+                                  Content="游玩中备份"
+                                  ToolTip="从 SPAWN 启动游戏时生效：游戏每次存档写完后自动备份"
                                   FontSize="{StaticResource FontSizeCaption}"
                                   Margin="0,2,10,2"
                                   IsChecked="{Binding AutoWatchEnabled, Mode=TwoWay}" />
@@ -1158,8 +1162,8 @@
                                 Padding="10,0"
                                 FontSize="{StaticResource FontSizeCaption}"
                                 Margin="0,2,6,2"
-                                Content="路径配置"
-                                ToolTip="展开存档路径配置，查看已探测路径、安全拦截提示或添加自定义目录/文件"
+                                Content="存档位置"
+                                ToolTip="查看或添加这个游戏的存档位置"
                                 Command="{Binding TogglePathsDrawerCommand}" />
                         <Button Height="28"
                                 Padding="11,0"
@@ -1191,9 +1195,16 @@
                 <DockPanel LastChildFill="False" Margin="0,6,0,0">
                     <TextBlock DockPanel.Dock="Left"
                                Text="{Binding TreeMetricsSummaryText}"
-                               FontFamily="{StaticResource SpawnMonoFont}"
                                FontSize="{StaticResource FontSizeCaption}"
                                Foreground="{DynamicResource SecondaryTextBrush}"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock DockPanel.Dock="Left"
+                               Text="{Binding TreeMetricsTechnicalText}"
+                               helpers:TechnicalDetail.Only="True"
+                               FontFamily="{StaticResource SpawnMonoFont}"
+                               FontSize="{StaticResource FontSizeCaption}"
+                               Foreground="{DynamicResource MutedTextBrush}"
+                               Margin="10,1,0,0"
                                TextTrimming="CharacterEllipsis" />
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                         <Border CornerRadius="4"
@@ -1237,7 +1248,7 @@
                                         </Style>
                                     </TextBlock.Style>
                                 </TextBlock>
-                                <TextBlock Text=" · 通过 SPAWN 启动自动生效"
+                                <TextBlock Text=" · 从 SPAWN 启动时生效"
                                            FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource MutedTextBrush}"
                                            VerticalAlignment="Center"
@@ -1247,7 +1258,7 @@
 
                         <Button Style="{StaticResource AccentLinkButtonStyle}"
                                 Command="{Binding TogglePathsDrawerCommand}"
-                                ToolTip="点击展开存档路径配置，查看现存路径、未生成路径与拦截原因">
+                                ToolTip="查看或添加这个游戏的存档位置">
                             <TextBlock Text="{Binding ResolvedLocationsSummaryText}"
                                        FontSize="{StaticResource FontSizeCaption}"
                                        TextTrimming="CharacterEllipsis" />
@@ -1305,7 +1316,7 @@
                                 Padding="12,0"
                                 FontSize="{StaticResource FontSizeCaption}"
                                 Margin="8,0,6,0"
-                                Content="一键无损导入"
+                                Content="导入"
                                 Command="{Binding ImportLegacyPreTrainerSnapshotsCommand}" />
                         <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                 Height="26"
@@ -1327,11 +1338,11 @@
                     Visibility="{Binding IsDetachedHead, Converter={StaticResource BoolToVis}}">
                 <DockPanel LastChildFill="False">
                     <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,12,0">
-                        <TextBlock Text="当前处于「历史回溯中」状态"
+                        <TextBlock Text="你正在玩旧备份"
                                    FontSize="{StaticResource FontSizeCaption}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource WarningAmberBrush}" />
-                        <TextBlock Text="游戏当前加载的是历史时间点存档。建议先新建一条分支路线再继续游玩，或一键切回主线最新进度。"
+                        <TextBlock Text="接着玩会和后面的进度分开。建议先开一条新路线，或回到主路线的最新进度。"
                                    FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                    TextWrapping="Wrap"
@@ -1343,14 +1354,14 @@
                                 Padding="12,0"
                                 FontSize="{StaticResource FontSizeCaption}"
                                 Margin="0,2,6,2"
-                                Content="以此节点新建分支路线"
+                                Content="开新路线"
                                 Command="{Binding OpenForkPopoverFromHeadCommand}" />
                         <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                 Height="28"
                                 Padding="12,0"
                                 FontSize="{StaticResource FontSizeCaption}"
                                 Margin="0,2,0,2"
-                                Content="回到主线最新"
+                                Content="回到主路线最新"
                                 Command="{Binding ReturnToMainLatestCommand}"
                                 IsEnabled="{Binding CanMutateDiskSaves}" />
                     </WrapPanel>
@@ -1383,7 +1394,7 @@
                                 Padding="14,0"
                                 FontSize="{StaticResource FontSizeCaption}"
                                 Margin="0,2,6,2"
-                                Content="确认删除路线"
+                                Content="删除路线"
                                 Command="{Binding ConfirmDeleteBranchCommand}" />
                         <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                 Height="30"
@@ -1407,7 +1418,7 @@
                 <StackPanel>
                     <DockPanel LastChildFill="False">
                         <TextBlock DockPanel.Dock="Left"
-                                   Text="存档路径配置（支持添加自定义存档目录、单文件或 HKCU 注册表键）"
+                                   Text="存档位置（可以添加文件夹、单个文件或注册表项）"
                                    FontSize="{StaticResource FontSizeBody}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource PrimaryTextBrush}"
@@ -1418,21 +1429,21 @@
                                     Padding="11,0"
                                     FontSize="{StaticResource FontSizeCaption}"
                                     Margin="0,2,6,2"
-                                    Content="+ 添加自定义目录"
+                                    Content="+ 添加文件夹"
                                     Command="{Binding AddCustomFolderCommand}" />
                             <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                     Height="28"
                                     Padding="11,0"
                                     FontSize="{StaticResource FontSizeCaption}"
                                     Margin="0,2,6,2"
-                                    Content="+ 添加单文件"
+                                    Content="+ 添加文件"
                                     Command="{Binding AddCustomFileCommand}" />
                             <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                     Height="28"
                                     Padding="10,0"
                                     FontSize="{StaticResource FontSizeCaption}"
                                     Margin="0,2,6,2"
-                                    Content="刷新探测"
+                                    Content="重新查找"
                                     Command="{Binding RefreshSaveLocationsCommand}" />
                             <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                     Height="28"
@@ -1452,10 +1463,10 @@
                                 Padding="11,0"
                                 FontSize="{StaticResource FontSizeCaption}"
                                 Margin="8,0,0,0"
-                                Content="+ 添加注册表键"
+                                Content="+ 添加注册表项"
                                 Command="{Binding AddCustomRegistryKeyCommand}" />
                         <Grid>
-                            <TextBlock Text="可选：输入 HKCU\Software\开发商\游戏名 添加注册表存档键…"
+                            <TextBlock Text="注册表路径，例如 HKCU\Software\开发商\游戏名"
                                        FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource MutedTextBrush}"
                                        Margin="10,0,0,0"
@@ -1575,7 +1586,7 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
 
-                    <TextBlock Text="暂未探测到存档路径，请点击上方按钮手动添加该游戏的存档目录或单文件。"
+                    <TextBlock Text="还没找到存档位置，可以用上方按钮手动添加。"
                                FontSize="{StaticResource FontSizeCaption}"
                                Foreground="{DynamicResource MutedTextBrush}"
                                Margin="0,8,0,0"
@@ -1590,7 +1601,7 @@
                             Margin="0,8,0,0"
                             Visibility="{Binding HasResolvedLocationWarnings, Converter={StaticResource BoolToVis}}">
                         <StackPanel>
-                            <TextBlock Text="安全围栏拦截 / 探测提示："
+                            <TextBlock Text="为安全起见跳过的位置："
                                        FontSize="{StaticResource FontSizeCaption}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource WarningAmberBrush}" />
@@ -1621,7 +1632,7 @@
                 <StackPanel>
                     <DockPanel LastChildFill="False">
                         <TextBlock DockPanel.Dock="Left"
-                                   Text="创建新存档分支路线"
+                                   Text="开新路线"
                                    FontSize="{StaticResource FontSizeBody}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource PrimaryTextBrush}" />
@@ -1629,7 +1640,7 @@
                                    FontFamily="{StaticResource SpawnMonoFont}"
                                    FontSize="{StaticResource FontSizeMeta}"
                                    Foreground="{DynamicResource SecondaryTextBrush}">
-                            <Run Text="分叉起点：" />
+                            <Run Text="从这个备份开始：" />
                             <Run Text="{Binding ForkSourceLabel, Mode=OneWay}" />
                         </TextBlock>
                     </DockPanel>
@@ -1646,7 +1657,7 @@
                                  Foreground="{DynamicResource PrimaryTextBrush}"
                                  CaretBrush="{DynamicResource AccentBrush}"
                                  Text="{Binding ForkBranchNameInput, UpdateSourceTrigger=PropertyChanged}"
-                                 ToolTip="输入新分支路线名称（例如 boss-rush、bad-ending）">
+                                 ToolTip="路线名称（例如：Boss 重打、隐藏结局）">
                             <TextBox.InputBindings>
                                 <KeyBinding Key="Return" Command="{Binding ConfirmForkBranchCommand}" />
                                 <KeyBinding Key="Escape" Command="{Binding CancelForkPopoverCommand}" />
@@ -1727,7 +1738,7 @@
                         </ItemsControl>
 
                         <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
-                                  Content="分叉后立即载入到游戏"
+                                  Content="开好后立即恢复到游戏"
                                   FontSize="{StaticResource FontSizeCaption}"
                                   Margin="0,0,12,6"
                                   IsChecked="{Binding SwitchToForkedBranch, Mode=TwoWay}"
@@ -1855,11 +1866,11 @@
                     <DockPanel LastChildFill="False"
                                Visibility="{Binding HasNoCloudEndpoints, Converter={StaticResource BoolToVis}}">
                         <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,12,0">
-                            <TextBlock Text="尚未配置云同步端点"
+                            <TextBlock Text="还没设置云同步"
                                        FontSize="{StaticResource FontSizeBody}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource PrimaryTextBrush}" />
-                            <TextBlock Text="前往「存档与云同步设置」添加本地同步目录、NAS / WebDAV 或 S3 / R2 存储桶，即可在多台电脑之间安全同步进度。"
+                            <TextBlock Text="设置一个同步位置（网盘文件夹、NAS 或云存储），就能在多台电脑之间同步存档。"
                                        FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                        TextWrapping="Wrap"
@@ -1871,7 +1882,7 @@
                                 Padding="14,0"
                                 FontSize="{StaticResource FontSizeCaption}"
                                 VerticalAlignment="Center"
-                                Content="前往配置云端点"
+                                Content="去设置"
                                 Command="{Binding OpenSavesSettingsCommand}" />
                     </DockPanel>
 
@@ -1879,8 +1890,7 @@
                     <StackPanel Visibility="{Binding HasCloudEndpoints, Converter={StaticResource BoolToVis}}">
                         <DockPanel LastChildFill="False">
                             <WrapPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="跨设备云同步"
-                                           ToolTip="底层使用不可变 32MB SPPK 增量分包与 64 代父指针链防覆盖"
+                                <TextBlock Text="云同步"
                                            FontSize="{StaticResource FontSizeBody}"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
@@ -1901,7 +1911,7 @@
                                         Padding="10,0"
                                         FontSize="{StaticResource FontSizeCaption}"
                                         Margin="0,2,0,2"
-                                        Content="管理云端点"
+                                        Content="同步设置"
                                         Command="{Binding OpenSavesSettingsCommand}" />
                             </WrapPanel>
 
@@ -1919,8 +1929,8 @@
                                         Padding="11,0"
                                         FontSize="{StaticResource FontSizeCaption}"
                                         Margin="0,2,6,2"
-                                        Content="推送全部分支"
-                                        ToolTip="同步当前路线并将全部本地侧分支一并推送至云端"
+                                        Content="上传全部路线"
+                                        ToolTip="同步当前路线，并把其他路线也上传"
                                         Command="{Binding PushAllBranchesCommand}"
                                         IsEnabled="{Binding CanExecuteDirectCloudSync}" />
                                 <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
@@ -1936,11 +1946,11 @@
 
                         <!-- Cross-Machine Stable CloudGameKey Binding & Branch Sync Scope -->
                         <WrapPanel Orientation="Horizontal" Margin="0,8,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="云端槽位键："
+                            <TextBlock Text="云端存档名："
                                        FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                        VerticalAlignment="Center"
-                                       ToolTip="两台电脑对同一游戏使用相同的云端槽位键即可跨设备同步（默认自动按 Steam / GOG / 标题生成）" />
+                                       ToolTip="两台电脑用相同的名称，就会同步同一份存档（默认自动生成）" />
                             <TextBox Width="210"
                                      Height="26"
                                      Padding="8,2"
@@ -1962,7 +1972,7 @@
                                     Padding="10,0"
                                     FontSize="{StaticResource FontSizeCaption}"
                                     Margin="0,2,6,2"
-                                    Content="保存键名"
+                                    Content="保存"
                                     Command="{Binding SaveCloudGameKeyCommand}" />
                             <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                     Height="26"
@@ -1973,7 +1983,7 @@
                                     Command="{Binding ResetCloudGameKeyCommand}"
                                     Visibility="{Binding HasCustomCloudGameKey, Converter={StaticResource BoolToVis}}" />
                             <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
-                                      Content="同步时一并推送全部分支路线"
+                                      Content="同步时上传全部路线"
                                       FontSize="{StaticResource FontSizeCaption}"
                                       Margin="0,2,0,2"
                                       IsChecked="{Binding SyncAllBranchesToCloud, Mode=TwoWay}" />
@@ -2058,10 +2068,10 @@
                                 <Setter.Value>
                                     <ContextMenu Style="{StaticResource SaveRowContextMenuStyle}"
                                                  DataContext="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource Self}}">
-                                        <MenuItem Header="载入到游戏（回滚）"
+                                        <MenuItem Header="恢复到游戏"
                                                   Command="{Binding RequestRollbackSelectedCommand}"
                                                   IsEnabled="{Binding CanRollbackSelected}" />
-                                        <MenuItem Header="从此节点新建分支路线"
+                                        <MenuItem Header="从这里开新路线"
                                                   Command="{Binding OpenForkPopoverFromSelectedCommand}"
                                                   IsEnabled="{Binding CanForkFromSelected}" />
                                         <Separator />
@@ -2069,10 +2079,10 @@
                                                   Command="{Binding TogglePinSelectedCommand}" />
                                         <MenuItem Header="编辑备注"
                                                   Command="{Binding BeginEditNoteCommand}" />
-                                        <MenuItem Header="导出快照副本到文件夹…"
+                                        <MenuItem Header="导出这个备份…"
                                                   Command="{Binding ExportSelectedSnapshotCommand}" />
                                         <Separator />
-                                        <MenuItem Header="删除此快照…"
+                                        <MenuItem Header="删除这个备份…"
                                                   Command="{Binding RequestDeleteSelectedSnapshotCommand}"
                                                   IsEnabled="{Binding CanDeleteSelectedSnapshot}" />
                                     </ContextMenu>
@@ -2215,7 +2225,7 @@
                                     <TextBlock Text="★"
                                                FontSize="{StaticResource FontSizeBody}"
                                                Foreground="{DynamicResource SavePinStarBrush}"
-                                               ToolTip="已固定快照（永不自动滚动清理）"
+                                               ToolTip="已固定，不会被自动清理"
                                                VerticalAlignment="Center"
                                                Visibility="{Binding IsPinned, Converter={StaticResource BoolToVis}}" />
                                 </StackPanel>
@@ -2249,13 +2259,13 @@
                                   HorizontalAlignment="Center"
                                   VerticalAlignment="Center" />
                         </Border>
-                        <TextBlock Text="尚未创建第一个存档快照"
+                        <TextBlock Text="还没有备份"
                                    FontSize="{StaticResource FontSizeSection}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                    HorizontalAlignment="Center"
                                    Margin="0,12,0,0" />
-                        <TextBlock Text="已定位到该游戏的存档路径规则。点击下方按钮建立第一个时间节点，之后可随时回滚或开启多条独立分支路线。"
+                        <TextBlock Text="已找到存档位置。先备份一次，以后随时可以恢复或另开路线。"
                                    FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    TextAlignment="Center"
@@ -2267,14 +2277,14 @@
                                     Padding="16,0"
                                     FontSize="{StaticResource FontSizeCaption}"
                                     Margin="0,0,8,0"
-                                    Content="创建第一个快照"
+                                    Content="立即备份"
                                     Command="{Binding CreateSnapshotCommand}"
                                     IsEnabled="{Binding CanCreateSnapshot}" />
                             <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                     Height="34"
                                     Padding="14,0"
                                     FontSize="{StaticResource FontSizeCaption}"
-                                    Content="查看存档路径"
+                                    Content="查看存档位置"
                                     Command="{Binding TogglePathsDrawerCommand}" />
                         </WrapPanel>
                     </StackPanel>
@@ -2284,12 +2294,12 @@
                                 VerticalAlignment="Center"
                                 MaxWidth="440"
                                 Visibility="{Binding ShowEmptyNoPathsDetected, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="尚未探测到该游戏的存档路径"
+                        <TextBlock Text="还没找到这个游戏的存档"
                                    FontSize="{StaticResource FontSizeSection}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                    HorizontalAlignment="Center" />
-                        <TextBlock Text="可能是小众游戏、非标准存档目录，或被安全围栏跳过。您可以一键手动添加自定义存档目录、单文件或 HKCU 注册表键。"
+                        <TextBlock Text="可以手动添加存档所在的文件夹或文件。"
                                    FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    TextAlignment="Center"
@@ -2301,13 +2311,13 @@
                                     Padding="16,0"
                                     FontSize="{StaticResource FontSizeCaption}"
                                     Margin="0,0,8,0"
-                                    Content="配置自定义存档路径"
+                                    Content="添加存档位置"
                                     Command="{Binding TogglePathsDrawerCommand}" />
                             <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                     Height="34"
                                     Padding="14,0"
                                     FontSize="{StaticResource FontSizeCaption}"
-                                    Content="重新探测路径"
+                                    Content="重新查找"
                                     Command="{Binding RefreshSaveLocationsCommand}" />
                         </WrapPanel>
                     </StackPanel>
@@ -2317,12 +2327,12 @@
                                 VerticalAlignment="Center"
                                 MaxWidth="420"
                                 Visibility="{Binding ShowEmptyFilterNoMatch, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="当前筛选条件下没有匹配的快照"
+                        <TextBlock Text="没有符合筛选条件的备份"
                                    FontSize="{StaticResource FontSizeSection}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                    HorizontalAlignment="Center" />
-                        <TextBlock Text="尝试切换回「全部树」或清空搜索关键词以查看该游戏的全部存档时间线。"
+                        <TextBlock Text="切换到「全部路线」或清空搜索试试。"
                                    FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    TextAlignment="Center"
@@ -2333,7 +2343,7 @@
                                 Padding="16,0"
                                 FontSize="{StaticResource FontSizeCaption}"
                                 HorizontalAlignment="Center"
-                                Content="重置筛选与搜索"
+                                Content="清空筛选"
                                 Command="{Binding ResetTreeFiltersCommand}" />
                     </StackPanel>
                 </Grid>
@@ -2386,11 +2396,11 @@
                     <DropShadowEffect BlurRadius="24" ShadowDepth="6" Opacity="0.24" Color="#000000" />
                 </Border.Effect>
                 <StackPanel>
-                    <TextBlock Text="检测到双端存档分叉冲突"
+                    <TextBlock Text="两台电脑的进度不同"
                                FontSize="{StaticResource FontSizeSection}"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource WarningAmberBrush}" />
-                    <TextBlock Text="本机与另一台设备离线推进了不同的游戏进度。SPAWN 绝不静默覆盖，无论您选择哪一项，另一端历史都会完整保留为固定路线（★）显示在存档树中；采用云端前若检测到未备份磁盘改动也会自动保护。"
+                    <TextBlock Text="这台电脑和另一台电脑各自玩出了不同的进度。不管选哪个，另一份都会保留为一条固定路线（★），不会丢失。"
                                FontSize="{StaticResource FontSizeCaption}"
                                Foreground="{DynamicResource SecondaryTextBrush}"
                                TextWrapping="Wrap"
@@ -2399,6 +2409,7 @@
                     <Border CornerRadius="6"
                             Background="{DynamicResource SubtleSurfaceBrush}"
                             Padding="10,5"
+                            helpers:TechnicalDetail.Only="True"
                             Margin="0,0,0,12">
                         <TextBlock Text="{Binding CommonAncestorSummaryText}"
                                    FontFamily="{StaticResource SpawnMonoFont}"
@@ -2469,13 +2480,13 @@
                                 Height="34"
                                 Padding="12,0"
                                 Margin="0,4,8,0"
-                                Content="以本机为准（远端保留为 ★ 分支）"
+                                Content="用这台电脑的进度"
                                 Command="{Binding ResolveDivergenceKeepLocalCommand}" />
                         <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
                                 Height="34"
                                 Padding="16,0"
                                 Margin="0,4,0,0"
-                                Content="保留本机为 ★ 分支并采用远端（推荐）"
+                                Content="用云端的进度（推荐）"
                                 Command="{Binding ResolveDivergenceAdoptRemoteCommand}" />
                     </WrapPanel>
                 </StackPanel>

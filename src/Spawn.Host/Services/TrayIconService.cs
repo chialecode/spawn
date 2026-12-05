@@ -267,13 +267,13 @@ public sealed partial class TrayIconService : IDisposable
         TrayRuntimeStatusSnapshot status = RuntimeStatus;
         if (status.AntiCheatPhase == AntiCheatGuardPhase.ResidualGuardWatch)
         {
-            return "反作弊守护进程监测中";
+            return "等待网游完全退出";
         }
 
         if (status.AntiCheatPhase == AntiCheatGuardPhase.CooldownLocked)
         {
-            int secs = (int)Math.Ceiling(Math.Max(0.0, status.AntiCheatCooldownSeconds));
-            return secs > 0 ? $"反作弊冷却中 ({secs}s)" : "反作弊冷却中";
+            int secs = Math.Max(1, (int)Math.Ceiling(status.AntiCheatCooldownSeconds));
+            return secs > 0 ? $"网游刚退出，稍等 {secs} 秒" : "网游刚退出，稍等";
         }
 
         bool hasRunningGame = !string.IsNullOrWhiteSpace(status.RunningGameTitle)
@@ -512,7 +512,7 @@ public sealed partial class TrayIconService : IDisposable
 
     /// <summary>
     /// Builds the ordered context menu items for the current channel and runtime status snapshot.
-    /// Dev channel hides invalid "更新设置…" and retains debug "测试跳杯弹窗"; release channel keeps the menu focused and clean.
+    /// Dev channel hides invalid "更新设置…" and retains debug "测试成就弹窗"; release channel keeps the menu focused and clean.
     /// </summary>
     public IReadOnlyList<TrayMenuItemDescriptor> BuildContextMenuItems()
     {
@@ -534,12 +534,12 @@ public sealed partial class TrayIconService : IDisposable
 
             if (status.AntiCheatPhase == AntiCheatGuardPhase.ResidualGuardWatch)
             {
-                items.Add(new TrayMenuItemDescriptor(statusHeaderId++, "反作弊守护进程监测中", IsDisabled: true));
+                items.Add(new TrayMenuItemDescriptor(statusHeaderId++, "等待网游完全退出", IsDisabled: true));
             }
             else if (status.AntiCheatPhase == AntiCheatGuardPhase.CooldownLocked)
             {
-                int secs = (int)Math.Ceiling(Math.Max(0.0, status.AntiCheatCooldownSeconds));
-                string cooldownText = secs > 0 ? $"反作弊冷却中（剩余 {secs} 秒）" : "反作弊冷却中";
+                int secs = Math.Max(1, (int)Math.Ceiling(status.AntiCheatCooldownSeconds));
+                string cooldownText = secs > 0 ? $"网游刚退出，稍等 {secs} 秒" : "网游刚退出，稍等";
                 items.Add(new TrayMenuItemDescriptor(statusHeaderId++, cooldownText, IsDisabled: true));
             }
 
@@ -610,7 +610,7 @@ public sealed partial class TrayIconService : IDisposable
                 items.Add(new TrayMenuItemDescriptor(0, string.Empty, IsSeparator: true));
             }
 
-            items.Add(new TrayMenuItemDescriptor(CmdTestToast, "测试跳杯弹窗"));
+            items.Add(new TrayMenuItemDescriptor(CmdTestToast, "测试成就弹窗"));
         }
 
         items.Add(new TrayMenuItemDescriptor(0, string.Empty, IsSeparator: true));

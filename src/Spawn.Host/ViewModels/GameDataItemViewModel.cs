@@ -37,7 +37,7 @@ public sealed partial class GameDataItemViewModel : ObservableObject
         {
             if (!Entry.Exists)
             {
-                return "尚未生成";
+                return "还没有";
             }
 
             if (Entry.IsRegistryEntry)
@@ -98,7 +98,7 @@ public sealed class GameDataCategoryGroupViewModel
     public int ExistingCount => Items.Count(i => i.Exists);
 
     public string SummaryCountText =>
-        string.Create(CultureInfo.InvariantCulture, $"共 {TotalCount} 处路径 · 已落盘 {ExistingCount} 处");
+        string.Create(CultureInfo.InvariantCulture, $"共 {TotalCount} 处 · 已找到 {ExistingCount} 处");
 
     public GameDataCategoryGroupViewModel(GameDataCategory category, IEnumerable<GameDataItemViewModel> items)
     {

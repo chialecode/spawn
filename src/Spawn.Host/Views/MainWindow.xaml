@@ -512,13 +512,14 @@
 
                 <!-- Pending gbe_fork Single-Line Guide + Overall Progress Bar & Achievement ⋯ Menu -->
                 <StackPanel Grid.Row="0" Margin="0,12,0,10">
-                    <Border CornerRadius="8"
+                    <Border x:Name="PendingGbeForkGuideBanner"
+                            CornerRadius="8"
                             Background="{DynamicResource WarningSoftBannerBackgroundBrush}"
                             BorderBrush="{DynamicResource WarningSoftBannerBorderBrush}"
                             BorderThickness="1"
                             Padding="12,7"
                             Margin="0,0,0,10"
-                            Visibility="{Binding CanActivateGbeForkOnActiveWorkbenchGame, Converter={StaticResource BoolToVis}}">
+                            Visibility="{Binding ShowPendingGbeForkBannerOnActiveWorkbenchGame, Converter={StaticResource BoolToVis}}">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -608,7 +609,8 @@
                                                     Content="测试游戏内跳杯弹窗"
                                                     Click="OnAnyPopupMenuItemClick"
                                                     Command="{Binding TestInGameOverlayToastCommand}" />
-                                            <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
+                                            <Button x:Name="AchievementMenuActivateGbeForkButton"
+                                                    Style="{StaticResource FloatingMenuItemButtonStyle}"
                                                     Content="一键切换为 gbe_fork 增强成就补丁"
                                                     Click="OnAnyPopupMenuItemClick"
                                                     Command="{Binding ActivateGbeForkPatchCommand}"

@@ -26,9 +26,10 @@ public sealed partial class IconGeometryGateTests
     private const double Tolerance = 0.05;
     private const double MaxHoleOffset = 0.25;
 
-    // The hole rule targets holes meant to be centred: a roughly square outline (sides within 10 %) whose hole sits
-    // within 15 % of the outline size from its centre. Deliberately off-centre circles (the sun in a picture frame,
-    // a toggle knob, a lens under a camera bump, a map-pin dot) fall outside one of the two bounds.
+    // The hole rule targets holes meant to be centred: an icon made of just one closed outline and one hole, the
+    // outline roughly square (sides within 10 %) and the hole within 15 % of the outline size from its centre.
+    // Deliberately off-centre circles (the sun in a picture frame, a profile badge's head, a toggle knob, a lens
+    // under a camera bump, a map-pin dot) fall outside one of those bounds.
     private const double SquareOutlineRatio = 0.10;
     private const double NearCentreRatio = 0.15;
 
@@ -114,7 +115,8 @@ public sealed partial class IconGeometryGateTests
     [InlineData("M12,2 A10,10 0 1,0 22,12 A10,10 0 0,0 12,2 Z M12,11 V16 M12,8 V8.4")]
     // Settings gear after #89.
     [InlineData("M12,8.6 A3.4,3.4 0 1,0 12,15.4 A3.4,3.4 0 1,0 12,8.6 M18,13 A7.6,7.6 0 0,0 18,11 L19.8,9.6 L18,6.5 L15.8,7.3 A7.4,7.4 0 0,0 14.1,6.3 L13.8,4 H10.2 L9.9,6.3 A7.4,7.4 0 0,0 8.2,7.3 L6,6.5 L4.2,9.6 L6,11 A7.6,7.6 0 0,0 6,13 L4.2,14.4 L6,17.5 L8.2,16.7 A7.4,7.4 0 0,0 9.9,17.7 L10.2,20 H13.8 L14.1,17.7 A7.4,7.4 0 0,0 15.8,16.7 L18,17.5 L19.8,14.4 Z")]
-    // Deliberately off-centre circles: picture frame with sun, toggle knob, lens under a camera bump, map-pin dot.
+    // Deliberately off-centre circles: profile badge, picture frame with sun, toggle knob, lens under a camera bump, map-pin dot.
+    [InlineData("M5,3 H19 A2,2 0 0,1 21,5 V19 A2,2 0 0,1 19,21 H5 A2,2 0 0,1 3,19 V5 A2,2 0 0,1 5,3 Z M9,10 A3,3 0 1,0 15,10 A3,3 0 1,0 9,10 M7,21 V20 A5,5 0 0,1 17,20 V21")]
     [InlineData("M3,3 H21 V21 H3 Z M7,9 A2,2 0 1,0 11,9 A2,2 0 1,0 7,9 M21,15 L16,10 L5,21")]
     [InlineData("M7,6 H17 A6,6 0 0,1 17,18 H7 A6,6 0 0,1 7,6 Z M4,12 A3,3 0 1,0 10,12 A3,3 0 1,0 4,12")]
     [InlineData("M3,8 H7 L9,5 H15 L17,8 H21 V19 H3 Z M8.5,13 A3.5,3.5 0 1,0 15.5,13 A3.5,3.5 0 1,0 8.5,13")]
@@ -172,7 +174,10 @@ public sealed partial class IconGeometryGateTests
                 var hole = new Rect(center.X - radius, center.Y - radius, radius * 2, radius * 2);
                 double outlineSize = Math.Max(outline.Width, outline.Height);
                 bool roughlySquare = Math.Abs(outline.Width - outline.Height) <= SquareOutlineRatio * outlineSize;
-                if (roughlySquare
+                // Only a lone hole in a lone outline (a gear, a washer); icons with more parts — a profile badge's
+                // head and shoulders, a picture frame's sun and hills — place their circles by design.
+                if (figures.Count == 2
+                    && roughlySquare
                     && IsClosed(figures[j])
                     && outline.Contains(hole)
                     && outline.Width > hole.Width + scale
@@ -260,12 +265,13 @@ public sealed partial class IconGeometryGateTests
 
     private static Rect BoundsOf(PathFigure figure) => new PathGeometry([figure.Clone()]).Bounds;
 
-    // Data="…", Setter Value="…" and PathGeometry Figures="…", optionally prefixed with a fill rule (F0/F1).
-    [GeneratedRegex("\\b(?:Data|Value|Figures)=\"\\s*((?:F[01]\\s*)?[Mm][^\"]*)\"")]
+    // Data="…", Setter Value="…", PathGeometry Figures="…" and GeometryDrawing Geometry="…", optionally prefixed
+    // with a fill rule (F0/F1).
+    [GeneratedRegex("\\b(?:Data|Value|Figures|Geometry)=\"\\s*((?:F[01]\\s*)?[Mm][^\"]*)\"")]
     private static partial Regex PathMarkupAttribute();
 
-    // <Geometry x:Key="…">M…</Geometry> and <StreamGeometry>/<PathGeometry> element content.
-    [GeneratedRegex("<(?:Stream|Path)?Geometry\\b[^>]*>\\s*((?:F[01]\\s*)?[Mm][^<]*?)\\s*</")]
+    // <Geometry x:Key="…">M…</Geometry>, <StreamGeometry>/<PathGeometry> and <Path.Data> element content.
+    [GeneratedRegex("<(?:(?:Stream|Path)?Geometry|Path\\.Data)\\b[^>]*>\\s*((?:F[01]\\s*)?[Mm][^<]*?)\\s*</")]
     private static partial Regex GeometryElementContent();
 
     // C# icon strings such as SaveSnapshotRowViewModel.TriggerIconPathData: "M6,8 V20 …", "m 4 -2 …", "F1 M…".

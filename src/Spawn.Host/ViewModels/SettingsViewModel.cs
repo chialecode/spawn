@@ -48,6 +48,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public const string SettingKeyStartWithWindowsTray = "ui.start_with_windows_tray";
     public const string SettingKeyFirstMinimizeToTrayNotified = "ui.tray_first_minimize_notified";
     public const string SettingKeyWindowPlacement = "ui.window_placement";
+    public const string SettingKeyShowTechnicalDetails = "ui.show_technical_details";
     public const string SteamApiKeyRegistrationUrl = "https://steamcommunity.com/dev/apikey";
 
     private const string WindowsRunRegistrySubKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -130,6 +131,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private bool _globalRevealSpoilers;
+
+    /// <summary>"显示技术细节"：默认关闭，面向普通单机玩家只说结果；打开后显示哈希、存储结构等技术信息（D-37）。</summary>
+    [ObservableProperty]
+    private bool _showTechnicalDetails;
 
     [ObservableProperty]
     private bool _overlayEnabled = true;
@@ -403,7 +408,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         SettingsCategory.OverlayAndSound => "弹窗外观与音效",
         SettingsCategory.SavesAndCloudSync => "存档与云同步",
         SettingsCategory.TrainerAndSandbox => "修改器与安全沙箱",
-        SettingsCategory.AppearanceTheme => "外观主题",
+        SettingsCategory.AppearanceTheme => "外观与显示",
         SettingsCategory.Updates => "更新",
         SettingsCategory.AboutAndVersion => "关于与版本",
         _ => "常规与游戏库",
@@ -647,6 +652,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                 SelectedAfkTimeoutSec = parsedAfk;
             }
 
+            string? rawTechnicalDetails = await _db.GetSettingAsync(SettingKeyShowTechnicalDetails, cancellationToken).ConfigureAwait(true);
+            ShowTechnicalDetails = bool.TryParse(rawTechnicalDetails, out bool technicalDetails) && technicalDetails;
+
             string? rawSpoilers = await _db.GetSettingAsync(AppSettingKeys.AchievementRevealSpoilers, cancellationToken).ConfigureAwait(true);
             GlobalRevealSpoilers = bool.TryParse(rawSpoilers, out bool spoilers) && spoilers;
 
@@ -854,6 +862,17 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         EmitStatusFeedback("已保存成就语言偏好，刷新游戏成就元数据后生效", isError: false);
     }
 
+    partial void OnShowTechnicalDetailsChanged(bool value)
+    {
+        UiPreferences.Instance.ShowTechnicalDetails = value;
+        if (_suppressAutoSave)
+        {
+            return;
+        }
+
+        _ = _db.SetSettingAsync(SettingKeyShowTechnicalDetails, value ? "true" : "false");
+    }
+
     partial void OnGlobalRevealSpoilersChanged(bool value)
     {
         if (_suppressAutoSave)
@@ -961,8 +980,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             string msg = value switch
             {
                 UiThemePreferenceMode.System => $"已切换为跟随 Windows 系统（当前：{(resolved == SpawnUiThemeKind.Dark ? "深色" : "浅色")}）",
-                UiThemePreferenceMode.Dark => "已切换为极客深色主题",
-                _ => "已切换为清透浅色主题",
+                UiThemePreferenceMode.Dark => "已切换为深色主题",
+                _ => "已切换为浅色主题",
             };
             EmitStatusFeedback(msg, isError: false);
         }
@@ -990,7 +1009,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             }
 
             _ = _db.SetSettingAsync(AppSettingKeys.UiTheme, value.ToString());
-            EmitStatusFeedback(value == SpawnUiThemeKind.Dark ? "已切换为极客深色主题" : "已切换为清透浅色主题", isError: false);
+            EmitStatusFeedback(value == SpawnUiThemeKind.Dark ? "已切换为深色主题" : "已切换为浅色主题", isError: false);
         }
     }
 

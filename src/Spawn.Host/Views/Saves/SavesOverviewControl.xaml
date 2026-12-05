@@ -39,34 +39,34 @@
                 <DockPanel LastChildFill="False">
                     <WrapPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
                         <StackPanel Margin="0,0,34,6">
-                            <TextBlock Text="存档快照总数" FontSize="12.5" Foreground="{DynamicResource SecondaryTextBrush}" />
+                            <TextBlock Text="存档快照总数" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" />
                             <TextBlock Text="{Binding TotalSaveSnapshotsCount}"
                                        FontFamily="{StaticResource SpawnMonoFont}"
-                                       FontSize="24"
+                                       FontSize="{StaticResource FontSizeDisplay}"
                                        FontWeight="SemiBold"
                                        Margin="0,3,0,0" />
                         </StackPanel>
 
                         <StackPanel Margin="0,0,34,6">
-                            <TextBlock Text="活跃存档分支" FontSize="12.5" Foreground="{DynamicResource SecondaryTextBrush}" />
+                            <TextBlock Text="活跃存档分支" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" />
                             <TextBlock Text="{Binding TotalSaveBranchesCount}"
                                        FontFamily="{StaticResource SpawnMonoFont}"
-                                       FontSize="24"
+                                       FontSize="{StaticResource FontSizeDisplay}"
                                        FontWeight="SemiBold"
                                        Margin="0,3,0,0" />
                         </StackPanel>
 
                         <StackPanel Margin="0,0,34,6"
                                     ToolTip="基于 FastCDC + BLAKE3 + Zstd 块级去重计算实际磁盘占用">
-                            <TextBlock Text="去重后实占空间" FontSize="12.5" Foreground="{DynamicResource SecondaryTextBrush}" />
+                            <TextBlock Text="去重后实占空间" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" />
                             <StackPanel Orientation="Horizontal" Margin="0,3,0,0" VerticalAlignment="Bottom">
                                 <TextBlock Text="{Binding SaveVaultStoredSizeText}"
                                            FontFamily="{StaticResource SpawnMonoFont}"
-                                           FontSize="22"
+                                           FontSize="{StaticResource FontSizeDisplay}"
                                            FontWeight="SemiBold" />
                                 <TextBlock Text="{Binding SaveVaultDedupRatioText}"
                                            FontFamily="{StaticResource SpawnMonoFont}"
-                                           FontSize="12"
+                                           FontSize="{StaticResource FontSizeMeta}"
                                            Foreground="{DynamicResource RunningGreenBrush}"
                                            Margin="8,0,0,4"
                                            VerticalAlignment="Bottom" />
@@ -100,12 +100,12 @@
                         <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
                             <TextBlock Text="本地增量存档仓库（请勿将 spawn.db 直接放进网盘同步目录）"
                                        ToolTip="底层采用 FastCDC + BLAKE3 + Zstd 块级去重存储"
-                                       FontSize="11.5"
+                                       FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource SecondaryTextBrush}" />
                             <TextBlock Text="{Binding SaveVaultPathText}"
                                        ToolTip="{Binding SaveVaultPathText}"
                                        FontFamily="{StaticResource SpawnMonoFont}"
-                                       FontSize="12"
+                                       FontSize="{StaticResource FontSizeMeta}"
                                        Foreground="{DynamicResource PrimaryTextBrush}"
                                        TextTrimming="CharacterEllipsis"
                                        Margin="0,2,0,0" />
@@ -114,14 +114,14 @@
                             <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                     Height="28"
                                     Padding="12,0"
-                                    FontSize="12"
+                                    FontSize="{StaticResource FontSizeCaption}"
                                     Margin="0,2,8,2"
                                     Content="打开存档库目录"
                                     Command="{Binding OpenSaveVaultFolderCommand}" />
                             <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                     Height="28"
                                     Padding="12,0"
-                                    FontSize="12"
+                                    FontSize="{StaticResource FontSizeCaption}"
                                     Margin="0,2,0,2"
                                     Content="云同步与自动备份设置"
                                     Command="{Binding OpenSavesSettingsCommand}" />
@@ -143,11 +143,11 @@
             <DockPanel LastChildFill="False">
                 <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
                     <TextBlock Text="存在未处理的云端双端存档分叉冲突"
-                               FontSize="13.5"
+                               FontSize="{StaticResource FontSizeBody}"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource WarningAmberBrush}" />
                     <TextBlock Text="点击下方对应游戏可进入分叉决策向导，安全保留双端进度为独立分支。"
-                               FontSize="12"
+                               FontSize="{StaticResource FontSizeCaption}"
                                Foreground="{DynamicResource SecondaryTextBrush}"
                                Margin="0,2,0,0" />
                 </StackPanel>
@@ -155,7 +155,7 @@
                         Style="{StaticResource SecondaryCapsuleButtonStyle}"
                         Height="30"
                         Padding="12,0"
-                        FontSize="12"
+                        FontSize="{StaticResource FontSizeCaption}"
                         Content="前往首个冲突游戏"
                         Command="{Binding OpenFirstConflictedSaveGameCommand}" />
             </DockPanel>
@@ -165,13 +165,13 @@
         <DockPanel Grid.Row="2" LastChildFill="False" Margin="0,18,0,8">
             <TextBlock DockPanel.Dock="Left"
                        Text="全部游戏存档库"
-                       FontSize="15"
+                       FontSize="{StaticResource FontSizeSection}"
                        FontWeight="SemiBold"
                        Foreground="{DynamicResource PrimaryTextBrush}"
                        VerticalAlignment="Center" />
             <TextBlock DockPanel.Dock="Right"
                        Text="点击任意游戏进入树状分叉存档工作台"
-                       FontSize="12"
+                       FontSize="{StaticResource FontSizeCaption}"
                        Foreground="{DynamicResource MutedTextBrush}"
                        VerticalAlignment="Center" />
         </DockPanel>
@@ -245,7 +245,7 @@
                                         ClipToBounds="True">
                                     <Grid>
                                         <TextBlock Text="{Binding GameInitials}"
-                                                   FontSize="14"
+                                                   FontSize="{StaticResource FontSizeBody}"
                                                    FontWeight="SemiBold"
                                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                                    HorizontalAlignment="Center"
@@ -261,7 +261,7 @@
                                 <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,12,0">
                                     <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBlock Text="{Binding GameTitle}"
-                                                   FontSize="14"
+                                                   FontSize="{StaticResource FontSizeBody}"
                                                    FontWeight="SemiBold"
                                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                                    VerticalAlignment="Center" />
@@ -272,7 +272,7 @@
                                                 VerticalAlignment="Center">
                                             <TextBlock Text="{Binding ActiveBranchDisplayName}"
                                                        FontFamily="{StaticResource SpawnMonoFont}"
-                                                       FontSize="11"
+                                                       FontSize="{StaticResource FontSizeMeta}"
                                                        FontWeight="SemiBold"
                                                        Foreground="{DynamicResource AccentBrush}" />
                                         </Border>
@@ -283,14 +283,14 @@
                                                 VerticalAlignment="Center"
                                                 Visibility="{Binding HasCloudConflict, Converter={StaticResource BoolToVis}}">
                                             <TextBlock Text="⚠ 分叉冲突"
-                                                       FontSize="11"
+                                                       FontSize="{StaticResource FontSizeMeta}"
                                                        FontWeight="SemiBold"
                                                        Foreground="{DynamicResource WarningAmberBrush}" />
                                         </Border>
                                     </WrapPanel>
 
                                     <TextBlock FontFamily="{StaticResource SpawnMonoFont}"
-                                               FontSize="11.5"
+                                               FontSize="{StaticResource FontSizeMeta}"
                                                Foreground="{DynamicResource SecondaryTextBrush}"
                                                Margin="0,4,0,0">
                                         <Run Text="{Binding BranchAndSnapshotMetricsText, Mode=OneWay}" />
@@ -298,7 +298,7 @@
                                         <Run Text="{Binding StorageMetricsText, Mode=OneWay}" />
                                     </TextBlock>
 
-                                    <TextBlock FontSize="11.5"
+                                    <TextBlock FontSize="{StaticResource FontSizeCaption}"
                                                Foreground="{DynamicResource MutedTextBrush}"
                                                Margin="0,2,0,0">
                                         <Run Text="{Binding LastSnapshotText, Mode=OneWay}" />
@@ -311,14 +311,14 @@
                                     <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                             Height="30"
                                             Padding="12,0"
-                                            FontSize="12"
+                                            FontSize="{StaticResource FontSizeCaption}"
                                             Margin="0,2,6,2"
                                             Content="快速备份"
                                             Command="{Binding QuickBackupCommand}"
                                             IsEnabled="{Binding IsNotBusy}" />
                                     <Button Height="30"
                                             Padding="12,0"
-                                            FontSize="12"
+                                            FontSize="{StaticResource FontSizeCaption}"
                                             Margin="0,2,6,2"
                                             Content="同步"
                                             Command="{Binding QuickSyncCommand}"
@@ -339,7 +339,7 @@
                                     <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                             Height="30"
                                             Padding="12,0"
-                                            FontSize="12"
+                                            FontSize="{StaticResource FontSizeCaption}"
                                             Margin="0,2,0,2"
                                             Content="打开存档树"
                                             Command="{Binding OpenTreeCommand}" />
@@ -355,11 +355,11 @@
                         MaxWidth="460"
                         Visibility="{Binding HasManagedSaveGames, Converter={StaticResource InvBoolToVis}}">
                 <TextBlock Text="暂无已入库游戏可供存档管理"
-                           FontSize="15.5"
+                           FontSize="{StaticResource FontSizeSection}"
                            FontWeight="SemiBold"
                            HorizontalAlignment="Center" />
                 <TextBlock Text="请先在「设置 → 常规与游戏库」导入单机游戏，即可体验多分支时间机器存档与跨设备云同步。"
-                           FontSize="12.5"
+                           FontSize="{StaticResource FontSizeCaption}"
                            Foreground="{DynamicResource SecondaryTextBrush}"
                            TextAlignment="Center"
                            TextWrapping="Wrap"

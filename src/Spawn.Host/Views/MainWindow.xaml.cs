@@ -1072,7 +1072,7 @@ public partial class MainWindow : Window
         root.Children.Add(new TextBlock
         {
             Text = prompt.Title,
-            FontSize = 16,
+            FontSize = TypeScale.Section,
             FontWeight = FontWeights.SemiBold,
             Foreground = ResolveThemeBrush("PrimaryTextBrush", Colors.Black),
             TextWrapping = TextWrapping.Wrap,
@@ -1081,7 +1081,7 @@ public partial class MainWindow : Window
         root.Children.Add(new TextBlock
         {
             Text = prompt.Message,
-            FontSize = 13,
+            FontSize = TypeScale.Body,
             LineHeight = 20,
             Foreground = ResolveThemeBrush("SecondaryTextBrush", Colors.DimGray),
             TextWrapping = TextWrapping.Wrap,
@@ -1145,7 +1145,7 @@ public partial class MainWindow : Window
             Height = 32,
             Padding = new Thickness(10, 0, 10, 0),
             VerticalContentAlignment = VerticalAlignment.Center,
-            FontSize = 12.5,
+            FontSize = TypeScale.Body,
             FontFamily = mono ? monoFont : dialog.FontFamily,
             Background = inputBg,
             Foreground = primaryBrush,
@@ -1157,7 +1157,7 @@ public partial class MainWindow : Window
         TextBlock CreateLabel(string text, double topMargin = 12) => new()
         {
             Text = text,
-            FontSize = 12.5,
+            FontSize = TypeScale.Caption,
             FontWeight = FontWeights.SemiBold,
             Foreground = primaryBrush,
             Margin = new Thickness(0, topMargin, 0, 4),
@@ -1168,7 +1168,7 @@ public partial class MainWindow : Window
         root.Children.Add(new TextBlock
         {
             Text = "游戏属性与启动设置",
-            FontSize = 17,
+            FontSize = TypeScale.Title,
             FontWeight = FontWeights.SemiBold,
             Foreground = primaryBrush,
         });
@@ -1232,7 +1232,7 @@ public partial class MainWindow : Window
             var candidateHint = new TextBlock
             {
                 Text = "快速切换目录内候选：",
-                FontSize = 11.5,
+                FontSize = TypeScale.Caption,
                 Foreground = secondaryBrush,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 8, 0),
@@ -1244,7 +1244,7 @@ public partial class MainWindow : Window
             {
                 Height = 28,
                 FontFamily = monoFont,
-                FontSize = 11.5,
+                FontSize = TypeScale.Meta,
                 ItemsSource = req.CandidateExecutables,
                 SelectedItem = req.CandidateExecutables.FirstOrDefault(
                     c => string.Equals(c, req.ExecutableRelPath, StringComparison.OrdinalIgnoreCase)),
@@ -1357,7 +1357,7 @@ public partial class MainWindow : Window
         {
             Text = req.InstallDir,
             FontFamily = monoFont,
-            FontSize = 11.5,
+            FontSize = TypeScale.Meta,
             Foreground = secondaryBrush,
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center,
@@ -1371,7 +1371,7 @@ public partial class MainWindow : Window
             Content = "打开目录",
             Height = 28,
             Padding = new Thickness(12, 0, 12, 0),
-            FontSize = 12,
+            FontSize = TypeScale.Caption,
             Style = ResolveStyle("SecondaryCapsuleButtonStyle"),
         };
         openDirBtn.Click += (_, _) =>
@@ -1399,7 +1399,7 @@ public partial class MainWindow : Window
 
         var validationText = new TextBlock
         {
-            FontSize = 12,
+            FontSize = TypeScale.Caption,
             Foreground = dangerBrush,
             Margin = new Thickness(0, 10, 0, 0),
             Visibility = Visibility.Collapsed,

@@ -84,3 +84,16 @@
    - `UPDATE_SIGNING_KEY_PEM` 严禁出现在 `build` 之外，必须在 `try { ... } finally { ... Remove-Item ... -Force }` 中落盘至 `RUNNER_TEMP` 随机路径、严禁回显并执行 `scripts/release.py --build --version`，随后运行隔离 `spawn-test` 安装演练（`scripts/release.py --drill-install --version`）并保留 7 天 `actions/upload-artifact`（`retention-days: 7`、`if-no-files-found: error`、`overwrite: true` 与完整 8 件 `dist/spawn/` 产物）。
 5. **只读无自动发布红线**：断言工作流内绝不出现 `publish` 任务、`actions/download-artifact`、`gh release`、`RELEASE_PUBLISH`、`contents: write`、`write-all`、`needs.plan.outputs.release` 或 `inputs.publish`；构建产物校验与清单验签由 `scripts/release.py --build` 在构建阶段闭环完成。
 6. **诚实 `not-run` 边界**：本地与 PR 门禁验证工作流结构与安全边界；真实 GitHub Actions `workflow_dispatch` 与每周一定时运行依赖 [#9](https://github.com/chialecode/spawn/issues/9)（`release` 环境与签名 Secret；Artifact Actions 白名单已于 2026-11-24 放行）完成（`M3-M-03`），完成前一律如实记录为 `not-run`。
+
+---
+
+## 6. 界面字阶与文字对比度门禁（`TypeScaleAndReadabilityGateTests`）
+
+<a id="readability-gate"></a>
+
+`tests/Spawn.Architecture.GateTests/TypeScaleAndReadabilityGateTests.cs` 随快速门禁运行（[D-37](../decisions/confirmed-decisions.md#d-37)、[UI 设计规范 §1.3](../design-rules/DESIGN.md#typography)）：
+
+1. `src/Spawn.Host` 的 XAML 不得出现字面字号（`FontSize="13"` 或样式 `Setter` 字面值），只能引用 `FontSizeDisplay` / `Title` / `Section` / `Body` / `Caption` / `Meta` 六个资源；C# 不得写字面 `FontSize = 13`，只能用 `Helpers/TypeScale`。
+2. `Themes/Controls.xaml` 中六个字号资源与 `TypeScale` 常量一一相等，`Caption` 不小于 `13`。
+3. 浅色与深色主题的主文字、次要文字、弱提示文字在主面板、侧栏、图标栏与次级提示块底色上的对比度均 `≥ 4.5:1`，且次要文字强于弱提示文字。
+4. 「显示技术细节」开关默认关闭、持久化到 `ui.show_technical_details` 并同步到 `UiPreferences`。

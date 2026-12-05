@@ -100,7 +100,7 @@
             <Style.Resources>
                 <Style TargetType="MenuItem">
                     <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
-                    <Setter Property="FontSize" Value="12.5" />
+                    <Setter Property="FontSize" Value="{StaticResource FontSizeBody}" />
                     <Setter Property="Cursor" Value="Hand" />
                     <Setter Property="Padding" Value="10,6" />
                     <Setter Property="Template">
@@ -147,7 +147,7 @@
             <Setter Property="Height" Value="28" />
             <Setter Property="Padding" Value="10,0" />
             <Setter Property="Margin" Value="0,0,5,0" />
-            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontSize" Value="{StaticResource FontSizeCaption}" />
             <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Template">
@@ -233,7 +233,7 @@
                                         Visibility="{Binding SelectedNode.IsHead, Converter={StaticResource BoolToVis}}">
                                     <TextBlock Text="{Binding SelectedNode.HeadBadgeText}"
                                                FontFamily="{StaticResource SpawnMonoFont}"
-                                               FontSize="10.5"
+                                               FontSize="{StaticResource FontSizeMeta}"
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource RunningGreenBrush}" />
                                 </Border>
@@ -243,14 +243,14 @@
                                         Margin="4,0,0,0"
                                         Visibility="{Binding SelectedNode.IsPinned, Converter={StaticResource BoolToVis}}">
                                     <TextBlock Text="★ 已固定"
-                                               FontSize="10.5"
+                                               FontSize="{StaticResource FontSizeMeta}"
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource SavePinStarBrush}" />
                                 </Border>
                             </WrapPanel>
 
                             <TextBlock Text="节点详情"
-                                       FontSize="12"
+                                       FontSize="{StaticResource FontSizeCaption}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource MutedTextBrush}"
                                        VerticalAlignment="Center" />
@@ -259,7 +259,7 @@
                         <!-- Display Note OR Inline Edit Note Box -->
                         <StackPanel Margin="0,6,0,0" Visibility="{Binding IsEditingNote, Converter={StaticResource InvBoolToVis}}">
                             <TextBlock Text="{Binding SelectedNode.DisplayTitle}"
-                                       FontSize="15"
+                                       FontSize="{StaticResource FontSizeSection}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource PrimaryTextBrush}"
                                        TextWrapping="Wrap" />
@@ -269,7 +269,7 @@
                             <TextBox Text="{Binding EditNoteInput, UpdateSourceTrigger=PropertyChanged}"
                                      Height="30"
                                      Padding="8,4"
-                                     FontSize="13"
+                                     FontSize="{StaticResource FontSizeBody}"
                                      Background="{DynamicResource CapsuleInputBackgroundBrush}"
                                      BorderBrush="{DynamicResource AccentBrush}"
                                      BorderThickness="1"
@@ -284,14 +284,14 @@
                                 <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
                                         Height="26"
                                         Padding="12,0"
-                                        FontSize="12"
+                                        FontSize="{StaticResource FontSizeCaption}"
                                         Content="保存备注"
                                         Margin="0,0,6,0"
                                         Command="{Binding SaveEditNoteCommand}" />
                                 <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                         Height="26"
                                         Padding="10,0"
-                                        FontSize="12"
+                                        FontSize="{StaticResource FontSizeCaption}"
                                         Content="取消"
                                         Command="{Binding CancelEditNoteCommand}" />
                             </StackPanel>
@@ -306,7 +306,7 @@
                                     Padding="6,1"
                                     Margin="0,0,6,4">
                                 <TextBlock Text="{Binding SelectedNode.BranchDisplayName}"
-                                           FontSize="11.5"
+                                           FontSize="{StaticResource FontSizeCaption}"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource AccentBrush}" />
                             </Border>
@@ -315,19 +315,19 @@
                                     Padding="6,1"
                                     Margin="0,0,6,4">
                                 <TextBlock Text="{Binding SelectedNode.TriggerLabel}"
-                                           FontSize="11.5"
+                                           FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource SecondaryTextBrush}" />
                             </Border>
                             <TextBlock Text="{Binding SelectedNode.ShortId}"
                                        FontFamily="{StaticResource SpawnMonoFont}"
-                                       FontSize="11.5"
+                                       FontSize="{StaticResource FontSizeMeta}"
                                        Foreground="{DynamicResource MutedTextBrush}"
                                        VerticalAlignment="Center"
                                        Margin="0,0,6,4" />
                         </WrapPanel>
 
                         <TextBlock FontFamily="{StaticResource SpawnMonoFont}"
-                                   FontSize="11.5"
+                                   FontSize="{StaticResource FontSizeMeta}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    Margin="0,3,0,0">
                             <Run Text="{Binding SelectedNode.TimestampFullText, Mode=OneWay}" />
@@ -335,7 +335,7 @@
                             <Run Text="{Binding SelectedNode.PlaytimeText, Mode=OneWay}" />
                         </TextBlock>
                         <TextBlock FontFamily="{StaticResource SpawnMonoFont}"
-                                   FontSize="11.5"
+                                   FontSize="{StaticResource FontSizeMeta}"
                                    Foreground="{DynamicResource MutedTextBrush}"
                                    TextWrapping="Wrap"
                                    Margin="0,2,0,0">
@@ -353,7 +353,7 @@
                                 Command="{Binding JumpToParentSnapshotCommand}"
                                 Visibility="{Binding SelectedNode.HasParent, Converter={StaticResource BoolToVis}}">
                             <TextBlock FontFamily="{StaticResource SpawnMonoFont}"
-                                       FontSize="11.5"
+                                       FontSize="{StaticResource FontSizeCaption}"
                                        Text="↳ 跳转至父节点快照" />
                         </Button>
                     </StackPanel>
@@ -368,7 +368,7 @@
                         <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
                                 Height="32"
                                 Padding="14,0"
-                                FontSize="12.5"
+                                FontSize="{StaticResource FontSizeCaption}"
                                 Margin="0,0,6,4"
                                 Content="载入到游戏"
                                 ToolTip="{Binding RollbackButtonToolTip}"
@@ -378,7 +378,7 @@
                         <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                 Height="32"
                                 Padding="12,0"
-                                FontSize="12.5"
+                                FontSize="{StaticResource FontSizeCaption}"
                                 Margin="0,0,6,4"
                                 Content="从此节点开新路线"
                                 Command="{Binding OpenForkPopoverFromSelectedCommand}"
@@ -452,28 +452,28 @@
                             Visibility="{Binding IsRollbackConfirmOpen, Converter={StaticResource BoolToVis}}">
                         <StackPanel>
                             <TextBlock Text="确认将此快照载入到游戏？"
-                                       FontSize="13"
+                                       FontSize="{StaticResource FontSizeBody}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource WarningAmberBrush}" />
                             <TextBlock Text="载入前将自动为当前磁盘存档创建安全保护快照，再原子替换游戏存档文件。"
-                                       FontSize="12"
+                                       FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource PrimaryTextBrush}"
                                        TextWrapping="Wrap"
                                        Margin="0,3,0,6" />
                             <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
                                       Content="同时还原配置文件（默认仅还原游戏存档）"
-                                      FontSize="12"
+                                      FontSize="{StaticResource FontSizeCaption}"
                                       IsChecked="{Binding RollbackIncludeConfig, Mode=TwoWay}"
                                       Margin="0,0,0,6" />
                             <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
                                       Content="回滚并直接开启新路线（避免自动生成临时分支名）"
-                                      FontSize="12"
+                                      FontSize="{StaticResource FontSizeCaption}"
                                       IsChecked="{Binding RollbackForkNewBranch, Mode=TwoWay}"
                                       Margin="0,0,0,6" />
                             <TextBox Height="28"
                                      Padding="8,3"
                                      Margin="0,0,0,8"
-                                     FontSize="12"
+                                     FontSize="{StaticResource FontSizeBody}"
                                      Background="{DynamicResource CapsuleInputBackgroundBrush}"
                                      BorderBrush="{DynamicResource ControlBorderBrush}"
                                      BorderThickness="1"
@@ -489,7 +489,7 @@
                             </TextBox>
 
                             <TextBlock Text="{Binding RollbackModMismatchWarning}"
-                                       FontSize="12"
+                                       FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource DangerTextBrush}"
                                        TextWrapping="Wrap"
                                        Margin="0,0,0,8"
@@ -499,7 +499,7 @@
                                 <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
                                         Height="28"
                                         Padding="12,0"
-                                        FontSize="12"
+                                        FontSize="{StaticResource FontSizeCaption}"
                                         Margin="0,0,6,0"
                                         Content="确认载入到游戏"
                                         Command="{Binding ConfirmRollbackSelectedCommand}"
@@ -507,7 +507,7 @@
                                 <Button Style="{StaticResource WarningPrimaryCapsuleButtonStyle}"
                                         Height="28"
                                         Padding="12,0"
-                                        FontSize="12"
+                                        FontSize="{StaticResource FontSizeCaption}"
                                         Margin="0,0,6,0"
                                         Content="忽略 Mod 差异强制载入"
                                         Command="{Binding ForceRollbackIgnoringModMismatchCommand}"
@@ -515,7 +515,7 @@
                                 <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                         Height="28"
                                         Padding="10,0"
-                                        FontSize="12"
+                                        FontSize="{StaticResource FontSizeCaption}"
                                         Content="取消"
                                         Command="{Binding CancelRollbackConfirmCommand}" />
                             </WrapPanel>
@@ -530,11 +530,11 @@
                             Visibility="{Binding IsDeleteSnapshotConfirmOpen, Converter={StaticResource BoolToVis}}">
                         <StackPanel>
                             <TextBlock Text="确认删除此快照？"
-                                       FontSize="13"
+                                       FontSize="{StaticResource FontSizeBody}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource DangerTextBrush}" />
                             <TextBlock Text="{Binding DeleteSnapshotConfirmText}"
-                                       FontSize="12"
+                                       FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource PrimaryTextBrush}"
                                        TextWrapping="Wrap"
                                        Margin="0,3,0,8" />
@@ -542,14 +542,14 @@
                                 <Button Style="{StaticResource WarningPrimaryCapsuleButtonStyle}"
                                         Height="28"
                                         Padding="12,0"
-                                        FontSize="12"
+                                        FontSize="{StaticResource FontSizeCaption}"
                                         Margin="0,0,6,0"
                                         Content="确认永久删除"
                                         Command="{Binding ConfirmDeleteSelectedSnapshotCommand}" />
                                 <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                         Height="28"
                                         Padding="10,0"
-                                        FontSize="12"
+                                        FontSize="{StaticResource FontSizeCaption}"
                                         Content="取消"
                                         Command="{Binding CancelDeleteSelectedSnapshotCommand}" />
                             </WrapPanel>
@@ -565,14 +565,14 @@
                     <StackPanel Orientation="Horizontal">
                         <RadioButton Style="{StaticResource UnderlineTabRadioStyle}"
                                      GroupName="SaveInspectorSubTabs"
-                                     FontSize="12.5"
+                                     FontSize="{StaticResource FontSizeCaption}"
                                      Padding="2,7"
                                      Margin="0,0,18,0"
                                      Content="文件清单"
                                      IsChecked="{Binding InspectorTab, Converter={StaticResource EqToBool}, ConverterParameter={x:Static savesVm:SaveInspectorTab.Files}}" />
                         <RadioButton Style="{StaticResource UnderlineTabRadioStyle}"
                                      GroupName="SaveInspectorSubTabs"
-                                     FontSize="12.5"
+                                     FontSize="{StaticResource FontSizeCaption}"
                                      Padding="2,7"
                                      Content="变更对比"
                                      IsChecked="{Binding InspectorTab, Converter={StaticResource EqToBool}, ConverterParameter={x:Static savesVm:SaveInspectorTab.Diff}}" />
@@ -633,7 +633,7 @@
                                                 </Border.Style>
                                                 <TextBlock Text="{Binding CategoryTag}"
                                                            FontFamily="{StaticResource SpawnMonoFont}"
-                                                           FontSize="10.5"
+                                                           FontSize="{StaticResource FontSizeMeta}"
                                                            FontWeight="SemiBold">
                                                     <TextBlock.Style>
                                                         <Style TargetType="TextBlock">
@@ -654,7 +654,7 @@
                                             <TextBlock DockPanel.Dock="Right"
                                                        Text="{Binding FileSizeText}"
                                                        FontFamily="{StaticResource SpawnMonoFont}"
-                                                       FontSize="11"
+                                                       FontSize="{StaticResource FontSizeMeta}"
                                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                                        Margin="6,0,0,0"
                                                        VerticalAlignment="Center" />
@@ -662,14 +662,14 @@
                                             <TextBlock Text="{Binding LogicalPath}"
                                                        ToolTip="{Binding OriginalPath}"
                                                        FontFamily="{StaticResource SpawnMonoFont}"
-                                                       FontSize="11.5"
+                                                       FontSize="{StaticResource FontSizeMeta}"
                                                        Foreground="{DynamicResource PrimaryTextBrush}"
                                                        TextTrimming="CharacterEllipsis"
                                                        VerticalAlignment="Center" />
                                         </DockPanel>
 
                                         <TextBlock FontFamily="{StaticResource SpawnMonoFont}"
-                                                   FontSize="10.5"
+                                                   FontSize="{StaticResource FontSizeMeta}"
                                                    Foreground="{DynamicResource MutedTextBrush}"
                                                    ToolTip="内容完整性校验摘要 (BLAKE3)"
                                                    Margin="0,2,0,0">
@@ -696,19 +696,19 @@
                                 <RadioButton Style="{StaticResource SaveFilterChipRadioStyle}"
                                              GroupName="SaveDiffTargetModeGroup"
                                              Height="24"
-                                             FontSize="11.5"
+                                             FontSize="{StaticResource FontSizeCaption}"
                                              Content="对比父节点"
                                              IsChecked="{Binding DiffTargetMode, Converter={StaticResource EqToBool}, ConverterParameter={x:Static savesVm:SaveDiffTargetMode.Parent}}" />
                                 <RadioButton Style="{StaticResource SaveFilterChipRadioStyle}"
                                              GroupName="SaveDiffTargetModeGroup"
                                              Height="24"
-                                             FontSize="11.5"
+                                             FontSize="{StaticResource FontSizeCaption}"
                                              Content="对比当前磁盘"
                                              IsChecked="{Binding DiffTargetMode, Converter={StaticResource EqToBool}, ConverterParameter={x:Static savesVm:SaveDiffTargetMode.CurrentDisk}}" />
                             </StackPanel>
                             <TextBlock Text="{Binding DiffSummaryText}"
                                        FontFamily="{StaticResource SpawnMonoFont}"
-                                       FontSize="11"
+                                       FontSize="{StaticResource FontSizeMeta}"
                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                        TextWrapping="Wrap"
                                        Margin="0,6,0,0" />
@@ -764,7 +764,7 @@
                                                 </Border.Style>
                                                 <TextBlock Text="{Binding DiffGlyph}"
                                                            FontFamily="{StaticResource SpawnMonoFont}"
-                                                           FontSize="12"
+                                                           FontSize="{StaticResource FontSizeMeta}"
                                                            FontWeight="Bold"
                                                            HorizontalAlignment="Center"
                                                            VerticalAlignment="Center">
@@ -787,14 +787,14 @@
                                             <TextBlock DockPanel.Dock="Right"
                                                        Text="{Binding SizeDeltaText}"
                                                        FontFamily="{StaticResource SpawnMonoFont}"
-                                                       FontSize="11"
+                                                       FontSize="{StaticResource FontSizeMeta}"
                                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                                        Margin="6,0,0,0"
                                                        VerticalAlignment="Center" />
 
                                             <TextBlock Text="{Binding LogicalPath}"
                                                        FontFamily="{StaticResource SpawnMonoFont}"
-                                                       FontSize="11.5"
+                                                       FontSize="{StaticResource FontSizeMeta}"
                                                        Foreground="{DynamicResource PrimaryTextBrush}"
                                                        TextTrimming="CharacterEllipsis"
                                                        VerticalAlignment="Center" />
@@ -806,7 +806,7 @@
 
                         <TextBlock Grid.Row="1"
                                    Text="与对比目标之间无文件变更（内容完全一致）"
-                                   FontSize="12"
+                                   FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource MutedTextBrush}"
                                    HorizontalAlignment="Center"
                                    Margin="12,24,12,0"
@@ -855,14 +855,14 @@
                                      Margin="0,0,7,0"
                                      VerticalAlignment="Center" />
                             <TextBlock Text="分支"
-                                       FontSize="12"
+                                       FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource MutedTextBrush}"
                                        Margin="0,0,5,0"
                                        VerticalAlignment="Center" />
                             <ComboBox Style="{StaticResource SaveThemeComboBoxStyle}"
                                       Width="154"
                                       Height="26"
-                                      FontSize="12.5"
+                                      FontSize="{StaticResource FontSizeBody}"
                                       FontWeight="SemiBold"
                                       ItemsSource="{Binding Branches}"
                                       SelectedItem="{Binding ActiveBranch, Mode=TwoWay}"
@@ -874,7 +874,7 @@
                     <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                             Height="34"
                             Padding="12,0"
-                            FontSize="12.5"
+                            FontSize="{StaticResource FontSizeCaption}"
                             Margin="0,2,6,2"
                             Content="新建分叉"
                             Command="{Binding OpenForkPopoverFromSelectedCommand}"
@@ -920,7 +920,7 @@
                                         <StackPanel Visibility="{Binding HasBackgroundDeletableBranches, Converter={StaticResource BoolToVis}}">
                                             <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="6,4" />
                                             <TextBlock Text="后台删除其他路线（不改写磁盘）"
-                                                       FontSize="11"
+                                                       FontSize="{StaticResource FontSizeCaption}"
                                                        Foreground="{DynamicResource MutedTextBrush}"
                                                        Margin="10,2,8,4" />
                                             <ItemsControl ItemsSource="{Binding BackgroundDeletableBranches}">
@@ -967,7 +967,7 @@
                                 Margin="0,2,8,2">
                             <Grid>
                                 <TextBlock Text="快照备注（可选，回车创建）…"
-                                           FontSize="12"
+                                           FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource MutedTextBrush}"
                                            VerticalAlignment="Center"
                                            IsHitTestVisible="False"
@@ -977,7 +977,7 @@
                                          BorderThickness="0"
                                          Foreground="{DynamicResource PrimaryTextBrush}"
                                          CaretBrush="{DynamicResource AccentBrush}"
-                                         FontSize="12"
+                                         FontSize="{StaticResource FontSizeBody}"
                                          VerticalContentAlignment="Center">
                                     <TextBox.InputBindings>
                                         <KeyBinding Key="Return" Command="{Binding CreateSnapshotCommand}" />
@@ -990,7 +990,7 @@
                         <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
                                 Height="34"
                                 Padding="16,0"
-                                FontSize="13"
+                                FontSize="{StaticResource FontSizeBody}"
                                 Margin="0,2,6,2"
                                 Content="创建快照"
                                 Command="{Binding CreateSnapshotCommand}"
@@ -1027,13 +1027,13 @@
                                     <StackPanel>
                                         <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
                                                   Margin="10,6,8,6"
-                                                  FontSize="12.5"
+                                                  FontSize="{StaticResource FontSizeCaption}"
                                                   Content="手动快照同时包含配置文件"
                                                   ToolTip="同时备份 [config] 类别的游戏配置文件"
                                                   IsChecked="{Binding IncludeConfigOnSnapshot, Mode=TwoWay}" />
                                         <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
                                                   Margin="10,2,8,6"
-                                                  FontSize="12.5"
+                                                  FontSize="{StaticResource FontSizeCaption}"
                                                   Content="创建后立即固定 (★)"
                                                   IsChecked="{Binding PinNewSnapshot, Mode=TwoWay}" />
                                         <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="6,4" />
@@ -1108,7 +1108,7 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0"
                                            Text="筛选备注 / 路线 / 日期…"
-                                           FontSize="11.5"
+                                           FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource MutedTextBrush}"
                                            VerticalAlignment="Center"
                                            IsHitTestVisible="False"
@@ -1120,7 +1120,7 @@
                                          BorderThickness="0"
                                          Foreground="{DynamicResource PrimaryTextBrush}"
                                          CaretBrush="{DynamicResource AccentBrush}"
-                                         FontSize="11.5"
+                                         FontSize="{StaticResource FontSizeBody}"
                                          VerticalContentAlignment="Center"
                                          PreviewKeyDown="OnTreeSearchPreviewKeyDown" />
                                 <Button Grid.Column="1"
@@ -1144,26 +1144,26 @@
                         <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
                                   Content="退出自动备份"
                                   ToolTip="通过 SPAWN 启动游戏时自动生效：退出游戏后自动保存一份快照"
-                                  FontSize="12"
+                                  FontSize="{StaticResource FontSizeCaption}"
                                   Margin="0,2,10,2"
                                   IsChecked="{Binding PostExitSnapshotEnabled, Mode=TwoWay}" />
                         <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
                                   Content="实时防撕裂热备"
                                   ToolTip="通过 SPAWN 启动游戏时自动生效：监听游戏存档写入稳定后自动备份"
-                                  FontSize="12"
+                                  FontSize="{StaticResource FontSizeCaption}"
                                   Margin="0,2,10,2"
                                   IsChecked="{Binding AutoWatchEnabled, Mode=TwoWay}" />
                         <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                 Height="28"
                                 Padding="10,0"
-                                FontSize="12"
+                                FontSize="{StaticResource FontSizeCaption}"
                                 Margin="0,2,6,2"
                                 Content="路径配置"
                                 ToolTip="展开存档路径配置，查看已探测路径、安全拦截提示或添加自定义目录/文件"
                                 Command="{Binding TogglePathsDrawerCommand}" />
                         <Button Height="28"
                                 Padding="11,0"
-                                FontSize="12"
+                                FontSize="{StaticResource FontSizeCaption}"
                                 Margin="0,2,0,2"
                                 Command="{Binding ToggleCloudDrawerCommand}">
                             <Button.Style>
@@ -1192,7 +1192,7 @@
                     <TextBlock DockPanel.Dock="Left"
                                Text="{Binding TreeMetricsSummaryText}"
                                FontFamily="{StaticResource SpawnMonoFont}"
-                               FontSize="11.5"
+                               FontSize="{StaticResource FontSizeCaption}"
                                Foreground="{DynamicResource SecondaryTextBrush}"
                                TextTrimming="CharacterEllipsis" />
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
@@ -1221,7 +1221,7 @@
                                     </Ellipse.Style>
                                 </Ellipse>
                                 <TextBlock Text="{Binding WatcherStatusBadgeText}"
-                                           FontSize="11"
+                                           FontSize="{StaticResource FontSizeMeta}"
                                            VerticalAlignment="Center">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
@@ -1238,7 +1238,7 @@
                                     </TextBlock.Style>
                                 </TextBlock>
                                 <TextBlock Text=" · 通过 SPAWN 启动自动生效"
-                                           FontSize="10.5"
+                                           FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource MutedTextBrush}"
                                            VerticalAlignment="Center"
                                            Visibility="{Binding IsWatcherActive, Converter={StaticResource InvBoolToVis}}" />
@@ -1249,7 +1249,7 @@
                                 Command="{Binding TogglePathsDrawerCommand}"
                                 ToolTip="点击展开存档路径配置，查看现存路径、未生成路径与拦截原因">
                             <TextBlock Text="{Binding ResolvedLocationsSummaryText}"
-                                       FontSize="11.5"
+                                       FontSize="{StaticResource FontSizeCaption}"
                                        TextTrimming="CharacterEllipsis" />
                         </Button>
                     </StackPanel>
@@ -1268,7 +1268,7 @@
                     Padding="12,6"
                     Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}">
                 <TextBlock Text="{Binding BusyMessage}"
-                           FontSize="12"
+                           FontSize="{StaticResource FontSizeCaption}"
                            Foreground="{DynamicResource AccentBrush}" />
             </Border>
 
@@ -1279,7 +1279,7 @@
                     Padding="12,6"
                     Visibility="{Binding IsWatcherError, Converter={StaticResource BoolToVis}}">
                 <TextBlock Text="{Binding WatcherStatusDetailText}"
-                           FontSize="12"
+                           FontSize="{StaticResource FontSizeCaption}"
                            Foreground="{DynamicResource DangerTextBrush}"
                            TextWrapping="Wrap" />
             </Border>
@@ -1295,7 +1295,7 @@
                 <DockPanel LastChildFill="False">
                     <TextBlock DockPanel.Dock="Left"
                                Text="{Binding LegacyPreTrainerBannerText}"
-                               FontSize="12"
+                               FontSize="{StaticResource FontSizeCaption}"
                                Foreground="{DynamicResource PrimaryTextBrush}"
                                VerticalAlignment="Center"
                                TextWrapping="Wrap" />
@@ -1303,14 +1303,14 @@
                         <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
                                 Height="26"
                                 Padding="12,0"
-                                FontSize="11.5"
+                                FontSize="{StaticResource FontSizeCaption}"
                                 Margin="8,0,6,0"
                                 Content="一键无损导入"
                                 Command="{Binding ImportLegacyPreTrainerSnapshotsCommand}" />
                         <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                 Height="26"
                                 Padding="10,0"
-                                FontSize="11.5"
+                                FontSize="{StaticResource FontSizeCaption}"
                                 Content="不再提示"
                                 Command="{Binding DismissLegacyImportBannerCommand}" />
                     </StackPanel>
@@ -1328,11 +1328,11 @@
                 <DockPanel LastChildFill="False">
                     <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,12,0">
                         <TextBlock Text="当前处于「历史回溯中」状态"
-                                   FontSize="12.5"
+                                   FontSize="{StaticResource FontSizeCaption}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource WarningAmberBrush}" />
                         <TextBlock Text="游戏当前加载的是历史时间点存档。建议先新建一条分支路线再继续游玩，或一键切回主线最新进度。"
-                                   FontSize="11.5"
+                                   FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                    TextWrapping="Wrap"
                                    Margin="0,2,0,0" />
@@ -1341,14 +1341,14 @@
                         <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
                                 Height="28"
                                 Padding="12,0"
-                                FontSize="12"
+                                FontSize="{StaticResource FontSizeCaption}"
                                 Margin="0,2,6,2"
                                 Content="以此节点新建分支路线"
                                 Command="{Binding OpenForkPopoverFromHeadCommand}" />
                         <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                 Height="28"
                                 Padding="12,0"
-                                FontSize="12"
+                                FontSize="{StaticResource FontSizeCaption}"
                                 Margin="0,2,0,2"
                                 Content="回到主线最新"
                                 Command="{Binding ReturnToMainLatestCommand}"
@@ -1368,11 +1368,11 @@
                 <DockPanel LastChildFill="False">
                     <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,12,0">
                         <TextBlock Text="{Binding DeleteBranchConfirmTitle}"
-                                   FontSize="13"
+                                   FontSize="{StaticResource FontSizeBody}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource DangerTextBrush}" />
                         <TextBlock Text="{Binding DeleteBranchConfirmDescription}"
-                                   FontSize="12"
+                                   FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                    TextWrapping="Wrap"
                                    Margin="0,3,0,0" />
@@ -1381,14 +1381,14 @@
                         <Button Style="{StaticResource WarningPrimaryCapsuleButtonStyle}"
                                 Height="30"
                                 Padding="14,0"
-                                FontSize="12"
+                                FontSize="{StaticResource FontSizeCaption}"
                                 Margin="0,2,6,2"
                                 Content="确认删除路线"
                                 Command="{Binding ConfirmDeleteBranchCommand}" />
                         <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                 Height="30"
                                 Padding="12,0"
-                                FontSize="12"
+                                FontSize="{StaticResource FontSizeCaption}"
                                 Margin="0,2,0,2"
                                 Content="取消"
                                 Command="{Binding CancelDeleteBranchCommand}" />
@@ -1408,7 +1408,7 @@
                     <DockPanel LastChildFill="False">
                         <TextBlock DockPanel.Dock="Left"
                                    Text="存档路径配置（支持添加自定义存档目录、单文件或 HKCU 注册表键）"
-                                   FontSize="13"
+                                   FontSize="{StaticResource FontSizeBody}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                    VerticalAlignment="Center" />
@@ -1416,28 +1416,28 @@
                             <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
                                     Height="28"
                                     Padding="11,0"
-                                    FontSize="11.5"
+                                    FontSize="{StaticResource FontSizeCaption}"
                                     Margin="0,2,6,2"
                                     Content="+ 添加自定义目录"
                                     Command="{Binding AddCustomFolderCommand}" />
                             <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                     Height="28"
                                     Padding="11,0"
-                                    FontSize="11.5"
+                                    FontSize="{StaticResource FontSizeCaption}"
                                     Margin="0,2,6,2"
                                     Content="+ 添加单文件"
                                     Command="{Binding AddCustomFileCommand}" />
                             <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                     Height="28"
                                     Padding="10,0"
-                                    FontSize="11.5"
+                                    FontSize="{StaticResource FontSizeCaption}"
                                     Margin="0,2,6,2"
                                     Content="刷新探测"
                                     Command="{Binding RefreshSaveLocationsCommand}" />
                             <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                     Height="28"
                                     Padding="10,0"
-                                    FontSize="11.5"
+                                    FontSize="{StaticResource FontSizeCaption}"
                                     Margin="0,2,0,2"
                                     Content="收起"
                                     Command="{Binding TogglePathsDrawerCommand}" />
@@ -1450,13 +1450,13 @@
                                 Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                 Height="28"
                                 Padding="11,0"
-                                FontSize="11.5"
+                                FontSize="{StaticResource FontSizeCaption}"
                                 Margin="8,0,0,0"
                                 Content="+ 添加注册表键"
                                 Command="{Binding AddCustomRegistryKeyCommand}" />
                         <Grid>
                             <TextBlock Text="可选：输入 HKCU\Software\开发商\游戏名 添加注册表存档键…"
-                                       FontSize="11.5"
+                                       FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource MutedTextBrush}"
                                        Margin="10,0,0,0"
                                        VerticalAlignment="Center"
@@ -1464,7 +1464,7 @@
                                        Visibility="{Binding CustomRegistryKeyInput, Converter={StaticResource StrNotEmptyToVis}, ConverterParameter=Invert}" />
                             <TextBox Height="28"
                                      Padding="8,3"
-                                     FontSize="11.5"
+                                     FontSize="{StaticResource FontSizeBody}"
                                      FontFamily="{StaticResource SpawnMonoFont}"
                                      Background="{DynamicResource CapsuleInputBackgroundBrush}"
                                      BorderBrush="{DynamicResource ControlBorderBrush}"
@@ -1492,14 +1492,14 @@
                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
                                             <TextBlock Text="{Binding MetricsText}"
                                                        FontFamily="{StaticResource SpawnMonoFont}"
-                                                       FontSize="11"
+                                                       FontSize="{StaticResource FontSizeMeta}"
                                                        Foreground="{DynamicResource MutedTextBrush}"
                                                        VerticalAlignment="Center"
                                                        Margin="0,0,8,0" />
                                             <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                                     Height="24"
                                                     Padding="8,0"
-                                                    FontSize="11"
+                                                    FontSize="{StaticResource FontSizeCaption}"
                                                     Margin="0,0,4,0"
                                                     Content="打开"
                                                     Command="{Binding DataContext.OpenSpecificLocationFolderCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
@@ -1508,7 +1508,7 @@
                                             <Button Style="{StaticResource DangerMenuItemButtonStyle}"
                                                     Height="24"
                                                     Padding="8,0"
-                                                    FontSize="11"
+                                                    FontSize="{StaticResource FontSizeCaption}"
                                                     Content="移除"
                                                     Command="{Binding DataContext.RemoveCustomLocationCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                     CommandParameter="{Binding}"
@@ -1523,7 +1523,7 @@
                                                         Margin="0,0,6,2">
                                                     <TextBlock Text="{Binding CategoryTag}"
                                                                FontFamily="{StaticResource SpawnMonoFont}"
-                                                               FontSize="10.5"
+                                                               FontSize="{StaticResource FontSizeMeta}"
                                                                FontWeight="SemiBold"
                                                                Foreground="{DynamicResource SaveTagSaveFgBrush}" />
                                                 </Border>
@@ -1540,7 +1540,7 @@
                                                             </Style.Triggers>
                                                         </Style>
                                                     </Border.Style>
-                                                    <TextBlock Text="{Binding ExistsBadgeText}" FontSize="10.5" FontWeight="SemiBold">
+                                                    <TextBlock Text="{Binding ExistsBadgeText}" FontSize="{StaticResource FontSizeMeta}" FontWeight="SemiBold">
                                                         <TextBlock.Style>
                                                             <Style TargetType="TextBlock">
                                                                 <Setter Property="Foreground" Value="{DynamicResource MutedTextBrush}" />
@@ -1558,14 +1558,14 @@
                                                         Padding="5,1"
                                                         Margin="0,0,6,2">
                                                     <TextBlock Text="{Binding SourceLabel}"
-                                                               FontSize="10.5"
+                                                               FontSize="{StaticResource FontSizeMeta}"
                                                                Foreground="{DynamicResource AccentBrush}" />
                                                 </Border>
                                             </WrapPanel>
                                             <TextBlock Text="{Binding ResolvedFullPath}"
                                                        ToolTip="{Binding LogicalTemplatePath}"
                                                        FontFamily="{StaticResource SpawnMonoFont}"
-                                                       FontSize="11.5"
+                                                       FontSize="{StaticResource FontSizeMeta}"
                                                        Foreground="{DynamicResource PrimaryTextBrush}"
                                                        TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
@@ -1576,7 +1576,7 @@
                     </ItemsControl>
 
                     <TextBlock Text="暂未探测到存档路径，请点击上方按钮手动添加该游戏的存档目录或单文件。"
-                               FontSize="12"
+                               FontSize="{StaticResource FontSizeCaption}"
                                Foreground="{DynamicResource MutedTextBrush}"
                                Margin="0,8,0,0"
                                Visibility="{Binding HasResolvedLocationItems, Converter={StaticResource InvBoolToVis}}" />
@@ -1591,14 +1591,14 @@
                             Visibility="{Binding HasResolvedLocationWarnings, Converter={StaticResource BoolToVis}}">
                         <StackPanel>
                             <TextBlock Text="安全围栏拦截 / 探测提示："
-                                       FontSize="11.5"
+                                       FontSize="{StaticResource FontSizeCaption}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource WarningAmberBrush}" />
                             <ItemsControl ItemsSource="{Binding ResolvedLocationWarnings}" Margin="0,3,0,0">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding}"
-                                                   FontSize="11.5"
+                                                   FontSize="{StaticResource FontSizeCaption}"
                                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                                    TextWrapping="Wrap"
                                                    Margin="0,1,0,0" />
@@ -1622,12 +1622,12 @@
                     <DockPanel LastChildFill="False">
                         <TextBlock DockPanel.Dock="Left"
                                    Text="创建新存档分支路线"
-                                   FontSize="13.5"
+                                   FontSize="{StaticResource FontSizeBody}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource PrimaryTextBrush}" />
                         <TextBlock DockPanel.Dock="Right"
                                    FontFamily="{StaticResource SpawnMonoFont}"
-                                   FontSize="11.5"
+                                   FontSize="{StaticResource FontSizeMeta}"
                                    Foreground="{DynamicResource SecondaryTextBrush}">
                             <Run Text="分叉起点：" />
                             <Run Text="{Binding ForkSourceLabel, Mode=OneWay}" />
@@ -1639,7 +1639,7 @@
                                  Height="30"
                                  Padding="9,4"
                                  Margin="0,0,8,6"
-                                 FontSize="12.5"
+                                 FontSize="{StaticResource FontSizeBody}"
                                  Background="{DynamicResource CapsuleInputBackgroundBrush}"
                                  BorderBrush="{DynamicResource ControlBorderBrush}"
                                  BorderThickness="1"
@@ -1655,7 +1655,7 @@
 
                         <Grid Width="190" Height="30" Margin="0,0,10,6">
                             <TextBlock Text="路线说明（可选）…"
-                                       FontSize="12"
+                                       FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource MutedTextBrush}"
                                        Margin="10,0,0,0"
                                        VerticalAlignment="Center"
@@ -1663,7 +1663,7 @@
                                        Visibility="{Binding ForkBranchDescriptionInput, Converter={StaticResource StrNotEmptyToVis}, ConverterParameter=Invert}" />
                             <TextBox Height="30"
                                      Padding="9,4"
-                                     FontSize="12"
+                                     FontSize="{StaticResource FontSizeBody}"
                                      Background="{DynamicResource CapsuleInputBackgroundBrush}"
                                      BorderBrush="{DynamicResource ControlBorderBrush}"
                                      BorderThickness="1"
@@ -1728,7 +1728,7 @@
 
                         <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
                                   Content="分叉后立即载入到游戏"
-                                  FontSize="12"
+                                  FontSize="{StaticResource FontSizeCaption}"
                                   Margin="0,0,12,6"
                                   IsChecked="{Binding SwitchToForkedBranch, Mode=TwoWay}"
                                   IsEnabled="{Binding IsSelectedGameRunning, Converter={StaticResource EqToBool}, ConverterParameter=False}" />
@@ -1736,14 +1736,14 @@
                         <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
                                 Height="30"
                                 Padding="14,0"
-                                FontSize="12.5"
+                                FontSize="{StaticResource FontSizeCaption}"
                                 Margin="0,0,6,6"
                                 Content="创建路线"
                                 Command="{Binding ConfirmForkBranchCommand}" />
                         <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                 Height="30"
                                 Padding="12,0"
-                                FontSize="12.5"
+                                FontSize="{StaticResource FontSizeCaption}"
                                 Margin="0,0,0,6"
                                 Content="取消"
                                 Command="{Binding CancelForkPopoverCommand}" />
@@ -1761,7 +1761,7 @@
                     Visibility="{Binding IsRenameBranchPanelOpen, Converter={StaticResource BoolToVis}}">
                 <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="重命名当前路线："
-                               FontSize="12.5"
+                               FontSize="{StaticResource FontSizeCaption}"
                                FontWeight="SemiBold"
                                VerticalAlignment="Center"
                                Margin="0,0,8,4" />
@@ -1769,7 +1769,7 @@
                              Height="30"
                              Padding="9,4"
                              Margin="0,0,10,4"
-                             FontSize="12.5"
+                             FontSize="{StaticResource FontSizeBody}"
                              Background="{DynamicResource CapsuleInputBackgroundBrush}"
                              BorderBrush="{DynamicResource ControlBorderBrush}"
                              BorderThickness="1"
@@ -1828,14 +1828,14 @@
                     <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
                             Height="28"
                             Padding="12,0"
-                            FontSize="12"
+                            FontSize="{StaticResource FontSizeCaption}"
                             Margin="0,0,6,4"
                             Content="保存"
                             Command="{Binding ConfirmRenameBranchCommand}" />
                     <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                             Height="28"
                             Padding="10,0"
-                            FontSize="12"
+                            FontSize="{StaticResource FontSizeCaption}"
                             Margin="0,0,0,4"
                             Content="取消"
                             Command="{Binding CancelRenameBranchCommand}" />
@@ -1856,11 +1856,11 @@
                                Visibility="{Binding HasNoCloudEndpoints, Converter={StaticResource BoolToVis}}">
                         <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,12,0">
                             <TextBlock Text="尚未配置云同步端点"
-                                       FontSize="13.5"
+                                       FontSize="{StaticResource FontSizeBody}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource PrimaryTextBrush}" />
                             <TextBlock Text="前往「存档与云同步设置」添加本地同步目录、NAS / WebDAV 或 S3 / R2 存储桶，即可在多台电脑之间安全同步进度。"
-                                       FontSize="12"
+                                       FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                        TextWrapping="Wrap"
                                        Margin="0,3,0,0" />
@@ -1869,7 +1869,7 @@
                                 Style="{StaticResource PrimaryCapsuleButtonStyle}"
                                 Height="30"
                                 Padding="14,0"
-                                FontSize="12"
+                                FontSize="{StaticResource FontSizeCaption}"
                                 VerticalAlignment="Center"
                                 Content="前往配置云端点"
                                 Command="{Binding OpenSavesSettingsCommand}" />
@@ -1881,7 +1881,7 @@
                             <WrapPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="跨设备云同步"
                                            ToolTip="底层使用不可变 32MB SPPK 增量分包与 64 代父指针链防覆盖"
-                                           FontSize="13.5"
+                                           FontSize="{StaticResource FontSizeBody}"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            VerticalAlignment="Center" />
@@ -1892,14 +1892,14 @@
                                           Width="210"
                                           Height="28"
                                           Margin="10,2,8,2"
-                                          FontSize="12"
+                                          FontSize="{StaticResource FontSizeBody}"
                                           ItemsSource="{Binding AvailableCloudEndpoints}"
                                           SelectedItem="{Binding SelectedCloudEndpoint, Mode=TwoWay}"
                                           DisplayMemberPath="DisplayName" />
                                 <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                         Height="28"
                                         Padding="10,0"
-                                        FontSize="12"
+                                        FontSize="{StaticResource FontSizeCaption}"
                                         Margin="0,2,0,2"
                                         Content="管理云端点"
                                         Command="{Binding OpenSavesSettingsCommand}" />
@@ -1909,7 +1909,7 @@
                                 <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                         Height="28"
                                         Padding="11,0"
-                                        FontSize="12"
+                                        FontSize="{StaticResource FontSizeCaption}"
                                         Margin="0,2,6,2"
                                         Content="检查同步状态"
                                         Command="{Binding PlanCloudSyncCommand}"
@@ -1917,7 +1917,7 @@
                                 <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                         Height="28"
                                         Padding="11,0"
-                                        FontSize="12"
+                                        FontSize="{StaticResource FontSizeCaption}"
                                         Margin="0,2,6,2"
                                         Content="推送全部分支"
                                         ToolTip="同步当前路线并将全部本地侧分支一并推送至云端"
@@ -1926,7 +1926,7 @@
                                 <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
                                         Height="28"
                                         Padding="14,0"
-                                        FontSize="12"
+                                        FontSize="{StaticResource FontSizeCaption}"
                                         Margin="0,2,0,2"
                                         Content="立即同步"
                                         Command="{Binding ExecuteCloudSyncCommand}"
@@ -1937,7 +1937,7 @@
                         <!-- Cross-Machine Stable CloudGameKey Binding & Branch Sync Scope -->
                         <WrapPanel Orientation="Horizontal" Margin="0,8,0,0" VerticalAlignment="Center">
                             <TextBlock Text="云端槽位键："
-                                       FontSize="11.5"
+                                       FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                        VerticalAlignment="Center"
                                        ToolTip="两台电脑对同一游戏使用相同的云端槽位键即可跨设备同步（默认自动按 Steam / GOG / 标题生成）" />
@@ -1946,7 +1946,7 @@
                                      Padding="8,2"
                                      Margin="4,2,6,2"
                                      FontFamily="{StaticResource SpawnMonoFont}"
-                                     FontSize="11.5"
+                                     FontSize="{StaticResource FontSizeBody}"
                                      Background="{DynamicResource CapsuleInputBackgroundBrush}"
                                      BorderBrush="{DynamicResource ControlBorderBrush}"
                                      BorderThickness="1"
@@ -1960,44 +1960,44 @@
                             <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                     Height="26"
                                     Padding="10,0"
-                                    FontSize="11.5"
+                                    FontSize="{StaticResource FontSizeCaption}"
                                     Margin="0,2,6,2"
                                     Content="保存键名"
                                     Command="{Binding SaveCloudGameKeyCommand}" />
                             <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                     Height="26"
                                     Padding="10,0"
-                                    FontSize="11.5"
+                                    FontSize="{StaticResource FontSizeCaption}"
                                     Margin="0,2,12,2"
                                     Content="恢复自动"
                                     Command="{Binding ResetCloudGameKeyCommand}"
                                     Visibility="{Binding HasCustomCloudGameKey, Converter={StaticResource BoolToVis}}" />
                             <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
                                       Content="同步时一并推送全部分支路线"
-                                      FontSize="11.5"
+                                      FontSize="{StaticResource FontSizeCaption}"
                                       Margin="0,2,0,2"
                                       IsChecked="{Binding SyncAllBranchesToCloud, Mode=TwoWay}" />
                         </WrapPanel>
 
                         <TextBlock Text="{Binding CloudSyncScopeText}"
-                                   FontSize="11.5"
+                                   FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource MutedTextBrush}"
                                    Margin="0,4,0,0" />
                         <TextBlock Text="{Binding CloudPlanSummaryText}"
-                                   FontSize="12"
+                                   FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    TextWrapping="Wrap"
                                    Margin="0,5,0,0" />
                         <TextBlock Text="{Binding CloudPlanTransferMetricsText}"
                                    FontFamily="{StaticResource SpawnMonoFont}"
-                                   FontSize="11.5"
+                                   FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource AccentBrush}"
                                    Margin="0,3,0,0"
                                    Visibility="{Binding CloudPlanTransferMetricsText, Converter={StaticResource StrNotEmptyToVis}}" />
 
                         <StackPanel Margin="0,8,0,0" Visibility="{Binding IsCloudSyncBusy, Converter={StaticResource BoolToVis}}">
                             <TextBlock Text="{Binding CloudSyncProgressText}"
-                                       FontSize="11.5"
+                                       FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource SecondaryTextBrush}" />
                             <ProgressBar Minimum="0"
                                          Maximum="100"
@@ -2147,7 +2147,7 @@
                                                             VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding DisplayName}"
                                                                    FontFamily="{StaticResource SpawnMonoFont}"
-                                                                   FontSize="10.5"
+                                                                   FontSize="{StaticResource FontSizeMeta}"
                                                                    FontWeight="SemiBold"
                                                                    Foreground="{Binding AccentBrush}" />
                                                     </Border>
@@ -2164,7 +2164,7 @@
                                                 Visibility="{Binding IsHead, Converter={StaticResource BoolToVis}}">
                                             <TextBlock Text="{Binding HeadBadgeText}"
                                                        FontFamily="{StaticResource SpawnMonoFont}"
-                                                       FontSize="10.5"
+                                                       FontSize="{StaticResource FontSizeMeta}"
                                                        FontWeight="SemiBold"
                                                        Foreground="{DynamicResource RunningGreenBrush}" />
                                         </Border>
@@ -2185,7 +2185,7 @@
 
                                         <!-- Note / Snapshot Title -->
                                         <TextBlock Text="{Binding DisplayTitle}"
-                                                   FontSize="13.5"
+                                                   FontSize="{StaticResource FontSizeBody}"
                                                    FontWeight="SemiBold"
                                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                                    TextTrimming="CharacterEllipsis"
@@ -2195,7 +2195,7 @@
                                     <!-- Line 2: Tabular Mono Timestamp, Size, File Count, Playtime, Short Hash -->
                                     <TextBlock Text="{Binding MetaLineText}"
                                                FontFamily="{StaticResource SpawnMonoFont}"
-                                               FontSize="11.5"
+                                               FontSize="{StaticResource FontSizeMeta}"
                                                Foreground="{DynamicResource MutedTextBrush}"
                                                TextTrimming="CharacterEllipsis"
                                                Margin="0,3,0,0" />
@@ -2207,13 +2207,13 @@
                                             VerticalAlignment="Center"
                                             Margin="0,0,10,0">
                                     <TextBlock Text="{Binding CloudStatusBadgeText}"
-                                               FontSize="11"
+                                               FontSize="{StaticResource FontSizeMeta}"
                                                Foreground="{DynamicResource AccentBrush}"
                                                Margin="0,0,6,0"
                                                VerticalAlignment="Center"
                                                Visibility="{Binding IsCloudSynced, Converter={StaticResource BoolToVis}}" />
                                     <TextBlock Text="★"
-                                               FontSize="13"
+                                               FontSize="{StaticResource FontSizeBody}"
                                                Foreground="{DynamicResource SavePinStarBrush}"
                                                ToolTip="已固定快照（永不自动滚动清理）"
                                                VerticalAlignment="Center"
@@ -2250,13 +2250,13 @@
                                   VerticalAlignment="Center" />
                         </Border>
                         <TextBlock Text="尚未创建第一个存档快照"
-                                   FontSize="15"
+                                   FontSize="{StaticResource FontSizeSection}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                    HorizontalAlignment="Center"
                                    Margin="0,12,0,0" />
                         <TextBlock Text="已定位到该游戏的存档路径规则。点击下方按钮建立第一个时间节点，之后可随时回滚或开启多条独立分支路线。"
-                                   FontSize="12.5"
+                                   FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    TextAlignment="Center"
                                    TextWrapping="Wrap"
@@ -2265,7 +2265,7 @@
                             <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
                                     Height="34"
                                     Padding="16,0"
-                                    FontSize="12.5"
+                                    FontSize="{StaticResource FontSizeCaption}"
                                     Margin="0,0,8,0"
                                     Content="创建第一个快照"
                                     Command="{Binding CreateSnapshotCommand}"
@@ -2273,7 +2273,7 @@
                             <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                     Height="34"
                                     Padding="14,0"
-                                    FontSize="12.5"
+                                    FontSize="{StaticResource FontSizeCaption}"
                                     Content="查看存档路径"
                                     Command="{Binding TogglePathsDrawerCommand}" />
                         </WrapPanel>
@@ -2285,12 +2285,12 @@
                                 MaxWidth="440"
                                 Visibility="{Binding ShowEmptyNoPathsDetected, Converter={StaticResource BoolToVis}}">
                         <TextBlock Text="尚未探测到该游戏的存档路径"
-                                   FontSize="15"
+                                   FontSize="{StaticResource FontSizeSection}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                    HorizontalAlignment="Center" />
                         <TextBlock Text="可能是小众游戏、非标准存档目录，或被安全围栏跳过。您可以一键手动添加自定义存档目录、单文件或 HKCU 注册表键。"
-                                   FontSize="12.5"
+                                   FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    TextAlignment="Center"
                                    TextWrapping="Wrap"
@@ -2299,14 +2299,14 @@
                             <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
                                     Height="34"
                                     Padding="16,0"
-                                    FontSize="12.5"
+                                    FontSize="{StaticResource FontSizeCaption}"
                                     Margin="0,0,8,0"
                                     Content="配置自定义存档路径"
                                     Command="{Binding TogglePathsDrawerCommand}" />
                             <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                     Height="34"
                                     Padding="14,0"
-                                    FontSize="12.5"
+                                    FontSize="{StaticResource FontSizeCaption}"
                                     Content="重新探测路径"
                                     Command="{Binding RefreshSaveLocationsCommand}" />
                         </WrapPanel>
@@ -2318,12 +2318,12 @@
                                 MaxWidth="420"
                                 Visibility="{Binding ShowEmptyFilterNoMatch, Converter={StaticResource BoolToVis}}">
                         <TextBlock Text="当前筛选条件下没有匹配的快照"
-                                   FontSize="15"
+                                   FontSize="{StaticResource FontSizeSection}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                    HorizontalAlignment="Center" />
                         <TextBlock Text="尝试切换回「全部树」或清空搜索关键词以查看该游戏的全部存档时间线。"
-                                   FontSize="12.5"
+                                   FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    TextAlignment="Center"
                                    TextWrapping="Wrap"
@@ -2331,7 +2331,7 @@
                         <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                 Height="34"
                                 Padding="16,0"
-                                FontSize="12.5"
+                                FontSize="{StaticResource FontSizeCaption}"
                                 HorizontalAlignment="Center"
                                 Content="重置筛选与搜索"
                                 Command="{Binding ResetTreeFiltersCommand}" />
@@ -2387,11 +2387,11 @@
                 </Border.Effect>
                 <StackPanel>
                     <TextBlock Text="检测到双端存档分叉冲突"
-                               FontSize="16"
+                               FontSize="{StaticResource FontSizeSection}"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource WarningAmberBrush}" />
                     <TextBlock Text="本机与另一台设备离线推进了不同的游戏进度。SPAWN 绝不静默覆盖，无论您选择哪一项，另一端历史都会完整保留为固定路线（★）显示在存档树中；采用云端前若检测到未备份磁盘改动也会自动保护。"
-                               FontSize="12.5"
+                               FontSize="{StaticResource FontSizeCaption}"
                                Foreground="{DynamicResource SecondaryTextBrush}"
                                TextWrapping="Wrap"
                                Margin="0,6,0,10" />
@@ -2402,7 +2402,7 @@
                             Margin="0,0,0,12">
                         <TextBlock Text="{Binding CommonAncestorSummaryText}"
                                    FontFamily="{StaticResource SpawnMonoFont}"
-                                   FontSize="11.5"
+                                   FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource SecondaryTextBrush}" />
                     </Border>
 
@@ -2422,13 +2422,13 @@
                                 Padding="12,10">
                             <StackPanel>
                                 <TextBlock Text="{Binding LocalDivergenceCardTitle}"
-                                           FontSize="13"
+                                           FontSize="{StaticResource FontSizeBody}"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource SaveBranchLane0Brush}"
                                            TextWrapping="Wrap" />
                                 <TextBlock Text="{Binding LocalDivergenceCardDetails}"
                                            FontFamily="{StaticResource SpawnMonoFont}"
-                                           FontSize="11.5"
+                                           FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            TextWrapping="Wrap"
                                            Margin="0,6,0,0" />
@@ -2443,13 +2443,13 @@
                                 Padding="12,10">
                             <StackPanel>
                                 <TextBlock Text="{Binding RemoteDivergenceCardTitle}"
-                                           FontSize="13"
+                                           FontSize="{StaticResource FontSizeBody}"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource SaveBranchLane1Brush}"
                                            TextWrapping="Wrap" />
                                 <TextBlock Text="{Binding RemoteDivergenceCardDetails}"
                                            FontFamily="{StaticResource SpawnMonoFont}"
-                                           FontSize="11.5"
+                                           FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            TextWrapping="Wrap"
                                            Margin="0,6,0,0" />

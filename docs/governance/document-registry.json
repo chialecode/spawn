@@ -116,8 +116,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "SPAWN 全局文档总导航地图与最短接手阅读路径",
-      "reviewed": "2026-11-24",
-      "basis": "D-34：开发流程统一为 issue 驱动"
+      "reviewed": "2026-12-05",
+      "basis": "#82：视觉规则索引加入界面文案规范与术语表"
     },
     {
       "path": "docs/decisions/0001-document-governance-and-collaboration.md",
@@ -196,9 +196,9 @@
       "kind": "decision",
       "status": "active",
       "owner": "维护者",
-      "scope": "已确认决策总表 D-01～D-36 与可逆工程默认值 A-01～A-06",
-      "reviewed": "2026-11-29",
-      "basis": "#77：新增 D-36 并标注修订 D-30（每周发布工作流收敛为只读 Release Build Check，保留 7 天产物留存）"
+      "scope": "已确认决策总表 D-01～D-37 与可逆工程默认值 A-01～A-06",
+      "reviewed": "2026-12-05",
+      "basis": "#82：登记 D-37（界面面向普通单机玩家、显示技术细节开关、修改器来源说明首次确认）"
     },
     {
       "path": "docs/decisions/open-questions.md",
@@ -243,8 +243,17 @@
       "status": "active",
       "owner": "维护者",
       "scope": "SPAWN Fluent + DWM Mica 暗色美学、Nodify 引脚色板、144Hz Overlay 与多屏 DPI 视觉规范",
-      "reviewed": "2026-11-21",
-      "basis": "M3-W08：同步移除顶栏导入胶囊（#16）、成就|游戏数据|修改器三子页签、Tier 徽标语义着色与设置第 6 分类"
+      "reviewed": "2026-12-05",
+      "basis": "#82：字阶收敛为 22/18/16/14/13/12 六档、次要与弱提示文字对比度 ≥4.5:1、玩家用语与显示技术细节开关（D-37）"
+    },
+    {
+      "path": "docs/design-rules/ui-copy-and-glossary.md",
+      "kind": "rule",
+      "status": "active",
+      "owner": "维护者",
+      "scope": "桌面界面文案两层语言（玩家界面 / 技术细节）、写作规则、术语表与修改器来源说明展示方式",
+      "reviewed": "2026-12-05",
+      "basis": "#82：用户 2026-12-05 决定界面面向普通单机玩家并提供显示技术细节开关（D-37）"
     },
     {
       "path": "docs/design/data-model.md",
@@ -342,8 +351,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "两级质量门禁设计（check_docs.py / quick_gate.py / Stage Gate + IAT 与每周构建校验工作流审计）与测试前台静音规范",
-      "reviewed": "2026-11-29",
-      "basis": "#77 / D-36：同步 ReleaseWorkflowGateTests 校验红线至只读 Release Build Check 三任务契约"
+      "reviewed": "2026-12-05",
+      "basis": "#82：登记界面字阶与文字对比度门禁"
     },
     {
       "path": "docs/dev-rules/repo-map.md",

@@ -430,7 +430,8 @@ public sealed partial class TrainerSidebarGameItemViewModel : ObservableObject
                 return "需确认离线";
             }
 
-            return "未安装";
+            // No pill for "nothing installed": the subtitle already says so (#84, no duplicated status).
+            return string.Empty;
         }
     }
 
@@ -452,22 +453,8 @@ public sealed partial class TrainerSidebarGameItemViewModel : ObservableObject
                     : string.Create(CultureInfo.InvariantCulture, $"已安装 {BoundTrainerCount} 个修改器");
             }
 
-            if (IsSafetyLocked)
-            {
-                return UiFormatters.ProtectedOnlineGameBadge;
-            }
-
-            if (IsVerifiedOfflineBypass)
-            {
-                return "离线模式 · 可用修改器";
-            }
-
-            if (IsHybridSinglePlayer)
-            {
-                return "需确认离线模式";
-            }
-
-            return "还没有修改器";
+            // The pill already names the state ("网游" / "离线可用" / "需确认离线"); the subtitle adds the consequence.
+            return IsSafetyLocked ? "不能用修改器" : "还没有修改器";
         }
     }
 

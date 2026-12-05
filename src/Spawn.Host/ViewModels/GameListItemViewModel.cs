@@ -253,6 +253,19 @@ public sealed partial class GameListItemViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// One header line (#84): "已玩 41 小时 · 上次游玩 2 天前", the live state while running, or "还没玩过".
+    /// The three-way split stays in <see cref="PlaytimeBreakdownText"/> (tooltip).
+    /// </summary>
+    public string PlaytimeLineText
+    {
+        get
+        {
+            string lastPlayed = LastPlayedSummaryText;
+            return string.IsNullOrEmpty(lastPlayed) ? PlaytimeSummaryText : $"{PlaytimeSummaryText} · {lastPlayed}";
+        }
+    }
+
     public string LastPlayedSummaryText
     {
         get
@@ -381,6 +394,7 @@ public sealed partial class GameListItemViewModel : ObservableObject
         OnPropertyChanged(nameof(PlaytimeSummaryText));
         OnPropertyChanged(nameof(PlaytimeBreakdownText));
         OnPropertyChanged(nameof(LastPlayedSummaryText));
+        OnPropertyChanged(nameof(PlaytimeLineText));
     }
 
     private void ReloadArtwork(bool forceRefresh)
@@ -614,5 +628,6 @@ public sealed partial class GameListItemViewModel : ObservableObject
         OnPropertyChanged(nameof(PlaytimeSummaryText));
         OnPropertyChanged(nameof(PlaytimeBreakdownText));
         OnPropertyChanged(nameof(LastPlayedSummaryText));
+        OnPropertyChanged(nameof(PlaytimeLineText));
     }
 }

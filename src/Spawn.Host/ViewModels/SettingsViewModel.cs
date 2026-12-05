@@ -387,8 +387,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public bool IsAntiCheatGuardLocked => AntiCheatGuardPhase == AntiCheatGuardPhase.ProtectedRunning;
 
     public string ScanDirectoriesSubtitleText => IsDevOrSourceBuild
-        ? "管理持久化多目录扫描源（含开发工作区自动发现目录），自动识别 GOG 离线版与本地单机游戏"
-        : "管理持久化多目录扫描源，自动识别 GOG 离线版、Steam 本地与免安装单机游戏";
+        ? "SPAWN 会在这些文件夹里找游戏（开发版还会自动加入开发工作区），能识别 GOG 离线版和本地单机游戏"
+        : "SPAWN 会在这些文件夹里找游戏，能识别 GOG 离线版、Steam 和免安装单机游戏";
 
     public bool ShowDevWorkspaceBridge => IsDevOrSourceBuild;
 

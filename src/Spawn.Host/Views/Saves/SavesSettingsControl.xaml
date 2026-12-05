@@ -41,75 +41,6 @@
                           Content="退出游戏后自动备份（存档没变就跳过）"
                           IsChecked="{Binding SavePostExitSnapshotByDefault, Mode=TwoWay}"
                           Margin="0,10,0,0" />
-
-                <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
-                          Content="备份时包含游戏设置（云同步只传存档，避免两台电脑的画面设置互相覆盖）"
-                          IsChecked="{Binding SaveIncludeConfigByDefault, Mode=TwoWay}"
-                          Margin="0,10,0,0" />
-
-                <DockPanel LastChildFill="False"
-                           helpers:TechnicalDetail.Only="True"
-                           Margin="0,14,0,0">
-                    <StackPanel DockPanel.Dock="Left" MaxWidth="440">
-                        <TextBlock Text="存档写入后的静默等待（500–15000 ms）" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" />
-                        <TextBlock Text="默认 2500 ms：文件停止写入后再采样，采样前后做元数据双校验，避免备份到写了一半的存档（防撕裂）。"
-                                   FontSize="{StaticResource FontSizeCaption}"
-                                   Foreground="{DynamicResource SecondaryTextBrush}"
-                                   Margin="0,2,0,0" />
-                    </StackPanel>
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Slider Width="160"
-                                Minimum="500"
-                                Maximum="15000"
-                                TickFrequency="500"
-                                IsSnapToTickEnabled="True"
-                                Value="{Binding SaveQuiescentDebounceMs, Mode=TwoWay}"
-                                VerticalAlignment="Center" />
-                        <TextBlock Text="{Binding SaveQuiescentDebounceDisplayText}"
-                                   FontFamily="{StaticResource SpawnMonoFont}"
-                                   FontSize="{StaticResource FontSizeCaption}"
-                                   Width="72"
-                                   TextAlignment="Right"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
-                </DockPanel>
-
-                <WrapPanel Orientation="Horizontal" Margin="0,12,0,0">
-                    <StackPanel Orientation="Horizontal" Margin="0,0,24,4" VerticalAlignment="Center">
-                        <TextBlock Text="最多保留（不含固定的）："
-                                   FontSize="{StaticResource FontSizeCaption}"
-                                   Foreground="{DynamicResource SecondaryTextBrush}"
-                                   VerticalAlignment="Center" />
-                        <ComboBox Style="{StaticResource SaveThemeComboBoxStyle}"
-                                  Background="{DynamicResource CapsuleInputBackgroundBrush}"
-                                  BorderBrush="{DynamicResource ControlBorderBrush}"
-                                  BorderThickness="1"
-                                  Width="136"
-                                  Height="30"
-                                  Margin="6,0,0,0"
-                                  ItemsSource="{Binding SaveRollingRetentionOptions}"
-                                  DisplayMemberPath="Label"
-                                  SelectedValuePath="Value"
-                                  SelectedValue="{Binding SaveDefaultMaxRollingSnapshots, Mode=TwoWay}" />
-                    </StackPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4" VerticalAlignment="Center">
-                        <TextBlock Text="单次备份大小上限："
-                                   FontSize="{StaticResource FontSizeCaption}"
-                                   Foreground="{DynamicResource SecondaryTextBrush}"
-                                   VerticalAlignment="Center" />
-                        <ComboBox Style="{StaticResource SaveThemeComboBoxStyle}"
-                                  Background="{DynamicResource CapsuleInputBackgroundBrush}"
-                                  BorderBrush="{DynamicResource ControlBorderBrush}"
-                                  BorderThickness="1"
-                                  Width="136"
-                                  Height="30"
-                                  Margin="6,0,0,0"
-                                  ItemsSource="{Binding SaveMaxSnapshotSizeMbOptions}"
-                                  DisplayMemberPath="Label"
-                                  SelectedValuePath="Value"
-                                  SelectedValue="{Binding SaveDefaultMaxSnapshotSizeMb, Mode=TwoWay}" />
-                    </StackPanel>
-                </WrapPanel>
             </StackPanel>
         </Border>
 
@@ -140,36 +71,6 @@
                     </WrapPanel>
                 </DockPanel>
             </StackPanel>
-        </Border>
-
-        <!-- 2b. Reclaim disk space after deleting backups (player-visible; runs the CAS chunk GC) -->
-        <Border BorderBrush="{DynamicResource DividerBrush}"
-                BorderThickness="0,0,0,1"
-                Padding="0,16">
-            <DockPanel LastChildFill="False">
-                <StackPanel DockPanel.Dock="Left" MaxWidth="520" VerticalAlignment="Center">
-                    <TextBlock Text="释放磁盘空间" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" />
-                    <TextBlock Text="删除备份后，点这里回收它们占用的空间。不会影响还保留着的备份。"
-                               FontSize="{StaticResource FontSizeCaption}"
-                               Foreground="{DynamicResource SecondaryTextBrush}"
-                               TextWrapping="Wrap"
-                               Margin="0,3,0,0" />
-                    <TextBlock Text="清理块仓库中未被任何快照引用的块（CAS GC）。"
-                               helpers:TechnicalDetail.Only="True"
-                               FontSize="{StaticResource FontSizeCaption}"
-                               Foreground="{DynamicResource MutedTextBrush}"
-                               TextWrapping="Wrap"
-                               Margin="0,2,0,0" />
-                </StackPanel>
-                <Button DockPanel.Dock="Right"
-                        Style="{StaticResource SecondaryCapsuleButtonStyle}"
-                        Height="30"
-                        Padding="12,0"
-                        FontSize="{StaticResource FontSizeCaption}"
-                        VerticalAlignment="Center"
-                        Content="释放空间"
-                        Command="{Binding RunSaveCasGcCommand}" />
-            </DockPanel>
         </Border>
 
         <!-- 3. Decentralized Cloud Sync Endpoints (LocalFolder / WebDAV / S3) -->
@@ -411,5 +312,105 @@
                 </Border>
             </StackPanel>
         </Border>
+
+        <!-- Advanced options (#84): retention, size limit and config files stay one click away. -->
+        <Expander Style="{StaticResource AdvancedOptionsExpanderStyle}">
+            <StackPanel Margin="0,0,0,8">
+                    <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
+                              Content="备份时包含游戏设置（云同步只传存档，避免两台电脑的画面设置互相覆盖）"
+                              IsChecked="{Binding SaveIncludeConfigByDefault, Mode=TwoWay}"
+                              Margin="0,4,0,0" />
+
+                    <WrapPanel Orientation="Horizontal" Margin="0,12,0,0">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,24,4" VerticalAlignment="Center">
+                            <TextBlock Text="最多保留（不含固定的）："
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Foreground="{DynamicResource SecondaryTextBrush}"
+                                       VerticalAlignment="Center" />
+                            <ComboBox Style="{StaticResource SaveThemeComboBoxStyle}"
+                                      Background="{DynamicResource CapsuleInputBackgroundBrush}"
+                                      BorderBrush="{DynamicResource ControlBorderBrush}"
+                                      BorderThickness="1"
+                                      Width="136"
+                                      Height="30"
+                                      Margin="6,0,0,0"
+                                      ItemsSource="{Binding SaveRollingRetentionOptions}"
+                                      DisplayMemberPath="Label"
+                                      SelectedValuePath="Value"
+                                      SelectedValue="{Binding SaveDefaultMaxRollingSnapshots, Mode=TwoWay}" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4" VerticalAlignment="Center">
+                            <TextBlock Text="单次备份大小上限："
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Foreground="{DynamicResource SecondaryTextBrush}"
+                                       VerticalAlignment="Center" />
+                            <ComboBox Style="{StaticResource SaveThemeComboBoxStyle}"
+                                      Background="{DynamicResource CapsuleInputBackgroundBrush}"
+                                      BorderBrush="{DynamicResource ControlBorderBrush}"
+                                      BorderThickness="1"
+                                      Width="136"
+                                      Height="30"
+                                      Margin="6,0,0,0"
+                                      ItemsSource="{Binding SaveMaxSnapshotSizeMbOptions}"
+                                      DisplayMemberPath="Label"
+                                      SelectedValuePath="Value"
+                                      SelectedValue="{Binding SaveDefaultMaxSnapshotSizeMb, Mode=TwoWay}" />
+                        </StackPanel>
+                    </WrapPanel>
+
+                    <DockPanel LastChildFill="False"
+                               helpers:TechnicalDetail.Only="True"
+                               Margin="0,14,0,0">
+                        <StackPanel DockPanel.Dock="Left" MaxWidth="440">
+                            <TextBlock Text="存档写入后的静默等待（500–15000 ms）" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" />
+                            <TextBlock Text="默认 2500 ms：文件停止写入后再采样，采样前后做元数据双校验，避免备份到写了一半的存档（防撕裂）。"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Foreground="{DynamicResource SecondaryTextBrush}"
+                                       Margin="0,2,0,0" />
+                        </StackPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Slider Width="160"
+                                    Minimum="500"
+                                    Maximum="15000"
+                                    TickFrequency="500"
+                                    IsSnapToTickEnabled="True"
+                                    Value="{Binding SaveQuiescentDebounceMs, Mode=TwoWay}"
+                                    VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding SaveQuiescentDebounceDisplayText}"
+                                       FontFamily="{StaticResource SpawnMonoFont}"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Width="72"
+                                       TextAlignment="Right"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <!-- Reclaim disk space after deleting backups (runs the CAS chunk GC) -->
+                    <DockPanel LastChildFill="False" Margin="0,14,0,0">
+                        <StackPanel DockPanel.Dock="Left" MaxWidth="520" VerticalAlignment="Center">
+                            <TextBlock Text="释放磁盘空间" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" />
+                            <TextBlock Text="删除备份后，点这里回收它们占用的空间。不会影响还保留着的备份。"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Foreground="{DynamicResource SecondaryTextBrush}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,3,0,0" />
+                            <TextBlock Text="清理块仓库中未被任何快照引用的块（CAS GC）。"
+                                       helpers:TechnicalDetail.Only="True"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Foreground="{DynamicResource MutedTextBrush}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,2,0,0" />
+                        </StackPanel>
+                        <Button DockPanel.Dock="Right"
+                                Style="{StaticResource SecondaryCapsuleButtonStyle}"
+                                Height="30"
+                                Padding="12,0"
+                                FontSize="{StaticResource FontSizeCaption}"
+                                VerticalAlignment="Center"
+                                Content="释放空间"
+                                Command="{Binding RunSaveCasGcCommand}" />
+                    </DockPanel>
+            </StackPanel>
+        </Expander>
     </StackPanel>
 </UserControl>

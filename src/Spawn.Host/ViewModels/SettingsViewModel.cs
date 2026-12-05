@@ -2126,7 +2126,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     {
         if (_saveService is null)
         {
-            EmitStatusFeedback("存档时间机器服务尚未挂载", isError: true);
+            EmitStatusFeedback("存档功能还没准备好，请稍后再试", isError: true);
             return;
         }
 
@@ -2136,13 +2136,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             await RefreshSaveAndCloudSettingsAsync().ConfigureAwait(true);
             EmitStatusFeedback(
                 report.DeletedChunkCount > 0
-                    ? $"已清理 {report.DeletedChunkCount} 个未引用去重块，回收空间 {UiFormatters.FormatByteSize(report.ReclaimedBytes)}"
-                    : "本地存档块库已处于最紧凑状态，暂无可回收空间",
+                    ? $"已释放 {UiFormatters.FormatByteSize(report.ReclaimedBytes)} 磁盘空间"
+                    : "没有可以释放的空间",
                 isError: false);
         }
         catch (Exception ex)
         {
-            EmitStatusFeedback($"清理存档块库失败：{ex.Message}", isError: true);
+            EmitStatusFeedback($"释放空间失败：{ex.Message}", isError: true);
         }
     }
 
@@ -2241,7 +2241,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             AntiCheatGuardPhase.ProtectedRunning => "网游运行中，修改器等功能已停用",
             AntiCheatGuardPhase.ResidualGuardWatch => "等待网游完全退出…",
-            AntiCheatGuardPhase.CooldownLocked => string.Create(CultureInfo.InvariantCulture, $"网游刚退出，{Math.Ceiling(snap.RemainingCooldownSeconds):0} 秒后恢复"),
+            AntiCheatGuardPhase.CooldownLocked => string.Create(CultureInfo.InvariantCulture, $"网游刚退出，{Math.Max(1, Math.Ceiling(snap.RemainingCooldownSeconds)):0} 秒后恢复"),
             _ => "没有网游在运行，一切正常",
         };
     }

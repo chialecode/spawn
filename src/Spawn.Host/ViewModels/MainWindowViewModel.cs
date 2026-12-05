@@ -581,7 +581,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public string ActiveRunningTrainerElevationText =>
         _trainerRuntimeService.ActiveSession?.ElevationLevel == TrainerElevationLevel.Level2HighIlUac
             ? "管理员权限"
-            : "Level 1 普通权限";
+            : "普通权限";
 
     public GameLaunchButtonPhase PrimaryLaunchButtonPhase
     {
@@ -656,7 +656,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         GameLaunchButtonPhase.Stopping => "正在安全结束游戏进程…",
         GameLaunchButtonPhase.GuardCooldownLocked => string.Create(
             CultureInfo.InvariantCulture,
-            $"网游刚退出，{Math.Ceiling(GuardCooldownRemainingSeconds):0} 秒后可以启动"),
+            $"网游刚退出，{Math.Max(1, Math.Ceiling(GuardCooldownRemainingSeconds)):0} 秒后可以启动"),
         _ => "启动当前游戏并自动追踪游玩时长与成就进度",
     };
 
@@ -2073,7 +2073,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             ShowStatusBanner(
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"网游刚退出，{Math.Ceiling(GuardCooldownRemainingSeconds):0} 秒后再启动游戏"),
+                    $"网游刚退出，{Math.Max(1, Math.Ceiling(GuardCooldownRemainingSeconds)):0} 秒后再启动游戏"),
                 isError: true);
             return;
         }
@@ -4016,7 +4016,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             AntiCheatGuardPhase.ProtectedRunning => "网游运行中，修改器已停用",
             AntiCheatGuardPhase.ResidualGuardWatch => "等待网游完全退出",
-            AntiCheatGuardPhase.CooldownLocked => string.Create(CultureInfo.InvariantCulture, $"网游刚退出，{Math.Ceiling(snap.RemainingCooldownSeconds):0} 秒后修改器可用"),
+            AntiCheatGuardPhase.CooldownLocked => string.Create(CultureInfo.InvariantCulture, $"网游刚退出，{Math.Max(1, Math.Ceiling(snap.RemainingCooldownSeconds)):0} 秒后修改器可用"),
             _ => "修改器可用",
         };
 
@@ -4024,7 +4024,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             AntiCheatGuardPhase.ProtectedRunning => "网游运行中",
             AntiCheatGuardPhase.ResidualGuardWatch => "等待网游完全退出",
-            AntiCheatGuardPhase.CooldownLocked => string.Create(CultureInfo.InvariantCulture, $"网游刚退出，稍等 {Math.Ceiling(snap.RemainingCooldownSeconds):0} 秒"),
+            AntiCheatGuardPhase.CooldownLocked => string.Create(CultureInfo.InvariantCulture, $"网游刚退出，稍等 {Math.Max(1, Math.Ceiling(snap.RemainingCooldownSeconds)):0} 秒"),
             _ => "修改器可用",
         };
 
@@ -4032,7 +4032,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             AntiCheatGuardPhase.ProtectedRunning => "为保护你的账号，网游运行期间修改器等功能已自动停用。",
             AntiCheatGuardPhase.ResidualGuardWatch => $"网游的反作弊程序还没完全退出{residualSummary}，退出 15 秒后恢复。",
-            AntiCheatGuardPhase.CooldownLocked => string.Create(CultureInfo.InvariantCulture, $"为保险起见再等一会儿，{Math.Ceiling(snap.RemainingCooldownSeconds):0} 秒后恢复。"),
+            AntiCheatGuardPhase.CooldownLocked => string.Create(CultureInfo.InvariantCulture, $"为保险起见再等一会儿，{Math.Max(1, Math.Ceiling(snap.RemainingCooldownSeconds)):0} 秒后恢复。"),
             _ => "没有检测到正在运行的网游。",
         };
 

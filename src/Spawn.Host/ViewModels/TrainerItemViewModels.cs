@@ -454,7 +454,7 @@ public sealed partial class TrainerSidebarGameItemViewModel : ObservableObject
 
             if (IsSafetyLocked)
             {
-                return UiFormatters.FormatAntiCheatTierBadge(AntiCheatTier.Tier2);
+                return UiFormatters.ProtectedOnlineGameBadge;
             }
 
             if (IsVerifiedOfflineBypass)

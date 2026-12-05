@@ -303,12 +303,14 @@ public sealed class TrainerSourceDisclosureTests
 
             await vm.LoadForGameAsync(new GameListItemViewModel(game));
 
-            // 1. Declining the one-time disclosure cancels the online search and the local import; nothing is remembered.
+            // 1. Declining the one-time disclosure cancels the online search, the local import (also the drag-drop path)
+            //    and the replace import; nothing is remembered.
             await vm.MatchTrainersCommand.ExecuteAsync(null);
             await vm.ImportLocalTrainerPathAsync(Path.Combine(tempDir, "trainer.exe"));
+            await vm.ImportReplaceTrainerPathAsync(Path.Combine(tempDir, "trainer-v2.exe"));
             Assert.Equal(0, catalog.MatchCallCount);
             Assert.Equal(0, catalog.ImportLocalCallCount);
-            Assert.Equal(2, prompts.Count);
+            Assert.Equal(3, prompts.Count);
             Assert.Equal(TrainerSourceProvenance.FirstUseDisclosureTitle, prompts[0].Title);
             Assert.Contains("不分发", prompts[0].Message, StringComparison.Ordinal);
             Assert.Contains("flingtrainer.com", prompts[0].Message, StringComparison.Ordinal);
@@ -318,13 +320,13 @@ public sealed class TrainerSourceDisclosureTests
             accept = true;
             await vm.MatchTrainersCommand.ExecuteAsync(null);
             Assert.Equal(1, catalog.MatchCallCount);
-            Assert.Equal(3, prompts.Count);
+            Assert.Equal(4, prompts.Count);
             Assert.Equal("true", await db.GetSettingAsync(TrainerWorkbenchViewModel.SettingKeySourceDisclosureAcknowledged));
 
             // 3. Later searches in this session do not ask again.
             await vm.MatchTrainersCommand.ExecuteAsync(null);
             Assert.Equal(2, catalog.MatchCallCount);
-            Assert.Equal(3, prompts.Count);
+            Assert.Equal(4, prompts.Count);
 
             // 4. A fresh workbench (next app start) reads the remembered acknowledgement and never prompts.
             var freshPrompts = new List<ShellConfirmPrompt>();

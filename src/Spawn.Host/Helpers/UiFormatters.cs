@@ -123,14 +123,19 @@ public static class UiFormatters
     };
 
     /// <summary>
-    /// Player-facing anti-cheat badge. Single-player titles show nothing (normal state is not labelled);
-    /// any protected title shows one plain warning. The tier code lives in <see cref="FormatAntiCheatTierTechnicalLabel"/>.
+    /// Player-facing anti-cheat badge. Single-player titles show nothing (normal state is not labelled).
+    /// Tier 1/3 are always locked; Tier 2 may still have an offline single-player mode the trainer page can confirm,
+    /// so its library badge stays neutral. The tier code lives in <see cref="FormatAntiCheatTierTechnicalLabel"/>.
     /// </summary>
     public static string FormatAntiCheatTierBadge(AntiCheatTier tier) => tier switch
     {
-        AntiCheatTier.Tier1 or AntiCheatTier.Tier2 or AntiCheatTier.Tier3 => "网游 · 不能用修改器",
+        AntiCheatTier.Tier1 or AntiCheatTier.Tier3 => ProtectedOnlineGameBadge,
+        AntiCheatTier.Tier2 => "有反作弊 · 修改器受限",
         _ => string.Empty,
     };
+
+    /// <summary>Label for games where trainers are definitely off (also used by the trainer sidebar).</summary>
+    public const string ProtectedOnlineGameBadge = "网游 · 不能用修改器";
 
     /// <summary>Technical-details label for the anti-cheat tier (shown as tooltip / with technical details on).</summary>
     public static string FormatAntiCheatTierTechnicalLabel(AntiCheatTier tier) => tier switch
@@ -321,7 +326,7 @@ public static class UiFormatters
         SaveSnapshotTriggerKind.PreBranchSwitchSafety => "换路线前自动备份",
         SaveSnapshotTriggerKind.PreTrainerImport => "开修改器前备份",
         SaveSnapshotTriggerKind.CloudPull => "从云端下载",
-        SaveSnapshotTriggerKind.CloudDivergenceBackup => "另一台电脑的进度",
+        SaveSnapshotTriggerKind.CloudDivergenceBackup => "同步冲突时保留的备份",
         SaveSnapshotTriggerKind.BranchFork => "新路线起点",
         _ => "备份",
     };

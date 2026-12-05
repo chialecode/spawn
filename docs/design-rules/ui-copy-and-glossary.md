@@ -47,9 +47,9 @@
 | 云同步内容 | **云端进度**、**待上传 / 待下载** | `SPPK` 包、增量块、清单 | 增量块、缺失块 |
 | 备份占用的磁盘空间 | **占用** | 原始大小 / 去重后实际占用 / 去重率 | 原始、实占、去重实占、去重节省 |
 | 游戏存档放在哪里 | **存档位置** | Ludusavi 规则、探测路径、`[save]` / `[config]` 类别、`HKCU` 注册表键 | Ludusavi、探测、规则 |
-| 游戏的反作弊程度 | 单机不显示；网游显示 **「网游 · 不能用修改器」**；可离线游玩的网游确认离线后显示 **「离线模式 · 可用修改器」**，未确认时显示 **「需确认离线模式」** | `AntiCheatTier` `Tier 0` ~ `Tier 3`、`VerifiedOfflineBypass` | `Tier 0 纯净单机`、离线无 AC 就绪 |
+| 游戏的反作弊程度 | 单机不显示；一律禁用修改器的网游显示 **「网游 · 不能用修改器」**；可能有离线单人模式的显示 **「有反作弊 · 修改器受限」**（修改器页里再区分 **「需确认离线模式」** / **「暂时无法确认这个游戏有没有单人模式」**），确认离线后显示 **「离线模式 · 可用修改器」** | `AntiCheatTier` `Tier 0` ~ `Tier 3`、`VerifiedOfflineBypass` | `Tier 0 纯净单机`、离线无 AC 就绪 |
 | 网游刚退出后的等待 | **网游刚退出，修改器稍后可用（15 秒）** | 反作弊余温冷却窗口（`ResidualGuardWatch`） | 余温、冷却窗口、守卫 |
-| 因安全规则跳过某个路径或操作 | **为安全起见已跳过** | 安全围栏（`GameDataSafetyFence`）拦截原因 | 安全围栏、拦截 |
+| 因安全规则跳过某个路径或操作 | **为安全起见已跳过** | 安全围栏（`GameDataSafetyFence`）拦截原因 | 安全围栏 |
 | 存放修改器的目录 | **修改器文件夹** | 沙箱目录（`vault\Sandbox\Trainers`） | 沙箱、隔离沙箱 |
 | 让杀毒软件不误删修改器 | **加入杀毒软件白名单** | Defender 排除项（`MSFT_MpPreference`） | 单一沙箱排除助手 |
 | 修改器在运行 | **修改器运行中** | `TrainerWorker` 进程、`KILL_ON_JOB_CLOSE` 作业对象 | 托管、会话 |
@@ -70,5 +70,5 @@ SPAWN 本身不包含、不制作、不分发任何修改器。来源说明在�
 ## 5. 检查方式
 
 - `Spawn.Architecture.GateTests` 的字阶与对比度门禁见 [质量门禁](../dev-rules/quality-gates.md)。
-- `PlayerLanguageGateTests` 扫描 `Spawn.Host` 全部 XAML：「默认界面不再使用」列里的词和内部代号不得出现在默认可见的 `Text` / `Content` / `ToolTip` / `Header` / `Title` 字面量里，只能出现在 `TechnicalDetail.Only` 元素内（悬停提示可用 `TechnicalDetail.ToolTipOnly`）。视图模型里的动态文案靠本表与审查把关。
+- `PlayerLanguageGateTests` 扫描 `Spawn.Host` 全部 XAML：「默认界面不再使用」列里的主要词和内部代号（门禁内维护同一份清单，过于常见的词如「全部」「原始」不在其中）不得出现在默认可见的 `Text` / `Content` / `ToolTip` / `Header` / `Title` 字面量里，只能出现在 `TechnicalDetail.Only` 元素内（悬停提示可用 `TechnicalDetail.ToolTipOnly`）；绑定到 `*Technical*` 属性的同类特性也必须带这两个标记之一。视图模型里的其他动态文案靠本表与审查把关。
 - 改界面文案的 PR 在描述里列出新增或变更的术语；审查时对照本表。

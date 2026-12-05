@@ -244,7 +244,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             ? $"等待网游完全退出（还在运行：{string.Join("、", _guardDetectedResidualProcesses)}），退出 15 秒后恢复…"
             : "等待网游的反作弊程序完全退出…",
         AntiCheatGuardPhase.CooldownLocked =>
-            string.Create(CultureInfo.InvariantCulture, $"网游刚退出，{Math.Ceiling(GuardCooldownRemainingSeconds):0} 秒后修改器和热键可用"),
+            string.Create(CultureInfo.InvariantCulture, $"网游刚退出，{Math.Max(1, Math.Ceiling(GuardCooldownRemainingSeconds)):0} 秒后修改器和热键可用"),
         _ => string.Empty,
     };
 
@@ -306,12 +306,16 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
     public string ProtectedFenceTitleText => _currentGame is null
         ? string.Empty
         : (IsOfflineSinglePlayerVerificationPending
-            ? "需要先确认离线模式"
+            ? "暂时无法确认这个游戏有没有单人模式"
             : "网游 · 不能用修改器");
 
-    public string ProtectedFenceDescriptionText =>
-        AllowanceDecision?.Message
-        ?? "这是有反作弊保护的网游。为防止账号被封，SPAWN 不会为它搜索、下载或启动修改器，也不会发送热键。";
+    /// <summary>Player explanation of the fence; the safety gate's own reason is in <see cref="ProtectedFenceTechnicalText"/>.</summary>
+    public string ProtectedFenceDescriptionText => IsOfflineSinglePlayerVerificationPending
+        ? "联网后点「重新检查」。确认有单人模式后，可以在离线模式下使用修改器；在那之前，为保护你的账号，不能搜索、下载或启动修改器。"
+        : "这是有反作弊保护的网游。为防止账号被封，SPAWN 不会为它搜索、下载或启动修改器，也不会发送热键。";
+
+    /// <summary>Raw reason from the trainer safety gate (Tier, signature, fallback); technical details only.</summary>
+    public string ProtectedFenceTechnicalText => AllowanceDecision?.Message ?? string.Empty;
 
     public string LiveAntiCheatStatusText
     {
@@ -779,7 +783,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         }
 
         IsBusy = true;
-        BusyMessage = "正在重新核验单人模式资格与实时反作弊状态…";
+        BusyMessage = "正在重新检查这个游戏能不能用修改器…";
         NotifyAllDerivedStates();
         try
         {
@@ -787,7 +791,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             StatusFeedbackRequested?.Invoke(
                 IsProtectedOnlineGameBlocked
                     ? ProtectedFenceDescriptionText
-                    : "单人模式与安全状态重新核验完成。",
+                    : "检查完成：可以在离线模式下使用修改器。",
                 IsProtectedOnlineGameBlocked);
         }
         finally
@@ -928,6 +932,10 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             return true;
         }
 
+        // Let the caller's input event (e.g. a drag-drop from Explorer) finish before showing a modal prompt,
+        // otherwise the drag source stays blocked while the dialog is open.
+        await Task.Yield();
+
         bool accepted = ConfirmPromptHandler(new ShellConfirmPrompt(
             TrainerSourceProvenance.FirstUseDisclosureTitle,
             TrainerSourceProvenance.FirstUseDisclosureMessage,
@@ -939,7 +947,16 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         }
 
         _sourceDisclosureAcknowledged = true;
-        await _db.SetSettingAsync(SettingKeySourceDisclosureAcknowledged, "true").ConfigureAwait(true);
+        try
+        {
+            await _db.SetSettingAsync(SettingKeySourceDisclosureAcknowledged, "true").ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            // The answer still holds for this session; we only fail to remember it for the next launch.
+            StatusFeedbackRequested?.Invoke($"没能保存「已了解修改器来源」的设置，下次启动会再提示一次：{ex.Message}", true);
+        }
+
         return true;
     }
 
@@ -987,7 +1004,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
                 RuntimeState = TrainerRuntimeState.FallbackBrowser;
                 ShowBrowserFallbackCard = true;
                 FallbackBrowserUrl = result.FallbackBrowserUrl ?? "https://flingtrainer.com/";
-                BrowserFallbackMessage = result.Message ?? "网站要求人工验证，已停止自动搜索。请在浏览器打开网页下载，再把文件拖进这个窗口。";
+                BrowserFallbackMessage = "网站要求人工验证，已停止自动搜索。请在浏览器打开网页下载，再把文件拖进这个窗口。";
                 StatusFeedbackRequested?.Invoke(BrowserFallbackMessage, true);
             }
             else
@@ -1137,14 +1154,14 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             return;
         }
 
-        if (!await EnsureSourceDisclosureAcknowledgedAsync().ConfigureAwait(true))
-        {
-            return;
-        }
-
         if (IsRunningForCurrentGame)
         {
             StatusFeedbackRequested?.Invoke("修改器正在运行中，请先停止后再覆盖当前修改器。", true);
+            return;
+        }
+
+        if (!await EnsureSourceDisclosureAcknowledgedAsync().ConfigureAwait(true))
+        {
             return;
         }
 
@@ -1596,7 +1613,8 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
                 RuntimeState = TrainerRuntimeState.FallbackBrowser;
                 ShowBrowserFallbackCard = true;
                 FallbackBrowserUrl = details.FallbackBrowserUrl ?? safeHttpsUrl;
-                BrowserFallbackMessage = details.ErrorMessage ?? "外部源站触发人机验证（403/Challenge），请在默认浏览器重新下载后拖放导入。";
+                // Player wording; the site's own reason (HTTP status, Cloudflare) is not actionable for players.
+                BrowserFallbackMessage = "网站要求人工验证，请在浏览器里下载后，把文件拖进窗口导入。";
                 StatusFeedbackRequested?.Invoke(BrowserFallbackMessage, true);
                 NotifyAllDerivedStates();
                 return;
@@ -1883,8 +1901,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
                 RuntimeState = TrainerRuntimeState.FallbackBrowser;
                 ShowBrowserFallbackCard = true;
                 FallbackBrowserUrl = details.FallbackBrowserUrl ?? item.PageUrl;
-                BrowserFallbackMessage = details.ErrorMessage
-                    ?? "外部源站详情页触发人机验证（403/Challenge），已停止自动请求。请在默认浏览器打开该网页下载后直接拖放至本窗口导入。";
+                BrowserFallbackMessage = "网站要求人工验证，已停止自动搜索。请在浏览器里打开网页下载，再把文件拖进窗口导入。";
                 StatusFeedbackRequested?.Invoke(BrowserFallbackMessage, true);
                 NotifyAllDerivedStates();
                 return;
@@ -2018,7 +2035,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
                 RuntimeState = TrainerRuntimeState.FallbackBrowser;
                 ShowBrowserFallbackCard = true;
                 FallbackBrowserUrl = result.FallbackBrowserUrl ?? pendingCandidate?.PageUrl ?? "https://flingtrainer.com/";
-                BrowserFallbackMessage = result.Message ?? "源站触发人机验证（403/Challenge），已中止自动下载。请在默认浏览器打开原页下载并拖放到窗口导入。";
+                BrowserFallbackMessage = "网站要求人工验证，已停止自动下载。请在浏览器里打开网页下载，再把文件拖进窗口导入。";
                 StatusFeedbackRequested?.Invoke(BrowserFallbackMessage, true);
                 break;
 
@@ -2029,7 +2046,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
                 IsSmartAppControlBlocked = result.FailureKind == TrainerImportFailureKind.SmartAppControlBlocked;
                 QuarantineDiagnosticMessage = result.Message
                     ?? (IsSmartAppControlBlocked
-                        ? "文件被 Windows 11 Smart App Control 拦截（Win32 4551）。"
+                        ? "文件被 Windows 智能应用控制拦截了。"
                         : "修改器文件被杀毒软件隔离或删除了。可以到「设置 → 修改器」把修改器文件夹加入白名单。");
                 StatusFeedbackRequested?.Invoke(QuarantineDiagnosticMessage, true);
                 break;
@@ -2602,6 +2619,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         OnPropertyChanged(nameof(VanguardWarningSummaryText));
         OnPropertyChanged(nameof(ProtectedFenceTitleText));
         OnPropertyChanged(nameof(ProtectedFenceDescriptionText));
+        OnPropertyChanged(nameof(ProtectedFenceTechnicalText));
         OnPropertyChanged(nameof(LiveAntiCheatStatusText));
         OnPropertyChanged(nameof(HybridOfflineStatusBadgeText));
         OnPropertyChanged(nameof(PrimaryActionButtonText));

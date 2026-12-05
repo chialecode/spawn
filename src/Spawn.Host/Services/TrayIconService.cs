@@ -272,7 +272,7 @@ public sealed partial class TrayIconService : IDisposable
 
         if (status.AntiCheatPhase == AntiCheatGuardPhase.CooldownLocked)
         {
-            int secs = (int)Math.Ceiling(Math.Max(0.0, status.AntiCheatCooldownSeconds));
+            int secs = Math.Max(1, (int)Math.Ceiling(status.AntiCheatCooldownSeconds));
             return secs > 0 ? $"网游刚退出，稍等 {secs} 秒" : "网游刚退出，稍等";
         }
 
@@ -538,7 +538,7 @@ public sealed partial class TrayIconService : IDisposable
             }
             else if (status.AntiCheatPhase == AntiCheatGuardPhase.CooldownLocked)
             {
-                int secs = (int)Math.Ceiling(Math.Max(0.0, status.AntiCheatCooldownSeconds));
+                int secs = Math.Max(1, (int)Math.Ceiling(status.AntiCheatCooldownSeconds));
                 string cooldownText = secs > 0 ? $"网游刚退出，稍等 {secs} 秒" : "网游刚退出，稍等";
                 items.Add(new TrayMenuItemDescriptor(statusHeaderId++, cooldownText, IsDisabled: true));
             }

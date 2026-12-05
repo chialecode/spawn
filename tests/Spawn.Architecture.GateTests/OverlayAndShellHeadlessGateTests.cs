@@ -1367,10 +1367,16 @@ public sealed class OverlayAndShellHeadlessGateTests
         Assert.True(tier3.HasAntiCheatBadge);
         foreach (GameListItemViewModel protectedGame in new[] { tier1, tier2Unconfirmed, tier3 })
         {
-            Assert.Equal("网游 · 不能用修改器", protectedGame.AntiCheatBadgeText);
             Assert.DoesNotContain("Tier", protectedGame.AntiCheatBadgeText, StringComparison.Ordinal);
             Assert.Contains("Tier", protectedGame.AntiCheatTechnicalText, StringComparison.Ordinal);
         }
+
+        // Tier 1/3 are always locked; Tier 2 may still be confirmed for offline single-player on the trainer page,
+        // so the library badge must not claim trainers are impossible.
+        Assert.Equal("网游 · 不能用修改器", tier1.AntiCheatBadgeText);
+        Assert.Equal("网游 · 不能用修改器", tier3.AntiCheatBadgeText);
+        Assert.Equal("有反作弊 · 修改器受限", tier2Unconfirmed.AntiCheatBadgeText);
+        Assert.Equal("同步冲突时保留的备份", UiFormatters.FormatSaveTriggerLabel(SaveSnapshotTriggerKind.CloudDivergenceBackup));
 
         // Achievement channel: only the actionable "patch needed" state is shown to players.
         Assert.False(tier0.HasChannelPlayerStatus);

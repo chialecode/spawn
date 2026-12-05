@@ -320,6 +320,7 @@
                                            Foreground="{DynamicResource SecondaryTextBrush}" />
                             </Border>
                             <TextBlock Text="{Binding SelectedNode.ShortId}"
+                                       helpers:TechnicalDetail.Only="True"
                                        FontFamily="{StaticResource SpawnMonoFont}"
                                        FontSize="{StaticResource FontSizeMeta}"
                                        Foreground="{DynamicResource MutedTextBrush}"

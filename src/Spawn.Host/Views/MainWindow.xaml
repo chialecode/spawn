@@ -1,4 +1,4 @@
-﻿<Window x:Class="Spawn.Host.Views.MainWindow"
+<Window x:Class="Spawn.Host.Views.MainWindow"
         x:Name="RootWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -1072,11 +1072,22 @@
                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                    TextWrapping="Wrap"
                                    Margin="0,8,0,0" />
-                        <TextBlock Text="这是网游。为保护你的账号，不能搜索、下载或启动修改器。"
+                        <TextBlock Text="{Binding ProtectedFenceTechnicalText}"
+                                   helpers:TechnicalDetail.Only="True"
                                    FontSize="{StaticResource FontSizeCaption}"
-                                   Foreground="{DynamicResource SecondaryTextBrush}"
+                                   Foreground="{DynamicResource MutedTextBrush}"
                                    TextWrapping="Wrap"
                                    Margin="0,8,0,0" />
+                        <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
+                                HorizontalAlignment="Left"
+                                Height="30"
+                                Padding="14,0"
+                                Margin="0,12,0,0"
+                                FontSize="{StaticResource FontSizeCaption}"
+                                Content="重新检查"
+                                Command="{Binding RetrySafetyVerificationCommand}"
+                                IsEnabled="{Binding CanRetryOfflineVerification}"
+                                Visibility="{Binding IsOfflineSinglePlayerVerificationPending, Converter={StaticResource BoolToVis}}" />
                     </StackPanel>
                 </Border>
 
@@ -4063,7 +4074,7 @@
                                         Padding="7,2"
                                         Margin="10,0,0,0"
                                         VerticalAlignment="Center"
-                                        ToolTip="{Binding AntiCheatTechnicalText}"
+                                        ToolTip="{Binding AntiCheatTechnicalText}" helpers:TechnicalDetail.ToolTipOnly="True"
                                         Visibility="{Binding HasAntiCheatBadge, Converter={StaticResource BoolToVis}}">
                                     <Border.Style>
                                         <Style TargetType="Border">
@@ -5535,7 +5546,7 @@
                                             Padding="7,2"
                                             Margin="8,0,0,0"
                                             VerticalAlignment="Center"
-                                            ToolTip="{Binding AntiCheatTechnicalText}"
+                                            ToolTip="{Binding AntiCheatTechnicalText}" helpers:TechnicalDetail.ToolTipOnly="True"
                                             Visibility="{Binding HasAntiCheatBadge, Converter={StaticResource BoolToVis}}">
                                         <Border.Style>
                                             <Style TargetType="Border">

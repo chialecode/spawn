@@ -51,7 +51,7 @@ public static class TrainerSourceProvenance
         + "· 在线搜索和下载会直接连接第三方网站 FLiNG Trainer（flingtrainer.com），只在你点击时进行。\n"
         + "· 也可以导入你电脑上已有的修改器文件，会标记为「本地导入」。\n"
         + "· 修改器和 SPAWN 分开运行，每次启动前都会检查文件有没有被改过。\n"
-        + "· 只用于单机游戏，网游会被自动拦截。\n\n"
+        + "· 只用于单机游戏。SPAWN 能识别的网游会被自动拦截，但不一定认得出所有网游；不确定时，请不要在联网游戏里使用。\n\n"
         + "确认后不再提示，之后可在「设置 → 修改器」里随时查看。";
 
     public const string FirstUseDisclosureConfirmLabel =

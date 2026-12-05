@@ -547,7 +547,10 @@ public sealed class TrainerWorkbenchUxTests
         Assert.True(vm.ShowProtectedFenceCard);
         Assert.True(vm.IsOfflineSinglePlayerVerificationPending);
         Assert.True(vm.CanRetryOfflineVerification);
-        Assert.Contains("需要先确认离线模式", vm.ProtectedFenceTitleText, StringComparison.Ordinal);
+        Assert.Contains("暂时无法确认这个游戏有没有单人模式", vm.ProtectedFenceTitleText, StringComparison.Ordinal);
+        // Player text tells the next step; the gate's own reason stays available for technical details.
+        Assert.Contains("重新检查", vm.ProtectedFenceDescriptionText, StringComparison.Ordinal);
+        Assert.Equal("当前处于离线状态，无法联网核验单人模式资格，请联网后点击重试。", vm.ProtectedFenceTechnicalText);
 
         // P1-3: Candidate without loaded attachments defaults primary action to loading details (not blind download) & triggers browser fallback card on challenge!
         var tier0 = new GameRecord

@@ -134,19 +134,42 @@
                                 Height="30"
                                 Padding="12,0"
                                 FontSize="{StaticResource FontSizeCaption}"
-                                Margin="0,2,8,2"
+                                Margin="0,2,0,2"
                                 Content="导入 Ludusavi 规则 JSON…"
                                 Command="{Binding ImportLudusaviRulesJsonCommand}" />
-                        <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
-                                Height="30"
-                                Padding="12,0"
-                                FontSize="{StaticResource FontSizeCaption}"
-                                Margin="0,2,0,2"
-                                Content="清理未引用块 (GC)"
-                                Command="{Binding RunSaveCasGcCommand}" />
                     </WrapPanel>
                 </DockPanel>
             </StackPanel>
+        </Border>
+
+        <!-- 2b. Reclaim disk space after deleting backups (player-visible; runs the CAS chunk GC) -->
+        <Border BorderBrush="{DynamicResource DividerBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="0,16">
+            <DockPanel LastChildFill="False">
+                <StackPanel DockPanel.Dock="Left" MaxWidth="520" VerticalAlignment="Center">
+                    <TextBlock Text="释放磁盘空间" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" />
+                    <TextBlock Text="删除备份后，点这里回收它们占用的空间。不会影响还保留着的备份。"
+                               FontSize="{StaticResource FontSizeCaption}"
+                               Foreground="{DynamicResource SecondaryTextBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,3,0,0" />
+                    <TextBlock Text="清理块仓库中未被任何快照引用的块（CAS GC）。"
+                               helpers:TechnicalDetail.Only="True"
+                               FontSize="{StaticResource FontSizeCaption}"
+                               Foreground="{DynamicResource MutedTextBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,2,0,0" />
+                </StackPanel>
+                <Button DockPanel.Dock="Right"
+                        Style="{StaticResource SecondaryCapsuleButtonStyle}"
+                        Height="30"
+                        Padding="12,0"
+                        FontSize="{StaticResource FontSizeCaption}"
+                        VerticalAlignment="Center"
+                        Content="释放空间"
+                        Command="{Binding RunSaveCasGcCommand}" />
+            </DockPanel>
         </Border>
 
         <!-- 3. Decentralized Cloud Sync Endpoints (LocalFolder / WebDAV / S3) -->

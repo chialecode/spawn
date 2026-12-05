@@ -16,10 +16,11 @@ public sealed class PlayerLanguageGateTests
     // "默认界面不再使用" column of the glossary plus internal code names.
     private static readonly string[] BannedTerms =
     [
-        "快照", "分支", "分叉", "回滚", "回溯", "主线", "实占", "去重", "余温", "守卫", "围栏", "托管", "沙箱",
-        "探测", "钉扎", "魔数", "哈希", "热备", "防撕裂", "血缘", "祖先",
-        "SHA-256", "BLAKE3", "Tier", "gbe_fork", "Goldberg", "SPPK", "CAS ", "FastCDC", "DPAPI", "Ludusavi",
-        "TrainerWorker", "OverlayHost", "spawn.db", "KILL_ON_JOB_CLOSE", "TOCTOU",
+        "快照", "安全点", "分支", "分叉", "回滚", "回溯", "载入到游戏", "主线", "实占", "去重", "增量块", "缺失块",
+        "余温", "冷却窗口", "守卫", "围栏", "托管", "会话", "沙箱", "热键代理", "探测", "钉扎", "魔数", "哈希",
+        "热备", "防撕裂", "血缘", "祖先", "无损还原", "有效游玩", "双通道",
+        "SHA-256", "BLAKE3", "Tier", "gbe_fork", "Goldberg", "GSE", "DLL", "RUNE", "SPPK", "CAS ", "FastCDC", "DPAPI",
+        "Ludusavi", "TrainerWorker", "OverlayHost", "spawn.db", "KILL_ON_JOB_CLOSE", "TOCTOU",
     ];
 
     private static readonly string[] VisibleAttributes = ["Text", "Content", "ToolTip", "Header", "Title"];
@@ -65,7 +66,7 @@ public sealed class PlayerLanguageGateTests
         foreach (XAttribute attribute in element.Attributes())
         {
             string name = attribute.Name.LocalName;
-            if (!VisibleAttributes.Contains(name) || attribute.Value.StartsWith('{'))
+            if (!VisibleAttributes.Contains(name))
             {
                 continue;
             }
@@ -73,6 +74,18 @@ public sealed class PlayerLanguageGateTests
             bool allowed = name == "ToolTip" ? tooltipTechnical : technical;
             if (allowed)
             {
+                continue;
+            }
+
+            if (attribute.Value.StartsWith('{'))
+            {
+                // Bindings to "*Technical*" view-model text are programmer language by contract.
+                if (attribute.Value.Contains("Technical", StringComparison.Ordinal))
+                {
+                    int bindingLine = ((System.Xml.IXmlLineInfo)element).LineNumber;
+                    offenders.Add($"{Path.GetFileName(file)}:{bindingLine} {name}=\"{attribute.Value}\" binds technical text outside TechnicalDetail.Only / ToolTipOnly");
+                }
+
                 continue;
             }
 

@@ -14,6 +14,11 @@ namespace Spawn.Architecture.GateTests;
 /// </summary>
 public sealed class LauncherHostTrayAndViewModelTests
 {
+    // Artwork decoding shares ImageLoaderHelper's process-wide 4-slot gate with every other test running in
+    // parallel; on a busy CI runner a load can queue for well over 10 s (#90). The wait only guards against a
+    // hung load, so it is generous rather than a performance bound.
+    private static readonly TimeSpan ArtworkLoadTimeout = TimeSpan.FromSeconds(60);
+
     [Fact]
     public void GameDataItemViewModel_DefaultSelection_OnlySelectsSafeExistingDefaultEntries()
     {
@@ -82,7 +87,7 @@ public sealed class LauncherHostTrayAndViewModelTests
             };
 
             var posterVm = new GameListItemViewModel(posterRecord);
-            await posterVm.PendingArtworkLoadTask.WaitAsync(TimeSpan.FromSeconds(10));
+            await posterVm.PendingArtworkLoadTask.WaitAsync(ArtworkLoadTimeout);
 
             Assert.NotNull(posterVm.CoverImage);
             Assert.NotNull(posterVm.SmallIcon);
@@ -108,7 +113,7 @@ public sealed class LauncherHostTrayAndViewModelTests
             };
 
             var iconOnlyVm = new GameListItemViewModel(iconOnlyRecord);
-            await iconOnlyVm.PendingArtworkLoadTask.WaitAsync(TimeSpan.FromSeconds(10));
+            await iconOnlyVm.PendingArtworkLoadTask.WaitAsync(ArtworkLoadTimeout);
 
             Assert.NotNull(iconOnlyVm.CoverImage);
             Assert.False(iconOnlyVm.HasPosterCover);
@@ -196,7 +201,7 @@ public sealed class LauncherHostTrayAndViewModelTests
             };
 
             var vm = new GameListItemViewModel(record);
-            await vm.PendingArtworkLoadTask.WaitAsync(TimeSpan.FromSeconds(10));
+            await vm.PendingArtworkLoadTask.WaitAsync(ArtworkLoadTimeout);
             var initialCover = vm.CoverImage;
             var initialSmall = vm.SmallIcon;
             Assert.NotNull(initialCover);
@@ -207,7 +212,7 @@ public sealed class LauncherHostTrayAndViewModelTests
             File.SetLastWriteTimeUtc(iconPath, DateTime.UtcNow.AddSeconds(5));
 
             vm.UpdateRecord(record);
-            await vm.PendingArtworkLoadTask.WaitAsync(TimeSpan.FromSeconds(10));
+            await vm.PendingArtworkLoadTask.WaitAsync(ArtworkLoadTimeout);
 
             Assert.NotNull(vm.CoverImage);
             Assert.NotNull(vm.SmallIcon);
@@ -222,7 +227,7 @@ public sealed class LauncherHostTrayAndViewModelTests
             // 2. Delete icon.png on disk -> UpdateRecord clears cached bitmaps instead of keeping stale ghost images.
             File.Delete(iconPath);
             vm.UpdateRecord(record);
-            await vm.PendingArtworkLoadTask.WaitAsync(TimeSpan.FromSeconds(10));
+            await vm.PendingArtworkLoadTask.WaitAsync(ArtworkLoadTimeout);
 
             Assert.Null(vm.CoverImage);
             Assert.Null(vm.SmallIcon);
@@ -289,7 +294,7 @@ public sealed class LauncherHostTrayAndViewModelTests
             // Trigger lazy async icon load and await deterministically.
             _ = row.IconImage;
             Assert.True(row.IsIconLoadStarted);
-            await row.EnsureIconLoadedAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            await row.EnsureIconLoadedAsync().WaitAsync(ArtworkLoadTimeout);
             Assert.NotNull(row.IconImage);
             Assert.Equal(0.92, row.IconOpacity, precision: 2);
 
@@ -363,7 +368,7 @@ public sealed class LauncherHostTrayAndViewModelTests
             Assert.Equal(AchievementChannelDotState.PendingGbeFork, normalRow.ChannelDotState);
             Assert.Equal("#F59E0B", normalRow.ChannelDotHexColor);
 
-            await normalRow.EnsureIconLoadedAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            await normalRow.EnsureIconLoadedAsync().WaitAsync(ArtworkLoadTimeout);
             Assert.NotNull(normalRow.IconImage);
             Assert.Equal(1.0, normalRow.IconOpacity, precision: 2);
         }
@@ -515,8 +520,8 @@ public sealed class LauncherHostTrayAndViewModelTests
                 SynchronizationContext.SetSynchronizationContext(previousContext);
             }
 
-            await gameVm.PendingArtworkLoadTask.WaitAsync(TimeSpan.FromSeconds(10));
-            await achVm.EnsureIconLoadedAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            await gameVm.PendingArtworkLoadTask.WaitAsync(ArtworkLoadTimeout);
+            await achVm.EnsureIconLoadedAsync().WaitAsync(ArtworkLoadTimeout);
 
             Assert.Equal(0, blockingContext.PostCount);
             Assert.NotNull(gameVm.CoverImage);

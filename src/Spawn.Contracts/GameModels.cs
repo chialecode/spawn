@@ -253,6 +253,21 @@ public sealed record GameImportBatchResult
 }
 
 /// <summary>
+/// Result of folding a re-imported copy of a game back into the original record whose install folder moved (#96):
+/// the original record (with all its history) is pointed at the new folder and the history-free duplicate is removed.
+/// </summary>
+public sealed record GameRelocationMergeResult
+{
+    public GameRecord? Game { get; init; }
+    public string? FailureReason { get; init; }
+
+    [JsonIgnore]
+    public bool Succeeded => Game is not null;
+
+    public static GameRelocationMergeResult Fail(string reason) => new() { FailureReason = reason };
+}
+
+/// <summary>
 /// Detailed report of scanning one library root directory, distinguishing genuinely new imports,
 /// updated existing entries, and inaccessible or failed directories.
 /// </summary>

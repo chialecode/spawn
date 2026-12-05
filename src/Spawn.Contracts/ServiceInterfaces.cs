@@ -53,6 +53,16 @@ public interface IGameLibraryService
         CancellationToken cancellationToken = default) =>
         Task.FromResult<GameRecord?>(null);
 
+    /// <summary>
+    /// Points the record whose install folder no longer exists at the folder of its re-imported copy, keeping the
+    /// original GameId and history, and removes the copy. Refuses when the copy has history of its own.
+    /// </summary>
+    Task<GameRelocationMergeResult> MergeRelocatedDuplicateAsync(
+        string missingGameId,
+        string relocatedGameId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(GameRelocationMergeResult.Fail("当前运行环境不支持合并游戏记录。"));
+
     IReadOnlyList<DiscoveredLibraryDirectory> DiscoverLocalPlatformLibraries() => [];
 }
 

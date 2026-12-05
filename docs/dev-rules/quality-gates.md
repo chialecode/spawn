@@ -67,6 +67,15 @@
 | **自动打开外部应用** | 开发与测试命令严禁调用 `explorer.exe`、`Start-Process <url>` 或 `gh ... --web` 自动打开浏览器或资源管理器 |
 | **CPU 满载拖慢前台** | `scripts/quick_gate.py` 默认以 `BELOW_NORMAL_PRIORITY_CLASS` 低优先级运行，子进程测试使用无窗口短命进程验证 Job Object IOCP 回调并即时清理，严禁遗留后台残留进程 |
 
+<a id="timing-tests"></a>
+### 时序敏感测试
+
+测试在全量并行运行与 CI 机器繁忙时必须同样稳定。本节由 [LESSONS](../../LESSONS.md) 中出现 3 次的教训提升而来（[#31](https://github.com/chialecode/spawn/issues/31)、[#90](https://github.com/chialecode/spawn/issues/90)）：
+
+- 等后台任务完成用显式就绪信号（返回的 `Task`、事件、`TaskCompletionSource`），不靠固定 `Task.Delay`；`WaitAsync` 的时限只防挂死，按 CI 最慢情况给足（数十秒），不当性能断言用。
+- 同一结果有两条产生路径（例如手动扫描与文件监视器）时，不让它们在测试里赛跑：把不被测那条路径的防抖或轮询间隔调到远超测试时长，或只断言两条路径都成立的结果。
+- 真正的性能断言单独运行，阈值放宽到能区分回归即可。
+
 ---
 
 ## 5. 每周构建校验工作流结构与供应链门禁（`ReleaseWorkflowGateTests`，`M3` 已启用）

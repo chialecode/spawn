@@ -320,7 +320,10 @@ public sealed class AchievementAndOverlayCoreUxTests
         await sandbox.Database.UpsertGameAsync(gseGame);
 
         var fakeIpc = new StubOverlayIpcClient { SendShouldSucceed = true };
-        await using var sp = BuildAchievementTestProvider(sandbox, fakeIpc, appDataRoaming);
+        // Step 4 writes the unlock file while monitoring is on and then scans by hand. With the shared 40 ms
+        // debounce the file watcher can record the ten unlocks first on a busy runner, leaving the manual scan
+        // nothing to find (#90). A debounce window far longer than the test keeps the manual path deterministic.
+        await using var sp = BuildAchievementTestProvider(sandbox, fakeIpc, appDataRoaming, debounceWindow: TimeSpan.FromMinutes(5));
         var achService = sp.GetRequiredService<AchievementService>();
 
         // 1. Non-monitoring manual rescan (IsMonitoring == false) MUST NOT bombard overlay with popups!
@@ -536,7 +539,8 @@ public sealed class AchievementAndOverlayCoreUxTests
     private static ServiceProvider BuildAchievementTestProvider(
         TestSandbox sandbox,
         IOverlayIpcClient overlayClient,
-        string appDataRoaming)
+        string appDataRoaming,
+        TimeSpan? debounceWindow = null)
     {
         var services = new ServiceCollection();
         services.AddSpawnCore(sandbox.Paths);
@@ -547,7 +551,7 @@ public sealed class AchievementAndOverlayCoreUxTests
             opt.AllowNetworkDownloads = false;
             opt.EnableGogCometAutoStart = false;
             opt.EnableCommunitySpoilerRequests = false;
-            opt.DebounceWindow = TimeSpan.FromMilliseconds(40);
+            opt.DebounceWindow = debounceWindow ?? TimeSpan.FromMilliseconds(40);
             opt.ActiveGamePollInterval = TimeSpan.FromMilliseconds(80);
             opt.EnvironmentOverrides = new AchievementEnvironmentOverrides
             {

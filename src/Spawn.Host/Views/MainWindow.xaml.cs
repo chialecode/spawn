@@ -521,12 +521,12 @@ public partial class MainWindow : Window
             var runningDetails = new List<string>(2);
             if (_viewModel.HasAnyRunningGame)
             {
-                runningDetails.Add("• 有游戏正在运行（退出后游戏本体不受影响，但会中断本次游玩时长统计与跳杯监听）");
+                runningDetails.Add("• 有游戏正在运行（游戏不受影响，但这次的游玩时长和成就提示会中断）");
             }
 
             if (_viewModel.HasAnyRunningTrainer)
             {
-                runningDetails.Add("• 有托管的外部修改器正在运行（退出 SPAWN 将立即自动终止该修改器进程树）");
+                runningDetails.Add("• 有修改器正在运行（退出 SPAWN 会同时关闭修改器）");
             }
 
             bool confirmExit = ShowNativeConfirmDialog(new ShellConfirmPrompt(

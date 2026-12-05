@@ -10,6 +10,7 @@ using Microsoft.Win32;
 using Spawn.Contracts;
 using Spawn.Core;
 using Spawn.Host.Helpers;
+using Spawn.Host.Services;
 using Spawn.Host.ViewModels.Saves;
 using Spawn.Modules.Launcher;
 
@@ -402,10 +403,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private double _guardCooldownRemainingSeconds;
 
     [ObservableProperty]
-    private string _guardRailToolTip = "安全守卫：纯净就绪";
+    private string _guardRailToolTip = "修改器可用";
 
     [ObservableProperty]
-    private string _guardStatusHeadline = "安全守卫就绪";
+    private string _guardStatusHeadline = "修改器可用";
 
     [ObservableProperty]
     private string _guardStatusDetail = "当前未检测到受反作弊保护的网游或残留保护进程，主程序与高敏组件物理隔离。";
@@ -451,8 +452,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         : "修改器管理";
 
     public string SavesRailToolTip => HasAnyCloudConflict
-        ? "存档时间机器 · 存在未处理的云端分叉冲突"
-        : (HasAnySaveWatcherActive ? "存档时间机器 · 静默监听备份中" : "存档时间机器与多分支存档");
+        ? "存档 · 有游戏在两台电脑上的进度不同"
+        : (HasAnySaveWatcherActive ? "存档 · 自动备份中" : "存档备份");
 
     public string SaveOverviewCountBadgeText => HasAnyCloudConflict
         ? "冲突"
@@ -538,7 +539,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public string TrainerOverviewRuntimeStatusText => HasAnyRunningTrainer
         ? "运行中"
-        : (IsGuardCooldownOrProtected ? "守卫锁定" : "待机就绪");
+        : (IsGuardCooldownOrProtected ? "暂不可用" : "可以使用");
 
     public string ActiveRunningTrainerGameTitle
     {
@@ -579,8 +580,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public string ActiveRunningTrainerElevationText =>
         _trainerRuntimeService.ActiveSession?.ElevationLevel == TrainerElevationLevel.Level2HighIlUac
-            ? "Level 2 UAC 管理员"
-            : "Level 1 普通权限";
+            ? "管理员权限"
+            : "普通权限";
 
     public GameLaunchButtonPhase PrimaryLaunchButtonPhase
     {
@@ -655,7 +656,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         GameLaunchButtonPhase.Stopping => "正在安全结束游戏进程…",
         GameLaunchButtonPhase.GuardCooldownLocked => string.Create(
             CultureInfo.InvariantCulture,
-            $"反作弊余温冷却中（剩余 {GuardCooldownRemainingSeconds:0.0} 秒），冷却结束后即可启动游戏"),
+            $"网游刚退出，{Math.Max(1, Math.Ceiling(GuardCooldownRemainingSeconds)):0} 秒后可以启动"),
         _ => "启动当前游戏并自动追踪游玩时长与成就进度",
     };
 
@@ -874,6 +875,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         };
         Trainer.StatusFeedbackRequested += (msg, isError) => ShowStatusBanner(msg, isError);
         Trainer.OpenTrainerSettingsRequested += OpenTrainerSandboxSettings;
+        Trainer.ConfirmPromptHandler = ConfirmAction;
         Trainer.GameRecordUpdatedRequested += async gameId =>
         {
             var refreshed = await _libraryService.GetGameByIdAsync(gameId).ConfigureAwait(true);
@@ -1328,6 +1330,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(AchievementTabHiddenLabel));
     }
 
+    /// <summary>Programmer-level detail appended to offline-achievement-patch prompts only with technical details on.</summary>
+    private static string GbeForkTechnicalNote => UiPreferences.Instance.ShowTechnicalDetails
+        ? "\n\n技术细节：替换 steam_api DLL 为 gbe_fork（Goldberg GSE），原文件备份为 .spawn_vanilla_bak 并按 SHA-256 校验还原；启用后存档可能写入 GSE Saves 目录。"
+        : string.Empty;
+
     private bool ConfirmAction(ShellConfirmPrompt prompt) =>
         ConfirmPromptHandler is null || ConfirmPromptHandler(prompt);
 
@@ -1490,7 +1497,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             await Saves.LoadForGameAsync(SelectedSaveGame).ConfigureAwait(true);
         }
 
-        ShowStatusBanner($"已刷新存档库（共 {TotalSaveSnapshotsCount} 份快照 · {TotalSaveBranchesCount} 条分支）", isError: false);
+        ShowStatusBanner($"已刷新存档（{TotalSaveSnapshotsCount} 个备份 · {TotalSaveBranchesCount} 条路线）", isError: false);
     }
 
     [RelayCommand]
@@ -1546,7 +1553,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             int conflicts = reports.Count(r => r.Relation == CloudSyncRelation.Diverged);
             ShowStatusBanner(
                 conflicts > 0
-                    ? $"全库云同步完成：{ok} 款已同步，{conflicts} 款发现分叉冲突待处理"
+                    ? $"云同步完成：{ok} 个游戏已同步，{conflicts} 个游戏两台电脑的进度不同，需要处理"
                     : (reports.Count > 0 ? $"全库云同步完成：已同步 {ok}/{reports.Count} 款游戏存档" : "尚未为任何游戏绑定云同步端点"),
                 isError: conflicts > 0);
         }
@@ -1672,7 +1679,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            ShowStatusBanner($"打开修改器沙箱目录失败：{ex.Message}", isError: true);
+            ShowStatusBanner($"打开修改器文件夹失败：{ex.Message}", isError: true);
         }
     }
 
@@ -1923,7 +1930,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             && File.Exists(droppedPaths[0])
             && IsTrainerFileExtension(Path.GetExtension(droppedPaths[0])))
         {
-            ShowStatusBanner("请先在左侧选择一款单机游戏，再将修改器文件拖入窗口导入至该游戏沙箱", isError: false);
+            ShowStatusBanner("请先在左侧选一个游戏，再把修改器文件拖进来", isError: false);
             return;
         }
 
@@ -2097,7 +2104,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             ShowStatusBanner(
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"反作弊安全守卫余温冷却中（剩余 {GuardCooldownRemainingSeconds:0.0} 秒），请稍候再启动游戏"),
+                    $"网游刚退出，{Math.Max(1, Math.Ceiling(GuardCooldownRemainingSeconds)):0} 秒后再启动游戏"),
                 isError: true);
             return;
         }
@@ -2447,14 +2454,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         if (game.IsRunning)
         {
-            ShowStatusBanner($"《{game.Title}》正在运行中，请先退出游戏后再激活离线成就补丁", isError: true);
+            ShowStatusBanner($"《{game.Title}》正在运行，请先退出游戏再安装补丁", isError: true);
             return;
         }
 
         bool confirmed = ConfirmAction(new ShellConfirmPrompt(
-            Title: $"为《{game.Title}》激活离线成就补丁？",
-            Message: $"激活后将自动备份游戏目录中的原始 steam_api DLL 文件（.spawn_vanilla_bak），并启用 Goldberg GSE 离线成就记录。\n\n注意：启用后游戏默认存档位置可能会切换至 GSE Saves 目录，建议提前确认或备份当前存档；后续随时可在菜单中无损还原原始 DLL。",
-            ConfirmLabel: "确认激活",
+            Title: $"为《{game.Title}》安装离线成就补丁？",
+            Message: $"安装后玩游戏时也能记录成就、弹出成就提示。会先备份游戏原来的文件，之后随时可以在菜单里「还原原版」。\n\n注意：安装后游戏可能改用新的存档位置，建议先备份一次存档。{GbeForkTechnicalNote}",
+            ConfirmLabel: "安装",
             CancelLabel: "取消",
             IsDanger: false));
         if (!confirmed)
@@ -2491,13 +2498,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         if (game.IsRunning)
         {
-            ShowStatusBanner($"《{game.Title}》正在运行中，请先退出游戏后再还原原始 DLL", isError: true);
+            ShowStatusBanner($"《{game.Title}》正在运行，请先退出游戏再还原原版", isError: true);
             return;
         }
 
         bool confirmed = ConfirmAction(new ShellConfirmPrompt(
-            Title: $"还原《{game.Title}》的原始 DLL？",
-            Message: $"将按 SHA-256 校验并还原原始 steam_api DLL，同时退出 Goldberg GSE 离线成就补丁模式。\n\n注意：若您在 GSE Saves 目录下产生过新进度，请确认是否需要先备份存档。",
+            Title: $"把《{game.Title}》还原为原版？",
+            Message: $"会移除离线成就补丁，把游戏文件换回原来的版本（先校验备份文件没被改过）。\n\n注意：装补丁期间的新进度可能在另一个存档位置，建议先备份存档。{GbeForkTechnicalNote}",
             ConfirmLabel: "确认还原",
             CancelLabel: "取消",
             IsDanger: false));
@@ -2516,7 +2523,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            ShowStatusBanner($"还原原始 DLL 失败：{ex.Message}", isError: true);
+            ShowStatusBanner($"还原原版失败：{ex.Message}", isError: true);
         }
         finally
         {
@@ -2573,16 +2580,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                               && string.Equals(CurrentAchievementSummary.GameId, game.GameId, StringComparison.OrdinalIgnoreCase));
 
         string gbeWarning = hasGbeFork
-            ? "\n\n⚠ 该游戏当前已激活 gbe_fork 离线成就补丁，建议先点击「还原原始 DLL」再从游戏库移除。"
+            ? "\n\n⚠ 这个游戏装了离线成就补丁，建议先点「还原原版」再移除。"
             : string.Empty;
 
         string promptBody = string.Create(
             CultureInfo.InvariantCulture,
-            $"将从 SPAWN 游戏库移除《{game.Title}》，并级联清除以下 SPAWN 管理记录：\n"
+            $"会从游戏库移除《{game.Title}》，同时删除 SPAWN 为它保存的这些记录：\n"
             + $"• 游玩时长：{game.PlaytimeSummaryText}\n"
-            + $"• 存档时间机器：{snapshotCount} 份快照 · {branchCount} 条分支\n"
-            + $"• 已绑定修改器：{boundTrainerCount} 项\n\n"
-            + $"磁盘上的游戏本体与原始存档文件将完好保留，不会被删除。{gbeWarning}");
+            + $"• 存档备份：{snapshotCount} 个备份 · {branchCount} 条路线\n"
+            + $"• 修改器：{boundTrainerCount} 项\n\n"
+            + $"游戏本身和游戏里的存档都会完好保留，不会被删除。{gbeWarning}");
 
         bool confirmed = ConfirmAction(new ShellConfirmPrompt(
             Title: $"从游戏库移除《{game.Title}》？",
@@ -2644,7 +2651,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         await LoadGameDataForSelectedAsync(refreshOnline: true).ConfigureAwait(true);
-        ShowStatusBanner($"已同步《{SelectedGame.Title}》PCGamingWiki 与本地数据路径清单", isError: false);
+        ShowStatusBanner($"已从 PCGamingWiki 更新《{SelectedGame.Title}》的数据位置", isError: false);
     }
 
     [RelayCommand]
@@ -3551,7 +3558,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         };
 
         bool sent = await _overlayIpcClient.SendToastAsync(req).ConfigureAwait(true);
-        ShowStatusBanner(sent ? $"已在弹窗中预览「{row.DisplayName}」" : "未能连接 OverlayHost 预览弹窗", isError: !sent);
+        ShowStatusBanner(sent ? $"已在弹窗中预览「{row.DisplayName}」" : "弹窗没能显示，请稍后再试", isError: !sent);
     }
 
     private async Task RefreshAchievementsCenterOverviewAsync(CancellationToken cancellationToken = default)
@@ -4040,26 +4047,26 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         GuardRailToolTip = snap.Phase switch
         {
-            AntiCheatGuardPhase.ProtectedRunning => $"安全守卫：受保护网游运行中 · 高敏模块已锁定 ({_paths.ChannelName})",
-            AntiCheatGuardPhase.ResidualGuardWatch => $"安全守卫：等待反作弊守护进程完全退出{residualSummary}",
-            AntiCheatGuardPhase.CooldownLocked => string.Create(CultureInfo.InvariantCulture, $"安全守卫：15 秒余温冷却锁定中（剩余 {snap.RemainingCooldownSeconds:0.0} 秒）"),
-            _ => $"安全守卫：纯净就绪 · 通道 {_paths.ChannelName}",
+            AntiCheatGuardPhase.ProtectedRunning => "网游运行中，修改器已停用",
+            AntiCheatGuardPhase.ResidualGuardWatch => "等待网游完全退出",
+            AntiCheatGuardPhase.CooldownLocked => string.Create(CultureInfo.InvariantCulture, $"网游刚退出，{Math.Max(1, Math.Ceiling(snap.RemainingCooldownSeconds)):0} 秒后修改器可用"),
+            _ => "修改器可用",
         };
 
         GuardStatusHeadline = snap.Phase switch
         {
-            AntiCheatGuardPhase.ProtectedRunning => "受保护网游运行中 · 已锁定",
-            AntiCheatGuardPhase.ResidualGuardWatch => "检测到反作弊守护残留",
-            AntiCheatGuardPhase.CooldownLocked => string.Create(CultureInfo.InvariantCulture, $"余温冷却锁定（剩余 {snap.RemainingCooldownSeconds:0.0} 秒）"),
-            _ => "安全守卫纯净就绪",
+            AntiCheatGuardPhase.ProtectedRunning => "网游运行中",
+            AntiCheatGuardPhase.ResidualGuardWatch => "等待网游完全退出",
+            AntiCheatGuardPhase.CooldownLocked => string.Create(CultureInfo.InvariantCulture, $"网游刚退出，稍等 {Math.Max(1, Math.Ceiling(snap.RemainingCooldownSeconds)):0} 秒"),
+            _ => "修改器可用",
         };
 
         GuardStatusDetail = snap.Phase switch
         {
-            AntiCheatGuardPhase.ProtectedRunning => "已自动清场并锁定修改器与高敏组件，确保受保护网游零干扰运行。",
-            AntiCheatGuardPhase.ResidualGuardWatch => $"正在等待反作弊守护进程完全退出{residualSummary}，随后自动进入 15 秒安全冷却期。",
-            AntiCheatGuardPhase.CooldownLocked => string.Create(CultureInfo.InvariantCulture, $"为确保反作弊环境彻底干净，将在 {snap.RemainingCooldownSeconds:0.0} 秒后解除启动与修改器锁定。"),
-            _ => "主程序不含敏感内存或钩子接口，当前未检测到受反作弊保护的网游或守护进程。",
+            AntiCheatGuardPhase.ProtectedRunning => "为保护你的账号，网游运行期间修改器等功能已自动停用。",
+            AntiCheatGuardPhase.ResidualGuardWatch => $"网游的反作弊程序还没完全退出{residualSummary}，退出 15 秒后恢复。",
+            AntiCheatGuardPhase.CooldownLocked => string.Create(CultureInfo.InvariantCulture, $"为保险起见再等一会儿，{Math.Max(1, Math.Ceiling(snap.RemainingCooldownSeconds)):0} 秒后恢复。"),
+            _ => "没有检测到正在运行的网游。",
         };
 
         Settings.RefreshAntiCheatSummary(snap);
@@ -4694,7 +4701,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         if (IsGuardCooldownOrProtected)
         {
-            ShowStatusBanner("反作弊安全守卫当前处于锁定或 15s 余温冷却中，已禁止启动修改器", isError: true);
+            ShowStatusBanner("网游正在运行或刚退出，请稍后再启动修改器", isError: true);
             return;
         }
 
@@ -4706,7 +4713,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         if (HasAnyRunningTrainer)
         {
-            ShowStatusBanner("当前已有正在运行的修改器会话，请先停止后再启动其他修改器", isError: true);
+            ShowStatusBanner("已有修改器在运行，请先停止它", isError: true);
             return;
         }
 
@@ -4796,7 +4803,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            ShowStatusBanner($"打开沙箱目录失败：{ex.Message}", isError: true);
+            ShowStatusBanner($"打开修改器文件夹失败：{ex.Message}", isError: true);
         }
     }
 
@@ -4808,19 +4815,20 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             if (report.IsValid)
             {
                 string shortHash = report.ActualSha256 is { Length: > 16 } h ? $"{h[..16]}…" : (report.ActualSha256 ?? item.ShortSha256);
+                string hashSuffix = UiPreferences.Instance.ShowTechnicalDetails ? $"（SHA-256 {shortHash}）" : string.Empty;
                 string msg = report.GameFilesChangedSinceBinding && !string.IsNullOrWhiteSpace(report.GameUpdateNotice)
-                    ? $"SHA-256 校验通过（{shortHash}）· {report.GameUpdateNotice}"
-                    : $"SHA-256 完整性校验通过：{shortHash}";
+                    ? $"文件检查通过{hashSuffix} · {report.GameUpdateNotice}"
+                    : $"文件检查通过，和导入时一样{hashSuffix}";
                 ShowStatusBanner(msg, isError: false);
             }
             else
             {
-                ShowStatusBanner(report.FailureMessage ?? "SHA-256 校验未通过，修改器文件可能缺失、变更或被杀软隔离", isError: true);
+                ShowStatusBanner(report.FailureMessage ?? "文件和导入时不一样，可能被删除、修改或被杀毒软件隔离", isError: true);
             }
         }
         catch (Exception ex)
         {
-            ShowStatusBanner($"校验 SHA-256 失败：{ex.Message}", isError: true);
+            ShowStatusBanner($"检查文件失败：{ex.Message}", isError: true);
         }
     }
 
@@ -4836,7 +4844,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         try
         {
             _openExternalUrl(url);
-            ShowStatusBanner("已在默认浏览器打开 VirusTotal 哈希查询页面（未上传任何本地文件）", isError: false);
+            ShowStatusBanner("已在浏览器打开 VirusTotal（没有上传任何文件）", isError: false);
         }
         catch (Exception ex)
         {
@@ -4856,7 +4864,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             await _trainerCatalogService.RemoveAsync(item.TrainerId).ConfigureAwait(true);
             await Trainer.ReloadCurrentGameIfMatchesAsync(item.GameId).ConfigureAwait(true);
             await RefreshTrainerHubStateAsync().ConfigureAwait(true);
-            ShowStatusBanner($"已从沙箱移除修改器「{item.TrainerDisplayName}」", isError: false);
+            ShowStatusBanner($"已移除修改器「{item.TrainerDisplayName}」", isError: false);
         }
         catch (Exception ex)
         {

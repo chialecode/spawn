@@ -61,7 +61,8 @@ public sealed class TrainerSourceDisclosureTests
                 copyToClipboard: text => copiedTexts.Add(text));
 
             await vm.LoadForGameAsync(new GameListItemViewModel(game));
-            Assert.Contains("第三方外部网站", vm.OnlineDiscoveryDisclosureTitle, StringComparison.Ordinal);
+            Assert.Contains("第三方网站", vm.OnlineDiscoveryDisclosureTitle, StringComparison.Ordinal);
+            Assert.Contains("不是 SPAWN 提供的", vm.OnlineDiscoveryDisclosureTitle, StringComparison.Ordinal);
             Assert.Contains("flingtrainer.com", vm.OnlineDiscoveryDisclosureBody, StringComparison.Ordinal);
             Assert.Contains("本地导入 · 用户手动添加", vm.UnboundProvenanceHintText, StringComparison.Ordinal);
 
@@ -227,12 +228,14 @@ public sealed class TrainerSourceDisclosureTests
             var themeMgr = new ThemeManagerService();
 
             var settingsVm = new SettingsViewModel(paths, db, keyProvider, ipcClient, guard, themeMgr);
-            Assert.Equal("修改器来源声明与外部网站边界", settingsVm.TrainerSourceProvenanceTitle);
+            Assert.Equal("修改器来源说明", settingsVm.TrainerSourceProvenanceTitle);
             Assert.Contains("https://flingtrainer.com", settingsVm.TrainerSourceProvenanceDescription, StringComparison.Ordinal);
             Assert.Contains("https://archive.flingtrainer.com", settingsVm.TrainerSourceProvenanceDescription, StringComparison.Ordinal);
             Assert.Contains("本地导入 · 用户手动添加", settingsVm.TrainerSourceProvenanceDescription, StringComparison.Ordinal);
-            Assert.Contains("SPAWN 自身不内置", settingsVm.TrainerOverviewProvenanceSummary, StringComparison.Ordinal);
-            Assert.Contains("第三方外部网站", settingsVm.TrainerOverviewProvenanceSummary, StringComparison.Ordinal);
+            Assert.Contains("不分发", settingsVm.TrainerSourceProvenanceDescription, StringComparison.Ordinal);
+            Assert.Contains("第三方网站", settingsVm.TrainerSourceProvenanceDescription, StringComparison.Ordinal);
+            Assert.Contains("SHA-256", settingsVm.TrainerSourceProvenanceTechnicalDetails, StringComparison.Ordinal);
+            Assert.Contains("TrainerWorker", settingsVm.TrainerSourceProvenanceTechnicalDetails, StringComparison.Ordinal);
         }
         finally
         {
@@ -246,6 +249,122 @@ public sealed class TrainerSourceDisclosureTests
             catch
             {
                 // Best-effort cleanup.
+            }
+        }
+    }
+
+    [Fact]
+    public async Task TrainerWorkbench_FirstSearchOrImport_AsksForSourceDisclosureOnceAndRemembersIt()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"spawn-tr-first-use-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var paths = SpawnPaths.CreateIsolated(tempDir, workspaceRootHint: tempDir);
+            paths.EnsureDirectoriesExist();
+            await using var db = new SpawnDatabase(paths);
+            await db.InitializeAsync();
+
+            var game = new GameRecord
+            {
+                GameId = "game-first-use",
+                Title = "Hollow Knight",
+                InstallDir = Path.Combine(tempDir, "HK"),
+                ExecutableRelPath = "hk.exe",
+                AntiCheatTier = AntiCheatTier.Tier0,
+            };
+            await db.UpsertGameAsync(game);
+
+            using var guard = new AntiCheatGuardService(
+                residualProcessProbe: static () => [],
+                highRiskEnvironmentProbe: static () => new HighRiskEnvironmentReport([], []));
+            var catalog = new ProvenanceTestCatalogService();
+
+            using var vm = new TrainerWorkbenchViewModel(
+                paths,
+                db,
+                catalog,
+                new ProvenanceTestRuntimeService(),
+                new ProvenanceTestSnapshotService(),
+                new ProvenanceTestSafetyGate(),
+                guard,
+                new ProvenanceTestLibraryService(db),
+                new ProvenanceTestLaunchService(),
+                openExternalUrl: static _ => { },
+                copyToClipboard: static _ => { });
+
+            var prompts = new List<ShellConfirmPrompt>();
+            bool accept = false;
+            vm.ConfirmPromptHandler = prompt =>
+            {
+                prompts.Add(prompt);
+                return accept;
+            };
+
+            await vm.LoadForGameAsync(new GameListItemViewModel(game));
+
+            // 1. Declining the one-time disclosure cancels the online search, the local import (also the drag-drop path)
+            //    and the replace import; nothing is remembered.
+            await vm.MatchTrainersCommand.ExecuteAsync(null);
+            await vm.ImportLocalTrainerPathAsync(Path.Combine(tempDir, "trainer.exe"));
+            await vm.ImportReplaceTrainerPathAsync(Path.Combine(tempDir, "trainer-v2.exe"));
+            Assert.Equal(0, catalog.MatchCallCount);
+            Assert.Equal(0, catalog.ImportLocalCallCount);
+            Assert.Equal(3, prompts.Count);
+            Assert.Equal(TrainerSourceProvenance.FirstUseDisclosureTitle, prompts[0].Title);
+            Assert.Contains("不分发", prompts[0].Message, StringComparison.Ordinal);
+            Assert.Contains("flingtrainer.com", prompts[0].Message, StringComparison.Ordinal);
+            Assert.Null(await db.GetSettingAsync(TrainerWorkbenchViewModel.SettingKeySourceDisclosureAcknowledged));
+
+            // 2. Accepting once runs the search and persists the acknowledgement.
+            accept = true;
+            await vm.MatchTrainersCommand.ExecuteAsync(null);
+            Assert.Equal(1, catalog.MatchCallCount);
+            Assert.Equal(4, prompts.Count);
+            Assert.Equal("true", await db.GetSettingAsync(TrainerWorkbenchViewModel.SettingKeySourceDisclosureAcknowledged));
+
+            // 3. Later searches in this session do not ask again.
+            await vm.MatchTrainersCommand.ExecuteAsync(null);
+            Assert.Equal(2, catalog.MatchCallCount);
+            Assert.Equal(4, prompts.Count);
+
+            // 4. A fresh workbench (next app start) reads the remembered acknowledgement and never prompts.
+            var freshPrompts = new List<ShellConfirmPrompt>();
+            using var fresh = new TrainerWorkbenchViewModel(
+                paths,
+                db,
+                catalog,
+                new ProvenanceTestRuntimeService(),
+                new ProvenanceTestSnapshotService(),
+                new ProvenanceTestSafetyGate(),
+                guard,
+                new ProvenanceTestLibraryService(db),
+                new ProvenanceTestLaunchService(),
+                openExternalUrl: static _ => { },
+                copyToClipboard: static _ => { });
+            fresh.ConfirmPromptHandler = prompt =>
+            {
+                freshPrompts.Add(prompt);
+                return false;
+            };
+            await fresh.LoadForGameAsync(new GameListItemViewModel(game));
+            await fresh.MatchTrainersCommand.ExecuteAsync(null);
+            Assert.Equal(3, catalog.MatchCallCount);
+            Assert.Empty(freshPrompts);
+        }
+        finally
+        {
+            try
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, recursive: true);
+                }
+            }
+            catch
+            {
+                // Best-effort temp cleanup.
             }
         }
     }
@@ -267,7 +386,12 @@ public sealed class TrainerSourceDisclosureTests
         Assert.Contains("CopyActiveTrainerSourceUrlCommand", mainWindowXaml, StringComparison.Ordinal);
         Assert.Contains("OpenSourcePageCommand", mainWindowXaml, StringComparison.Ordinal);
         Assert.Contains("CopySourcePageUrlCommand", mainWindowXaml, StringComparison.Ordinal);
-        Assert.Contains("Settings.TrainerOverviewProvenanceSummary", mainWindowXaml, StringComparison.Ordinal);
+        // D-37: the long disclosure is confirmed once before first use, so the overview no longer repeats it;
+        // Settings keeps the full text behind "查看" with programmer-level details only in technical mode.
+        Assert.DoesNotContain("TrainerOverviewProvenanceSummary", mainWindowXaml, StringComparison.Ordinal);
+        Assert.Contains("TrainerSourceNoteToggle", mainWindowXaml, StringComparison.Ordinal);
+        Assert.Matches(@"TrainerSourceProvenanceTechnicalDetails\}""\s+helpers:TechnicalDetail\.Only=""True""", mainWindowXaml);
+        Assert.Contains("Trainer.ConfirmPromptHandler = ConfirmAction;", File.ReadAllText(Path.Combine(repoRoot, "src", "Spawn.Host", "ViewModels", "MainWindowViewModel.cs"), Encoding.UTF8), StringComparison.Ordinal);
         Assert.Contains("Settings.TrainerOverviewEmptyStateDescription", mainWindowXaml, StringComparison.Ordinal);
         Assert.Contains("TrainerSourceProvenanceTitle", mainWindowXaml, StringComparison.Ordinal);
         Assert.Contains("TrainerSourceProvenanceDescription", mainWindowXaml, StringComparison.Ordinal);
@@ -318,10 +442,19 @@ public sealed class TrainerSourceDisclosureTests
     {
         private readonly Dictionary<string, List<TrainerCatalogRecord>> _byGame = new(StringComparer.OrdinalIgnoreCase);
 
+        public int MatchCallCount { get; private set; }
+        public int ImportLocalCallCount { get; private set; }
+
         public void SetSingleBoundTrainer(string gameId, TrainerCatalogRecord record) =>
             _byGame[gameId] = [record];
 
-        public Task<TrainerMatchResult> MatchAsync(string gameId, string? userSearchOverride = null, CancellationToken ct = default) =>
+        public Task<TrainerMatchResult> MatchAsync(string gameId, string? userSearchOverride = null, CancellationToken ct = default)
+        {
+            MatchCallCount++;
+            return MatchCoreAsync(gameId, userSearchOverride);
+        }
+
+        private static Task<TrainerMatchResult> MatchCoreAsync(string gameId, string? userSearchOverride) =>
             Task.FromResult(new TrainerMatchResult
             {
                 GameId = gameId,
@@ -384,6 +517,7 @@ public sealed class TrainerSourceDisclosureTests
 
         public Task<TrainerImportResult> ImportLocalAsync(string gameId, string userSelectedPath, CancellationToken ct = default)
         {
+            ImportLocalCallCount++;
             var record = new TrainerCatalogRecord
             {
                 TrainerId = $"tr-loc-{gameId}",

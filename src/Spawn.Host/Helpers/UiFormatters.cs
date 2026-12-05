@@ -14,6 +14,61 @@ public static class UiFormatters
         return string.Create(CultureInfo.InvariantCulture, $"{hours:D2}:{minutes:D2}:{seconds:D2}");
     }
 
+    /// <summary>Player-facing playtime: "不到 1 分钟" / "25 分钟" / "1.5 小时" / "12 小时".</summary>
+    public static string FormatPlaytimeShort(long totalSeconds)
+    {
+        long clamped = Math.Max(0, totalSeconds);
+        if (clamped < 60)
+        {
+            return "不到 1 分钟";
+        }
+
+        if (clamped < 3600)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{clamped / 60} 分钟");
+        }
+
+        double hours = clamped / 3600.0;
+        return hours < 10
+            ? string.Create(CultureInfo.InvariantCulture, $"{Math.Floor(hours * 10) / 10:0.#} 小时")
+            : string.Create(CultureInfo.InvariantCulture, $"{Math.Floor(hours):0} 小时");
+    }
+
+    /// <summary>Player-facing relative time: "刚刚" / "5 分钟前" / "3 小时前" / "昨天" / "4 天前" / "2026-10-01".</summary>
+    public static string FormatRelativeTime(DateTimeOffset timestampUtc) =>
+        FormatRelativeTime(timestampUtc, DateTimeOffset.Now);
+
+    public static string FormatRelativeTime(DateTimeOffset timestampUtc, DateTimeOffset now)
+    {
+        DateTimeOffset local = timestampUtc.ToLocalTime();
+        DateTimeOffset localNow = now.ToLocalTime();
+        TimeSpan elapsed = localNow - local;
+        if (elapsed < TimeSpan.FromMinutes(1))
+        {
+            return "刚刚";
+        }
+
+        if (elapsed < TimeSpan.FromHours(1))
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{(int)elapsed.TotalMinutes} 分钟前");
+        }
+
+        int dayGap = (localNow.Date - local.Date).Days;
+        if (dayGap == 0)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{(int)elapsed.TotalHours} 小时前");
+        }
+
+        if (dayGap == 1)
+        {
+            return "昨天";
+        }
+
+        return dayGap < 30
+            ? string.Create(CultureInfo.InvariantCulture, $"{dayGap} 天前")
+            : local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    }
+
     public static string FormatByteSize(long bytes)
     {
         if (bytes <= 0)
@@ -67,13 +122,28 @@ public static class UiFormatters
         _ => "独立单机",
     };
 
+    /// <summary>
+    /// Player-facing anti-cheat badge. Single-player titles show nothing (normal state is not labelled).
+    /// Tier 1/3 are always locked; Tier 2 may still have an offline single-player mode the trainer page can confirm,
+    /// so its library badge stays neutral. The tier code lives in <see cref="FormatAntiCheatTierTechnicalLabel"/>.
+    /// </summary>
     public static string FormatAntiCheatTierBadge(AntiCheatTier tier) => tier switch
     {
-        AntiCheatTier.Tier0 => "Tier 0 纯净单机",
-        AntiCheatTier.Tier1 => "Tier 1 弱保护",
-        AntiCheatTier.Tier2 => "Tier 2 反作弊保护",
-        AntiCheatTier.Tier3 => "Tier 3 内核级保护",
-        _ => "Tier 0 纯净单机",
+        AntiCheatTier.Tier1 or AntiCheatTier.Tier3 => ProtectedOnlineGameBadge,
+        AntiCheatTier.Tier2 => "有反作弊 · 修改器受限",
+        _ => string.Empty,
+    };
+
+    /// <summary>Label for games where trainers are definitely off (also used by the trainer sidebar).</summary>
+    public const string ProtectedOnlineGameBadge = "网游 · 不能用修改器";
+
+    /// <summary>Technical-details label for the anti-cheat tier (shown as tooltip / with technical details on).</summary>
+    public static string FormatAntiCheatTierTechnicalLabel(AntiCheatTier tier) => tier switch
+    {
+        AntiCheatTier.Tier1 => "AntiCheatTier 1：联网验证的单机或抽卡客户端，修改器锁定",
+        AntiCheatTier.Tier2 => "AntiCheatTier 2：用户态 / 轻内核反作弊（EAC、BattlEye、VAC），启动前清场 + 15 秒冷却",
+        AntiCheatTier.Tier3 => "AntiCheatTier 3：内核级反作弊（ACE、Vanguard、Ricochet），严格锁定 + 守护进程退出确认 + 15 秒冷却",
+        _ => "AntiCheatTier 0：纯离线单机，全部功能可用",
     };
 
     public static string FormatAntiCheatTierHexColor(AntiCheatTier tier) => tier switch
@@ -112,16 +182,16 @@ public static class UiFormatters
 
     public static string FormatTrainerAuthenticodeLabel(TrainerAuthenticodeStatus status) => status switch
     {
-        TrainerAuthenticodeStatus.ValidSigned => "已数字签名",
-        TrainerAuthenticodeStatus.InvalidOrUntrustedSignature => "签名无效/不受信任",
-        TrainerAuthenticodeStatus.Unsigned => "无数字签名（外部修改器常态）",
+        TrainerAuthenticodeStatus.ValidSigned => "有数字签名",
+        TrainerAuthenticodeStatus.InvalidOrUntrustedSignature => "签名无效",
+        TrainerAuthenticodeStatus.Unsigned => "无数字签名（修改器通常如此）",
         _ => "未检测",
     };
 
     public static string FormatTrainerElevationLevel(TrainerElevationLevel? level) => level switch
     {
-        TrainerElevationLevel.Level1MediumIl => "普通权限 (Level 1)",
-        TrainerElevationLevel.Level2HighIlUac => "管理员权限 (Level 2 UAC)",
+        TrainerElevationLevel.Level1MediumIl => "普通权限",
+        TrainerElevationLevel.Level2HighIlUac => "管理员权限",
         _ => "默认权限",
     };
 
@@ -130,20 +200,20 @@ public static class UiFormatters
         TrainerTitleSource.AcfName => "Steam 清单名称",
         TrainerTitleSource.SteamAppDetails => "Steam 商店英文名",
         TrainerTitleSource.GogInfo => "GOG 游戏信息",
-        TrainerTitleSource.Cleaner => "目录清洗名",
-        TrainerTitleSource.User => "手动指定检索词",
+        TrainerTitleSource.Cleaner => "按文件夹名识别",
+        TrainerTitleSource.User => "手动填写的搜索词",
         _ => "自动解析",
     };
 
     public static string FormatPreTrainerSnapshotSkipReason(PreTrainerSnapshotSkipReason reason) => reason switch
     {
         PreTrainerSnapshotSkipReason.DisabledBySettings => "已在设置中关闭自动备份",
-        PreTrainerSnapshotSkipReason.NoSaveLocationsFound => "未发现可备份的存档路径",
-        PreTrainerSnapshotSkipReason.SizeThresholdExceeded => "存档体积超过备份上限",
-        PreTrainerSnapshotSkipReason.FileLockedSharingViolation => "存档文件被游戏占用",
-        PreTrainerSnapshotSkipReason.ConcurrentModificationDetected => "备份期间检测到存档写入变化",
-        PreTrainerSnapshotSkipReason.SafetyFenceBlocked => "存档路径未通过安全边界校验",
-        PreTrainerSnapshotSkipReason.Timeout => "创建快照超时",
+        PreTrainerSnapshotSkipReason.NoSaveLocationsFound => "没找到存档位置",
+        PreTrainerSnapshotSkipReason.SizeThresholdExceeded => "存档太大，超过备份上限",
+        PreTrainerSnapshotSkipReason.FileLockedSharingViolation => "存档正被游戏占用",
+        PreTrainerSnapshotSkipReason.ConcurrentModificationDetected => "备份时游戏正在写存档",
+        PreTrainerSnapshotSkipReason.SafetyFenceBlocked => "为安全起见已跳过这个存档位置",
+        PreTrainerSnapshotSkipReason.Timeout => "备份超时",
         _ => string.Empty,
     };
 
@@ -162,7 +232,7 @@ public static class UiFormatters
 
         if (string.Equals(trimmed, nameof(SaveSnapshotSkipReason.UnchangedFromHead), StringComparison.OrdinalIgnoreCase))
         {
-            return "存档与当前最新快照一致";
+            return "存档和最近一次备份一样";
         }
 
         return trimmed;
@@ -185,24 +255,24 @@ public static class UiFormatters
 
     public static string FormatAntiCheatGuardPhase(AntiCheatGuardPhase phase) => phase switch
     {
-        AntiCheatGuardPhase.IdleSafe => "安全空闲",
-        AntiCheatGuardPhase.ProtectedRunning => "受保护游戏运行中",
-        AntiCheatGuardPhase.ResidualGuardWatch => "等待反作弊残影退出",
-        AntiCheatGuardPhase.CooldownLocked => "15 秒余温冷却锁定",
-        _ => "安全锁定",
+        AntiCheatGuardPhase.IdleSafe => "可以使用",
+        AntiCheatGuardPhase.ProtectedRunning => "网游运行中",
+        AntiCheatGuardPhase.ResidualGuardWatch => "等待网游完全退出",
+        AntiCheatGuardPhase.CooldownLocked => "网游刚退出，稍等 15 秒",
+        _ => "暂不可用",
     };
 
     public static string FormatTrainerImportFailureKind(TrainerImportFailureKind kind) => kind switch
     {
-        TrainerImportFailureKind.NetworkError => "网络请求失败",
-        TrainerImportFailureKind.ChallengeOrHtmlFallback => "外部站点触发人机验证",
-        TrainerImportFailureKind.InvalidMagicOrFormat => "文件格式或魔数校验失败",
-        TrainerImportFailureKind.ZipSlipRejected => "检测到不安全路径或符号链接",
-        TrainerImportFailureKind.SizeLimitExceeded => "文件体积超过安全上限",
-        TrainerImportFailureKind.AntivirusQuarantined => "文件被杀毒软件拦截或隔离",
-        TrainerImportFailureKind.SmartAppControlBlocked => "受 Smart App Control 策略拦截",
-        TrainerImportFailureKind.MultipleExecutablesSelectionRequired => "需手动选择主修改器程序",
-        TrainerImportFailureKind.IntegrityHashMismatch => "文件 SHA-256 校验不一致",
+        TrainerImportFailureKind.NetworkError => "网络连接失败",
+        TrainerImportFailureKind.ChallengeOrHtmlFallback => "网站要求人工验证",
+        TrainerImportFailureKind.InvalidMagicOrFormat => "文件格式不对",
+        TrainerImportFailureKind.ZipSlipRejected => "压缩包里有不安全的路径",
+        TrainerImportFailureKind.SizeLimitExceeded => "文件太大",
+        TrainerImportFailureKind.AntivirusQuarantined => "被杀毒软件拦截",
+        TrainerImportFailureKind.SmartAppControlBlocked => "被 Windows 智能应用控制拦截",
+        TrainerImportFailureKind.MultipleExecutablesSelectionRequired => "请选择要用的修改器程序",
+        TrainerImportFailureKind.IntegrityHashMismatch => "文件和上次不一样",
         TrainerImportFailureKind.UnsupportedArchiveFormat => "不支持的压缩包格式",
         TrainerImportFailureKind.Cancelled => "操作已取消",
         _ => "导入未完成",
@@ -210,20 +280,20 @@ public static class UiFormatters
 
     public static string FormatDefenderStatusBadge(DefenderExclusionStatus status) => status switch
     {
-        DefenderExclusionStatus.AlreadyExcluded => "已排除 · 就绪",
-        DefenderExclusionStatus.AddedAndVerified => "已添加并回读验证",
-        DefenderExclusionStatus.TamperProtectionBlocked => "篡改保护拦截（需手动添加）",
-        DefenderExclusionStatus.ThirdPartyAntivirusPassiveMode => "第三方杀软接管（被动模式）",
-        DefenderExclusionStatus.SmartAppControlNotice => "Smart App Control 强制模式",
-        DefenderExclusionStatus.UacCancelledByUser => "已取消 UAC",
-        DefenderExclusionStatus.VerificationReadbackFailed => "回读核验未通过",
-        DefenderExclusionStatus.Failed => "校验未通过",
-        _ => "未配置或待检测",
+        DefenderExclusionStatus.AlreadyExcluded => "已在白名单",
+        DefenderExclusionStatus.AddedAndVerified => "已加入白名单",
+        DefenderExclusionStatus.TamperProtectionBlocked => "被篡改防护拦截，需手动添加",
+        DefenderExclusionStatus.ThirdPartyAntivirusPassiveMode => "正在用其他杀毒软件",
+        DefenderExclusionStatus.SmartAppControlNotice => "智能应用控制已开启",
+        DefenderExclusionStatus.UacCancelledByUser => "已取消管理员确认",
+        DefenderExclusionStatus.VerificationReadbackFailed => "没能确认是否加入",
+        DefenderExclusionStatus.Failed => "加入失败",
+        _ => "未加入",
     };
 
     public static string FormatOverlayThemeLabel(OverlayThemeKind theme) => theme switch
     {
-        OverlayThemeKind.Ps5Trophy => "PS5 奖杯（100% 自动白金连发）",
+        OverlayThemeKind.Ps5Trophy => "PS5 奖杯（全成就时追加白金）",
         OverlayThemeKind.XboxRare => "Xbox 稀有紫钻",
         _ => "Steam 经典",
     };
@@ -241,24 +311,24 @@ public static class UiFormatters
 
     public static string FormatOverlaySoundPresetLabel(OverlaySoundPreset preset) => preset switch
     {
-        OverlaySoundPreset.ThemeSynthesized => "主题合成和弦音效",
-        OverlaySoundPreset.CustomWav => "自定义 WAV 音频文件",
+        OverlaySoundPreset.ThemeSynthesized => "主题配套音效",
+        OverlaySoundPreset.CustomWav => "自定义音效（WAV）",
         _ => "Steam 原版同款音效（推荐）",
     };
 
     public static string FormatSaveTriggerLabel(SaveSnapshotTriggerKind trigger) => trigger switch
     {
         SaveSnapshotTriggerKind.Manual => "手动备份",
-        SaveSnapshotTriggerKind.ManualPin => "手动固定",
-        SaveSnapshotTriggerKind.AutoQuiescent => "静默热备",
-        SaveSnapshotTriggerKind.PostExit => "退出自动",
-        SaveSnapshotTriggerKind.PreRollbackSafety => "回滚安全点",
-        SaveSnapshotTriggerKind.PreBranchSwitchSafety => "切分支安全点",
-        SaveSnapshotTriggerKind.PreTrainerImport => "修改器前导入",
-        SaveSnapshotTriggerKind.CloudPull => "云端拉取",
-        SaveSnapshotTriggerKind.CloudDivergenceBackup => "分叉保留备份",
-        SaveSnapshotTriggerKind.BranchFork => "分支起点",
-        _ => "存档快照",
+        SaveSnapshotTriggerKind.ManualPin => "手动备份（固定）",
+        SaveSnapshotTriggerKind.AutoQuiescent => "游玩中备份",
+        SaveSnapshotTriggerKind.PostExit => "退出后备份",
+        SaveSnapshotTriggerKind.PreRollbackSafety => "恢复前自动备份",
+        SaveSnapshotTriggerKind.PreBranchSwitchSafety => "换路线前自动备份",
+        SaveSnapshotTriggerKind.PreTrainerImport => "开修改器前备份",
+        SaveSnapshotTriggerKind.CloudPull => "从云端下载",
+        SaveSnapshotTriggerKind.CloudDivergenceBackup => "同步冲突时保留的备份",
+        SaveSnapshotTriggerKind.BranchFork => "新路线起点",
+        _ => "备份",
     };
 
     public static string FormatSaveFileCategoryTag(SaveFileCategory category) => category switch
@@ -271,36 +341,36 @@ public static class UiFormatters
 
     public static string FormatCloudProviderLabel(CloudSyncProviderType provider) => provider switch
     {
-        CloudSyncProviderType.LocalFolder => "本地同步目录 / 网盘",
+        CloudSyncProviderType.LocalFolder => "文件夹 / 网盘同步文件夹",
         CloudSyncProviderType.WebDav => "WebDAV 服务器",
         CloudSyncProviderType.S3 => "S3 / R2 对象存储",
-        _ => "本地同步目录",
+        _ => "文件夹",
     };
 
     public static string FormatCloudSyncRelationLabel(CloudSyncRelation relation) => relation switch
     {
-        CloudSyncRelation.NotConfigured => "未配置云端端点",
+        CloudSyncRelation.NotConfigured => "还没设置云同步",
         CloudSyncRelation.UpToDate => "已与云端同步",
-        CloudSyncRelation.FastForwardPush => "本机领先 · 可推送至云端",
-        CloudSyncRelation.FastForwardPull => "云端有新进度 · 可拉取",
-        CloudSyncRelation.Diverged => "发现双端分叉冲突",
-        CloudSyncRelation.Error => "云同步异常",
+        CloudSyncRelation.FastForwardPush => "这台电脑的进度更新 · 待上传",
+        CloudSyncRelation.FastForwardPull => "云端有新进度 · 待下载",
+        CloudSyncRelation.Diverged => "两台电脑的进度不同",
+        CloudSyncRelation.Error => "云同步出错",
         _ => "未知状态",
     };
 
     public static string FormatSaveWatcherStatusLabel(SaveWatcherStatusKind status) => status switch
     {
-        SaveWatcherStatusKind.Watching => "实时监听中",
-        SaveWatcherStatusKind.Debouncing => "检测到写入 · 静默防撕裂等待中",
-        SaveWatcherStatusKind.Capturing => "正在增量备份快照…",
-        SaveWatcherStatusKind.Error => "监听异常",
-        _ => "待机未监听",
+        SaveWatcherStatusKind.Watching => "自动备份中",
+        SaveWatcherStatusKind.Debouncing => "游戏正在存档，稍后备份",
+        SaveWatcherStatusKind.Capturing => "正在备份…",
+        SaveWatcherStatusKind.Error => "自动备份出错",
+        _ => "未开启自动备份",
     };
 
     public static string FormatDeduplicationPercent(double ratio)
     {
         double pct = Math.Clamp(ratio, 0.0, 1.0) * 100.0;
-        return string.Create(CultureInfo.InvariantCulture, $"去重节省 {pct:0.0}%");
+        return string.Create(CultureInfo.InvariantCulture, $"节省 {pct:0}% 空间");
     }
 
     public static string FormatByteDelta(long deltaBytes)

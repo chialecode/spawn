@@ -70,9 +70,13 @@ public sealed partial class GameListItemViewModel : ObservableObject
     public string PlatformFullLabel => UiFormatters.FormatPlatformFullLabel(Record.PlatformSource);
     public AntiCheatTier AntiCheatTier => Record.AntiCheatTier;
     public string AntiCheatBadgeText => UiFormatters.FormatAntiCheatTierBadge(Record.AntiCheatTier);
+    public string AntiCheatTechnicalText => UiFormatters.FormatAntiCheatTierTechnicalLabel(Record.AntiCheatTier);
     public string AntiCheatBadgeHexColor => UiFormatters.FormatAntiCheatTierHexColor(Record.AntiCheatTier);
     public bool HasVerifiedOfflineBypassBadge => Record.AntiCheatTier == AntiCheatTier.Tier2 && Record.VerifiedOfflineBypass;
-    public string VerifiedOfflineBypassBadgeText => HasVerifiedOfflineBypassBadge ? "离线无 AC 就绪" : string.Empty;
+
+    /// <summary>Single-player titles carry no badge; a confirmed offline mode replaces the "no trainers" badge.</summary>
+    public bool HasAntiCheatBadge => Record.AntiCheatTier != AntiCheatTier.Tier0 && !HasVerifiedOfflineBypassBadge;
+    public string VerifiedOfflineBypassBadgeText => HasVerifiedOfflineBypassBadge ? "离线模式 · 可用修改器" : string.Empty;
 
     /// <summary>
     /// True when <see cref="CoverImage"/> comes from a dedicated poster/cover/hero asset (safe for UniformToFill poster card rendering).
@@ -109,10 +113,10 @@ public sealed partial class GameListItemViewModel : ObservableObject
     public string LiveActivityStateText => LiveActivityState switch
     {
         PlaySessionActivityState.Launching => "正在启动",
-        PlaySessionActivityState.ShellBreakingWatch => "等待游戏主进程",
-        PlaySessionActivityState.Active => "有效游玩中",
-        PlaySessionActivityState.Background => "后台切出",
-        PlaySessionActivityState.Afk => "挂机静默",
+        PlaySessionActivityState.ShellBreakingWatch => "等待游戏窗口",
+        PlaySessionActivityState.Active => "游玩中",
+        PlaySessionActivityState.Background => "在后台",
+        PlaySessionActivityState.Afk => "挂机中",
         PlaySessionActivityState.Stopping => "正在退出",
         _ => string.Empty,
     };
@@ -185,6 +189,20 @@ public sealed partial class GameListItemViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Player-facing achievement status: empty when recording works (normal state is not labelled),
+    /// otherwise one plain sentence. <see cref="EffectiveChannelStatusText"/> keeps the channel detail for technical mode.
+    /// </summary>
+    public string ChannelPlayerStatusText => ChannelDotState switch
+    {
+        AchievementChannelDotState.PendingGbeFork => "需要安装离线成就补丁",
+        // Ready needs no label; "no channel" is normal for games without achievements and has no player action,
+        // so it only shows in technical mode via EffectiveChannelStatusText.
+        _ => string.Empty,
+    };
+
+    public bool HasChannelPlayerStatus => !string.IsNullOrEmpty(ChannelPlayerStatusText);
+
     public AchievementChannelDotState ChannelDotState => ResolveChannelDotState(Record.AchievementCaptureMode);
     public bool IsChannelReady => ChannelDotState == AchievementChannelDotState.Ready;
     public bool IsChannelPendingPatch => ChannelDotState == AchievementChannelDotState.PendingGbeFork;
@@ -215,13 +233,23 @@ public sealed partial class GameListItemViewModel : ObservableObject
         {
             if (!HasEverPlayed)
             {
-                return "尚未游玩";
+                return "还没玩过";
             }
 
             long active = Record.TotalActiveSec + (ActiveSession?.SessionActiveSec ?? 0);
+            return $"已玩 {UiFormatters.FormatPlaytimeShort(active)}";
+        }
+    }
+
+    /// <summary>Three-state playtime breakdown (tooltip / technical details).</summary>
+    public string PlaytimeBreakdownText
+    {
+        get
+        {
+            long active = Record.TotalActiveSec + (ActiveSession?.SessionActiveSec ?? 0);
             long bg = Record.TotalBackgroundSec + (ActiveSession?.SessionBackgroundSec ?? 0);
             long afk = Record.TotalAfkSec + (ActiveSession?.SessionAfkSec ?? 0);
-            return $"有效游玩 {UiFormatters.FormatDurationHms(active)}  ·  后台 {UiFormatters.FormatDurationHms(bg)}  ·  挂机 {UiFormatters.FormatDurationHms(afk)}";
+            return $"游玩 {UiFormatters.FormatDurationHms(active)}  ·  后台 {UiFormatters.FormatDurationHms(bg)}  ·  挂机 {UiFormatters.FormatDurationHms(afk)}";
         }
     }
 
@@ -235,8 +263,8 @@ public sealed partial class GameListItemViewModel : ObservableObject
             }
 
             return Record.LastPlayedUtc.HasValue
-                ? $"上次游玩 {Record.LastPlayedUtc.Value.ToLocalTime():yyyy-MM-dd HH:mm}"
-                : "尚未游玩";
+                ? $"上次游玩 {UiFormatters.FormatRelativeTime(Record.LastPlayedUtc.Value)}"
+                : string.Empty;
         }
     }
 
@@ -337,6 +365,8 @@ public sealed partial class GameListItemViewModel : ObservableObject
         if (statusChanged)
         {
             OnPropertyChanged(nameof(EffectiveChannelStatusText));
+            OnPropertyChanged(nameof(ChannelPlayerStatusText));
+            OnPropertyChanged(nameof(HasChannelPlayerStatus));
         }
     }
 
@@ -349,6 +379,7 @@ public sealed partial class GameListItemViewModel : ObservableObject
         OnPropertyChanged(nameof(LiveSessionBadgeText));
         OnPropertyChanged(nameof(HasEverPlayed));
         OnPropertyChanged(nameof(PlaytimeSummaryText));
+        OnPropertyChanged(nameof(PlaytimeBreakdownText));
         OnPropertyChanged(nameof(LastPlayedSummaryText));
     }
 
@@ -557,6 +588,8 @@ public sealed partial class GameListItemViewModel : ObservableObject
         OnPropertyChanged(nameof(AntiCheatBadgeText));
         OnPropertyChanged(nameof(AntiCheatBadgeHexColor));
         OnPropertyChanged(nameof(HasVerifiedOfflineBypassBadge));
+        OnPropertyChanged(nameof(HasAntiCheatBadge));
+        OnPropertyChanged(nameof(AntiCheatTechnicalText));
         OnPropertyChanged(nameof(VerifiedOfflineBypassBadgeText));
         OnPropertyChanged(nameof(HasPosterCover));
         OnPropertyChanged(nameof(HasFallbackIcon));
@@ -571,12 +604,15 @@ public sealed partial class GameListItemViewModel : ObservableObject
         OnPropertyChanged(nameof(HasEverPlayed));
         OnPropertyChanged(nameof(SidebarRightTag));
         OnPropertyChanged(nameof(EffectiveChannelStatusText));
+        OnPropertyChanged(nameof(ChannelPlayerStatusText));
+        OnPropertyChanged(nameof(HasChannelPlayerStatus));
         OnPropertyChanged(nameof(ChannelDotState));
         OnPropertyChanged(nameof(IsChannelReady));
         OnPropertyChanged(nameof(IsChannelPendingPatch));
         OnPropertyChanged(nameof(IsChannelNone));
         OnPropertyChanged(nameof(ChannelDotHexColor));
         OnPropertyChanged(nameof(PlaytimeSummaryText));
+        OnPropertyChanged(nameof(PlaytimeBreakdownText));
         OnPropertyChanged(nameof(LastPlayedSummaryText));
     }
 }

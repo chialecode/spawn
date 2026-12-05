@@ -20,8 +20,8 @@ public sealed class TrainerWorkbenchUxTests
     [Fact]
     public void UiFormatters_AllTrainerAndAntiCheatEnums_ReturnLocalizedChineseWithoutRawEnumNames()
     {
-        Assert.Equal("普通权限 (Level 1)", UiFormatters.FormatTrainerElevationLevel(TrainerElevationLevel.Level1MediumIl));
-        Assert.Equal("管理员权限 (Level 2 UAC)", UiFormatters.FormatTrainerElevationLevel(TrainerElevationLevel.Level2HighIlUac));
+        Assert.Equal("普通权限", UiFormatters.FormatTrainerElevationLevel(TrainerElevationLevel.Level1MediumIl));
+        Assert.Equal("管理员权限", UiFormatters.FormatTrainerElevationLevel(TrainerElevationLevel.Level2HighIlUac));
 
         foreach (TrainerTitleSource src in Enum.GetValues<TrainerTitleSource>())
         {
@@ -67,9 +67,9 @@ public sealed class TrainerWorkbenchUxTests
             isGameRunning: false,
             onRestore: _ => Task.CompletedTask);
 
-        Assert.Contains("存档体积超过备份上限", skippedRow.StatusText, StringComparison.Ordinal);
+        Assert.Contains("存档太大，超过备份上限", skippedRow.StatusText, StringComparison.Ordinal);
         Assert.DoesNotContain("SizeThresholdExceeded", skippedRow.StatusText, StringComparison.Ordinal);
-        Assert.Equal("未写入文件", skippedRow.MetricsText);
+        Assert.Equal("没有文件", skippedRow.MetricsText);
         Assert.DoesNotContain("SizeThresholdExceeded", skippedRow.MetricsText, StringComparison.Ordinal);
     }
 
@@ -202,7 +202,7 @@ public sealed class TrainerWorkbenchUxTests
         Assert.True(vm.IsRollbackConfirmOpen);
         Assert.Same(snapItem, vm.PendingRollbackSnapshot);
         Assert.Equal(0, env.Snapshots.RestoreCalls);
-        Assert.Contains("一键回滚", feedbacks.Last().Msg, StringComparison.Ordinal);
+        Assert.Contains("「恢复」", feedbacks.Last().Msg, StringComparison.Ordinal);
 
         // Second click on same row's RestoreCommand completes confirmation rollback!
         await snapItem.RestoreCommand.ExecuteAsync(null);
@@ -384,7 +384,7 @@ public sealed class TrainerWorkbenchUxTests
         Assert.Equal(2, vm.PreTrainerSnapshots.Count);
         Assert.Equal("tm-pretrainer-1", vm.PreTrainerSnapshots[0].SnapshotId);
         Assert.True(vm.PreTrainerSnapshots[0].IsTimeMachineSnapshot);
-        Assert.Contains("时光机", vm.PreTrainerSnapshots[0].TriggerBadgeText, StringComparison.Ordinal);
+        Assert.Contains("存档备份", vm.PreTrainerSnapshots[0].TriggerBadgeText, StringComparison.Ordinal);
         Assert.Equal("legacy-only-1", vm.PreTrainerSnapshots[1].SnapshotId);
         Assert.False(vm.PreTrainerSnapshots[1].IsTimeMachineSnapshot);
 
@@ -496,7 +496,7 @@ public sealed class TrainerWorkbenchUxTests
             RemainingCooldownSeconds: 12.5,
             ActiveProtectedGameId: null,
             DetectedResidualProcesses: []));
-        Assert.Contains("余温冷却中", vm.GuardLockBannerText, StringComparison.Ordinal);
+        Assert.Contains("网游刚退出", vm.GuardLockBannerText, StringComparison.Ordinal);
 
         // P0-4b: Hybrid Tier 2 game configured with start_protected_game.exe shows AC launcher warning.
         env.SafetyGate.NextSnapshotFactory = g => new TrainerGameSafetySnapshot
@@ -525,7 +525,7 @@ public sealed class TrainerWorkbenchUxTests
         Assert.True(vm.ShowHybridOfflinePanel);
         Assert.True(vm.IsHybridExecutableAntiCheatLauncher);
         Assert.Contains("start_protected_game.exe", vm.HybridAntiCheatLauncherWarningText, StringComparison.Ordinal);
-        Assert.Contains("离线无 AC 主程序", vm.HybridAntiCheatLauncherWarningText, StringComparison.Ordinal);
+        Assert.Contains("离线模式的主程序", vm.HybridAntiCheatLauncherWarningText, StringComparison.Ordinal);
 
         // P0-2: Offline Tier 2 conservative block exposes RetrySafetyVerificationCommand.
         env.SafetyGate.NextSnapshotFactory = g => new TrainerGameSafetySnapshot
@@ -547,7 +547,10 @@ public sealed class TrainerWorkbenchUxTests
         Assert.True(vm.ShowProtectedFenceCard);
         Assert.True(vm.IsOfflineSinglePlayerVerificationPending);
         Assert.True(vm.CanRetryOfflineVerification);
-        Assert.Contains("离线核验保守拦截", vm.ProtectedFenceTitleText, StringComparison.Ordinal);
+        Assert.Contains("暂时无法确认这个游戏有没有单人模式", vm.ProtectedFenceTitleText, StringComparison.Ordinal);
+        // Player text tells the next step; the gate's own reason stays available for technical details.
+        Assert.Contains("重新检查", vm.ProtectedFenceDescriptionText, StringComparison.Ordinal);
+        Assert.Equal("当前处于离线状态，无法联网核验单人模式资格，请联网后点击重试。", vm.ProtectedFenceTechnicalText);
 
         // P1-3: Candidate without loaded attachments defaults primary action to loading details (not blind download) & triggers browser fallback card on challenge!
         var tier0 = new GameRecord

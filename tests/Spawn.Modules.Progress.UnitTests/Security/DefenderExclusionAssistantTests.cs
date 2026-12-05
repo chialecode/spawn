@@ -63,7 +63,7 @@ public sealed class DefenderExclusionAssistantTests
         // Custom pure-ASCII sandbox validator must reject non-ASCII paths and game directories.
         string nonAscii = Path.Combine(harness.RootDir, "修改器沙箱");
         Assert.False(DefenderExclusionAssistant.TryValidateCustomAsciiSandboxRoot(nonAscii, harness.Paths, [gameDir], out _, out string? nonAsciiReason));
-        Assert.Contains("ASCII", nonAsciiReason, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("英文", nonAsciiReason, StringComparison.Ordinal);
 
         Assert.False(DefenderExclusionAssistant.TryValidateCustomAsciiSandboxRoot(gameDir, harness.Paths, [gameDir], out _, out _));
 
@@ -339,7 +339,7 @@ public sealed class DefenderExclusionAssistantTests
 
         Assert.False(succeeded);
         Assert.Equal(0, movedCount);
-        Assert.Contains("空目录", message, StringComparison.Ordinal);
+        Assert.Contains("必须是空的", message, StringComparison.Ordinal);
         Assert.True(File.Exists(trainerFile));
         Assert.Equal("personal", await File.ReadAllTextAsync(personalFile));
         Assert.False(Directory.Exists(Path.Combine(userDir, "game-01")));

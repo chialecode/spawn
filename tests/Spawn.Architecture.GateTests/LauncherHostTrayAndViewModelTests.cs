@@ -89,8 +89,8 @@ public sealed class LauncherHostTrayAndViewModelTests
             Assert.True(posterVm.HasPosterCover);
             Assert.False(posterVm.HasFallbackIcon);
             Assert.False(posterVm.HasEverPlayed);
-            Assert.Equal("尚未游玩", posterVm.PlaytimeSummaryText);
-            Assert.Equal("尚未游玩", posterVm.LastPlayedSummaryText);
+            Assert.Equal("还没玩过", posterVm.PlaytimeSummaryText);
+            Assert.Equal(string.Empty, posterVm.LastPlayedSummaryText);
             Assert.Equal(AchievementChannelDotState.Ready, posterVm.ChannelDotState);
             Assert.True(posterVm.IsChannelReady);
             Assert.False(posterVm.IsChannelPendingPatch);
@@ -135,8 +135,8 @@ public sealed class LauncherHostTrayAndViewModelTests
                 StartedUtc = started,
             });
             Assert.True(posterVm.IsRunning);
-            Assert.Equal("等待游戏主进程", posterVm.LiveActivityStateText);
-            Assert.Equal("等待游戏主进程", posterVm.LastPlayedSummaryText);
+            Assert.Equal("等待游戏窗口", posterVm.LiveActivityStateText);
+            Assert.Equal("等待游戏窗口", posterVm.LastPlayedSummaryText);
 
             posterVm.UpdateSession(new ActiveGameSession
             {
@@ -150,20 +150,23 @@ public sealed class LauncherHostTrayAndViewModelTests
                 SessionBackgroundSec = 10,
                 SessionAfkSec = 5,
             });
-            Assert.Equal("有效游玩中", posterVm.LiveActivityStateText);
+            Assert.Equal("游玩中", posterVm.LiveActivityStateText);
             Assert.Equal(80, posterVm.CurrentSessionTotalSec);
             Assert.Equal("本次 00:01:20", posterVm.CurrentSessionDurationText);
-            Assert.Equal("有效游玩中 · 本次 00:01:20", posterVm.LiveSessionBadgeText);
-            Assert.Equal("有效游玩中 · 本次 00:01:20", posterVm.LastPlayedSummaryText);
-            Assert.Contains("有效游玩 00:01:05", posterVm.PlaytimeSummaryText, StringComparison.Ordinal);
+            Assert.Equal("游玩中 · 本次 00:01:20", posterVm.LiveSessionBadgeText);
+            Assert.Equal("游玩中 · 本次 00:01:20", posterVm.LastPlayedSummaryText);
+            Assert.Equal("已玩 1 分钟", posterVm.PlaytimeSummaryText);
+            Assert.Contains("游玩 00:01:05", posterVm.PlaytimeBreakdownText, StringComparison.Ordinal);
+            Assert.Contains("后台 00:00:10", posterVm.PlaytimeBreakdownText, StringComparison.Ordinal);
+            Assert.Contains("挂机 00:00:05", posterVm.PlaytimeBreakdownText, StringComparison.Ordinal);
 
             posterVm.UpdateSession(posterVm.ActiveSession! with { State = PlaySessionActivityState.Background });
-            Assert.Equal("后台切出", posterVm.LiveActivityStateText);
-            Assert.Contains("后台切出", posterVm.LastPlayedSummaryText, StringComparison.Ordinal);
+            Assert.Equal("在后台", posterVm.LiveActivityStateText);
+            Assert.Contains("在后台", posterVm.LastPlayedSummaryText, StringComparison.Ordinal);
 
             posterVm.UpdateSession(posterVm.ActiveSession! with { State = PlaySessionActivityState.Afk });
-            Assert.Equal("挂机静默", posterVm.LiveActivityStateText);
-            Assert.Contains("挂机静默", posterVm.LastPlayedSummaryText, StringComparison.Ordinal);
+            Assert.Equal("挂机中", posterVm.LiveActivityStateText);
+            Assert.Contains("挂机中", posterVm.LastPlayedSummaryText, StringComparison.Ordinal);
         }
         finally
         {
@@ -449,9 +452,9 @@ public sealed class LauncherHostTrayAndViewModelTests
             RecentGames = [new TrayRecentGameEntry("game-celeste", "Celeste")],
         });
 
-        Assert.Contains("反作弊冷却中 (12s)", releaseTray.CurrentTooltip, StringComparison.Ordinal);
+        Assert.Contains("网游刚退出，稍等 12 秒", releaseTray.CurrentTooltip, StringComparison.Ordinal);
         var cooldownMenu = releaseTray.BuildContextMenuItems();
-        Assert.Contains(cooldownMenu, m => m.IsDisabled && m.Text.Contains("反作弊冷却中", StringComparison.Ordinal));
+        Assert.Contains(cooldownMenu, m => m.IsDisabled && m.Text.Contains("网游刚退出", StringComparison.Ordinal));
         Assert.DoesNotContain(cooldownMenu, m => m.CommandId >= TrayIconService.CmdQuickLaunchBase);
     }
 

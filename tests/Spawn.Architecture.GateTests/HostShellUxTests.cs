@@ -61,11 +61,11 @@ public sealed class HostShellUxTests
 
         Assert.NotNull(capturedPrompt);
         Assert.True(capturedPrompt!.IsDanger);
-        Assert.Contains("5 份快照", capturedPrompt.Message, StringComparison.Ordinal);
-        Assert.Contains("2 条分支", capturedPrompt.Message, StringComparison.Ordinal);
+        Assert.Contains("5 个备份", capturedPrompt.Message, StringComparison.Ordinal);
+        Assert.Contains("2 条路线", capturedPrompt.Message, StringComparison.Ordinal);
         Assert.Contains("1 项", capturedPrompt.Message, StringComparison.Ordinal);
         Assert.Contains("完好保留", capturedPrompt.Message, StringComparison.Ordinal);
-        Assert.Contains("gbe_fork", capturedPrompt.Message, StringComparison.Ordinal);
+        Assert.Contains("离线成就补丁", capturedPrompt.Message, StringComparison.Ordinal);
         Assert.Single(env.MainVm.AllGames);
 
         env.MainVm.ConfirmPromptHandler = _ => true;
@@ -189,7 +189,7 @@ public sealed class HostShellUxTests
         Assert.Equal(GameLaunchButtonPhase.GuardCooldownLocked, env.MainVm.PrimaryLaunchButtonPhase);
         Assert.False(env.MainVm.IsPrimaryLaunchButtonEnabled);
         Assert.Contains("12s", env.MainVm.PrimaryLaunchButtonText, StringComparison.Ordinal);
-        Assert.Contains("11.4", env.MainVm.PrimaryLaunchButtonToolTip, StringComparison.Ordinal);
+        Assert.Contains("12 秒", env.MainVm.PrimaryLaunchButtonToolTip, StringComparison.Ordinal);
         Assert.True(env.SettingsVm.IsAntiCheatGuardWarning);
 
         // Return to idle -> launch transitions cleanly.
@@ -279,8 +279,9 @@ public sealed class HostShellUxTests
 
         await env.MainVm.ActivateGbeForkPatchCommand.ExecuteAsync(null);
         Assert.NotNull(activatePrompt);
-        Assert.Contains("GSE Saves", activatePrompt!.Message, StringComparison.Ordinal);
-        Assert.Contains(".spawn_vanilla_bak", activatePrompt.Message, StringComparison.Ordinal);
+        Assert.Contains("存档位置", activatePrompt!.Message, StringComparison.Ordinal);
+        Assert.Contains("备份", activatePrompt.Message, StringComparison.Ordinal);
+        Assert.Contains("还原原版", activatePrompt.Message, StringComparison.Ordinal);
         Assert.Equal(0, env.Achievements.ActivateGbeCallCount);
 
         env.MainVm.ConfirmPromptHandler = _ => true;

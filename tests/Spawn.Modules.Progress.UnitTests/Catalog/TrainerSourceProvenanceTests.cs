@@ -137,10 +137,12 @@ public sealed class TrainerSourceProvenanceTests
             TrainerSourceProvenance.OnlineDiscoveryDisclosureTitle,
             TrainerSourceProvenance.OnlineDiscoveryDisclosureBody,
             TrainerSourceProvenance.UnboundProvenanceHintText,
-            TrainerSourceProvenance.OverviewProvenanceSummaryText,
             TrainerSourceProvenance.OverviewEmptyStateDescriptionText,
             TrainerSourceProvenance.SettingsProvenanceTitle,
             TrainerSourceProvenance.SettingsProvenanceDescription,
+            TrainerSourceProvenance.SettingsProvenanceTechnicalDetails,
+            TrainerSourceProvenance.FirstUseDisclosureTitle,
+            TrainerSourceProvenance.FirstUseDisclosureMessage,
         ];
 
         foreach (string copy in allStaticCopies)
@@ -150,10 +152,22 @@ public sealed class TrainerSourceProvenanceTests
             Assert.DoesNotContain("官方源", copy, StringComparison.Ordinal);
         }
 
+        // Player-language description still names the external sites and the local-import label.
         Assert.Contains("flingtrainer.com", TrainerSourceProvenance.SettingsProvenanceDescription, StringComparison.Ordinal);
         Assert.Contains("archive.flingtrainer.com", TrainerSourceProvenance.SettingsProvenanceDescription, StringComparison.Ordinal);
         Assert.Contains("本地导入 · 用户手动添加", TrainerSourceProvenance.SettingsProvenanceDescription, StringComparison.Ordinal);
-        Assert.Contains("SHA-256", TrainerSourceProvenance.SettingsProvenanceDescription, StringComparison.Ordinal);
-        Assert.Contains("TrainerWorker", TrainerSourceProvenance.SettingsProvenanceDescription, StringComparison.Ordinal);
+        Assert.Contains("不分发", TrainerSourceProvenance.SettingsProvenanceDescription, StringComparison.Ordinal);
+
+        // Programmer-level guarantees live in the technical-details text (D-37 two-layer language).
+        Assert.Contains("SHA-256", TrainerSourceProvenance.SettingsProvenanceTechnicalDetails, StringComparison.Ordinal);
+        Assert.Contains("TrainerWorker", TrainerSourceProvenance.SettingsProvenanceTechnicalDetails, StringComparison.Ordinal);
+        Assert.Contains("KILL_ON_JOB_CLOSE", TrainerSourceProvenance.SettingsProvenanceTechnicalDetails, StringComparison.Ordinal);
+
+        // The one-time confirmation must state the essentials in plain words.
+        Assert.Contains("不分发", TrainerSourceProvenance.FirstUseDisclosureMessage, StringComparison.Ordinal);
+        Assert.Contains("flingtrainer.com", TrainerSourceProvenance.FirstUseDisclosureMessage, StringComparison.Ordinal);
+        Assert.Contains("只在你点击时", TrainerSourceProvenance.FirstUseDisclosureMessage, StringComparison.Ordinal);
+        Assert.Contains("本地导入", TrainerSourceProvenance.FirstUseDisclosureMessage, StringComparison.Ordinal);
+        Assert.Contains("网游", TrainerSourceProvenance.FirstUseDisclosureMessage, StringComparison.Ordinal);
     }
 }

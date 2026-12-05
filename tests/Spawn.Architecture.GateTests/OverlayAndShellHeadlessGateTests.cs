@@ -1474,12 +1474,17 @@ public sealed class OverlayAndShellHeadlessGateTests
             Assert.Equal(TrainerRuntimeState.Unbound, vm.RuntimeState);
             Assert.Equal("匹配修改器", vm.PrimaryActionButtonText);
             Assert.True(vm.ShowUnboundSecondaryImportButton);
+            // #84: one primary button; secondary actions live in ⋯, and the search-term strip only shows before a trainer is bound.
+            Assert.True(vm.ShowMoreMenuButton);
+            Assert.True(vm.ShowSearchOverrideStrip);
 
             await vm.ImportLocalTrainerPathAsync(Path.Combine(tempDir, "fake_trainer.exe"));
             Assert.Equal(TrainerRuntimeState.Ready, vm.RuntimeState);
             Assert.True(vm.HasBoundTrainer);
             Assert.Equal("启动修改器", vm.PrimaryActionButtonText);
             Assert.True(vm.ShowReadyMoreMenuButton);
+            Assert.True(vm.ShowMoreMenuButton);
+            Assert.False(vm.ShowSearchOverrideStrip);
             Assert.Single(vm.Hotkeys);
 
             // VirusTotal hash link opens ONLY on explicit click and contains exact SHA-256 URL (never uploads file)
@@ -1579,6 +1584,7 @@ public sealed class OverlayAndShellHeadlessGateTests
             Assert.True(vm.IsProtectedOnlineGameBlocked);
             Assert.True(vm.ShowProtectedFenceCard);
             Assert.False(vm.ShowTrainerWorkspaceControls);
+            Assert.False(vm.ShowMoreMenuButton);
             Assert.False(vm.IsPrimaryActionButtonEnabled);
         }
         finally

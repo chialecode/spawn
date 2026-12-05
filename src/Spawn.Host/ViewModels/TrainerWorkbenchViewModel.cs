@@ -361,6 +361,12 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
     public bool CanModifyBoundTrainer => HasBoundTrainer && !IsRunningForCurrentGame && !IsBusy;
     public bool ShowRunningWindowToggleButton => ShowTrainerWorkspaceControls && IsRunningForCurrentGame;
 
+    /// <summary>Header keeps one primary button (#84); every other action lives in the ⋯ menu, available in all states.</summary>
+    public bool ShowMoreMenuButton => ShowTrainerWorkspaceControls;
+
+    /// <summary>The English search-term strip only matters before a trainer is installed.</summary>
+    public bool ShowSearchOverrideStrip => ShowUnboundSecondaryImportButton;
+
     public string OriginalWindowToggleButtonText => IsOriginalWindowVisible ? "隐藏原窗口" : "显示原窗口";
 
     public bool CanLaunchOrRunTrainer =>
@@ -2628,6 +2634,8 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         OnPropertyChanged(nameof(ShowReadyMoreMenuButton));
         OnPropertyChanged(nameof(CanModifyBoundTrainer));
         OnPropertyChanged(nameof(ShowRunningWindowToggleButton));
+        OnPropertyChanged(nameof(ShowMoreMenuButton));
+        OnPropertyChanged(nameof(ShowSearchOverrideStrip));
         OnPropertyChanged(nameof(OriginalWindowToggleButtonText));
         OnPropertyChanged(nameof(CanLaunchOrRunTrainer));
         OnPropertyChanged(nameof(IsPrimaryActionButtonEnabled));

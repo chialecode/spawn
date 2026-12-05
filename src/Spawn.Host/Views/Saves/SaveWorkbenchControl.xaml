@@ -305,7 +305,8 @@
                                     BorderBrush="{DynamicResource DividerBrush}"
                                     BorderThickness="1"
                                     Padding="6,1"
-                                    Margin="0,0,6,4">
+                                    Margin="0,0,6,4"
+                                    Visibility="{Binding HasMultipleBranches, Converter={StaticResource BoolToVis}}">
                                 <TextBlock Text="{Binding SelectedNode.BranchDisplayName}"
                                            FontSize="{StaticResource FontSizeCaption}"
                                            FontWeight="SemiBold"
@@ -328,9 +329,16 @@
                                        Margin="0,0,6,4" />
                         </WrapPanel>
 
+                        <TextBlock Text="{Binding SelectedNode.MetaLineText}"
+                                   helpers:TechnicalDetail.PlayerOnly="True"
+                                   FontFamily="{StaticResource SpawnMonoFont}"
+                                   FontSize="{StaticResource FontSizeMeta}"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"
+                                   Margin="0,3,0,0" />
                         <TextBlock FontFamily="{StaticResource SpawnMonoFont}"
                                    FontSize="{StaticResource FontSizeMeta}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
+                                   helpers:TechnicalDetail.Only="True"
                                    Margin="0,3,0,0">
                             <Run Text="{Binding SelectedNode.TimestampFullText, Mode=OneWay}" />
                             <Run Text=" · 游玩 " />
@@ -362,7 +370,7 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Inspector Action Strip (Single Primary CTA + Fork Secondary + ⋯ Popup via PlacementTarget.Tag) -->
+                <!-- Inspector Action Strip (Single Primary CTA + ⋯ Popup via PlacementTarget.Tag; fork lives in ⋯ since #84) -->
                 <Border Grid.Row="1"
                         BorderBrush="{DynamicResource DividerBrush}"
                         BorderThickness="0,0,0,1"
@@ -377,15 +385,6 @@
                                 ToolTip="{Binding RollbackButtonToolTip}"
                                 Command="{Binding RequestRollbackSelectedCommand}"
                                 IsEnabled="{Binding CanRollbackSelected}" />
-
-                        <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
-                                Height="32"
-                                Padding="12,0"
-                                FontSize="{StaticResource FontSizeCaption}"
-                                Margin="0,0,6,4"
-                                Content="从这里开新路线"
-                                Command="{Binding OpenForkPopoverFromSelectedCommand}"
-                                IsEnabled="{Binding CanForkFromSelected}" />
 
                         <Grid Margin="0,0,0,4" VerticalAlignment="Center">
                             <ToggleButton x:Name="NodeInspectorMoreToggle"
@@ -417,6 +416,12 @@
                                         <DropShadowEffect BlurRadius="16" ShadowDepth="4" Opacity="0.16" Color="#000000" />
                                     </Border.Effect>
                                     <StackPanel>
+                                        <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
+                                                Content="从这里开新路线…"
+                                                ToolTip="从这个备份分出一条新路线，原来的进度不受影响"
+                                                Click="OnAnyPopupMenuItemClick"
+                                                Command="{Binding OpenForkPopoverFromSelectedCommand}"
+                                                IsEnabled="{Binding CanForkFromSelected}" />
                                         <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
                                                 Content="{Binding SelectedNodePinActionText}"
                                                 Click="OnAnyPopupMenuItemClick"
@@ -560,8 +565,9 @@
                     </Border>
                 </StackPanel>
 
-                <!-- Inspector Sub-Tabs: 文件清单 | 变更对比 -->
+                <!-- Inspector Sub-Tabs: 文件清单 | 变更对比 (technical details only, #84) -->
                 <Border Grid.Row="3"
+                        helpers:TechnicalDetail.Only="True"
                         BorderBrush="{DynamicResource DividerBrush}"
                         BorderThickness="0,0,0,1"
                         Padding="14,0">
@@ -582,8 +588,8 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Inspector Viewport: Files List OR Diff List -->
-                <Grid Grid.Row="4">
+                <!-- Inspector Viewport: Files List OR Diff List (technical details only, #84) -->
+                <Grid Grid.Row="4" helpers:TechnicalDetail.Only="True">
                     <!-- Tab A: Files -->
                     <ListBox ItemsSource="{Binding SelectedNodeFiles}"
                              Background="Transparent"
@@ -843,7 +849,7 @@
                 BorderThickness="0,0,0,1"
                 Padding="0,10,0,10">
             <DockPanel LastChildFill="False">
-                <!-- Left: Active Branch Selector + New Branch + Branch ⋯ -->
+                <!-- Left: Active Branch Selector + Branch ⋯ (only when the game has more than one route) -->
                 <WrapPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
                     <Border Height="34"
                             CornerRadius="8"
@@ -851,7 +857,8 @@
                             BorderBrush="{DynamicResource ControlBorderBrush}"
                             BorderThickness="1"
                             Padding="8,0,4,0"
-                            Margin="0,2,8,2">
+                            Margin="0,2,8,2"
+                            Visibility="{Binding HasMultipleBranches, Converter={StaticResource BoolToVis}}">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Ellipse Width="9"
                                      Height="9"
@@ -875,17 +882,11 @@
                         </StackPanel>
                     </Border>
 
-                    <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
-                            Height="34"
-                            Padding="12,0"
-                            FontSize="{StaticResource FontSizeCaption}"
-                            Margin="0,2,6,2"
-                            Content="新路线"
-                            Command="{Binding OpenForkPopoverFromSelectedCommand}"
-                            IsEnabled="{Binding CanCreateSnapshot}" />
-
-                    <!-- Branch Management ⋯ Popup (PlacementTarget.Tag bridged!) -->
-                    <Grid Margin="0,2,10,2" VerticalAlignment="Center">
+                    <!-- Branch Management ⋯ Popup (PlacementTarget.Tag bridged!). With a single route the
+                         selector and this menu are hidden (#84); a new route starts from a backup's ⋯ menu. -->
+                    <Grid Margin="0,2,10,2"
+                          VerticalAlignment="Center"
+                          Visibility="{Binding HasMultipleBranches, Converter={StaticResource BoolToVis}}">
                         <ToggleButton x:Name="BranchMoreToggle"
                                       Style="{StaticResource SaveMorePopupToggleStyle}"
                                       Tag="{Binding}"
@@ -1082,15 +1083,19 @@
                 Padding="0,8">
             <StackPanel>
                 <DockPanel LastChildFill="False">
-                    <!-- Left: Filter Chips + IME-Guarded Search -->
-                    <WrapPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- Left: Filter Chips + IME-Guarded Search (nothing to filter before the first backup) -->
+                    <WrapPanel DockPanel.Dock="Left"
+                               Orientation="Horizontal"
+                               VerticalAlignment="Center"
+                               Visibility="{Binding HasSnapshots, Converter={StaticResource BoolToVis}}">
                         <RadioButton Style="{StaticResource SaveFilterChipRadioStyle}"
                                      GroupName="SaveTreeFilterChips"
-                                     Content="全部路线"
+                                     Content="{Binding AllSnapshotsFilterLabel}"
                                      IsChecked="{Binding TreeFilterMode, Converter={StaticResource EqToBool}, ConverterParameter={x:Static controls:SaveTreeFilterMode.All}}" />
                         <RadioButton Style="{StaticResource SaveFilterChipRadioStyle}"
                                      GroupName="SaveTreeFilterChips"
                                      Content="当前路线"
+                                     Visibility="{Binding HasMultipleBranches, Converter={StaticResource BoolToVis}}"
                                      IsChecked="{Binding TreeFilterMode, Converter={StaticResource EqToBool}, ConverterParameter={x:Static controls:SaveTreeFilterMode.CurrentBranch}}" />
                         <RadioButton Style="{StaticResource SaveFilterChipRadioStyle}"
                                      GroupName="SaveTreeFilterChips"
@@ -1143,7 +1148,7 @@
                         </Border>
                     </WrapPanel>
 
-                    <!-- Right: Auto-Backup Toggles & Paths/Cloud Drawer Toggles -->
+                    <!-- Right: Auto-Backup Toggles & Cloud chip (save locations: the link below and the toolbar ⋯) -->
                     <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                         <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
                                   Content="退出后备份"
@@ -1157,14 +1162,6 @@
                                   FontSize="{StaticResource FontSizeCaption}"
                                   Margin="0,2,10,2"
                                   IsChecked="{Binding AutoWatchEnabled, Mode=TwoWay}" />
-                        <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
-                                Height="28"
-                                Padding="10,0"
-                                FontSize="{StaticResource FontSizeCaption}"
-                                Margin="0,2,6,2"
-                                Content="存档位置"
-                                ToolTip="查看或添加这个游戏的存档位置"
-                                Command="{Binding TogglePathsDrawerCommand}" />
                         <Button Height="28"
                                 Padding="11,0"
                                 FontSize="{StaticResource FontSizeCaption}"
@@ -2202,8 +2199,16 @@
                                                    VerticalAlignment="Center" />
                                     </StackPanel>
 
-                                    <!-- Line 2: Tabular Mono Timestamp, Size, File Count, Playtime, Short Hash -->
+                                    <!-- Line 2: time + playtime; technical details add size and file count -->
                                     <TextBlock Text="{Binding MetaLineText}"
+                                               helpers:TechnicalDetail.PlayerOnly="True"
+                                               FontFamily="{StaticResource SpawnMonoFont}"
+                                               FontSize="{StaticResource FontSizeMeta}"
+                                               Foreground="{DynamicResource MutedTextBrush}"
+                                               TextTrimming="CharacterEllipsis"
+                                               Margin="0,3,0,0" />
+                                    <TextBlock Text="{Binding MetaLineTechnicalText}"
+                                               helpers:TechnicalDetail.Only="True"
                                                FontFamily="{StaticResource SpawnMonoFont}"
                                                FontSize="{StaticResource FontSizeMeta}"
                                                Foreground="{DynamicResource MutedTextBrush}"

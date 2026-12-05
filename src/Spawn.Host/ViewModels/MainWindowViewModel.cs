@@ -322,6 +322,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private bool _hasAnyCloudConflict;
 
+    /// <summary>Saves overview first line (#84): answers "are my saves safe?" in one sentence.</summary>
+    [ObservableProperty]
+    private string _saveSafetyHeadlineText = string.Empty;
+
+    [ObservableProperty]
+    private string _saveSafetyDetailText = string.Empty;
+
+    /// <summary>True when at least one game has never been backed up.</summary>
+    [ObservableProperty]
+    private bool _isSaveSafetyWarning;
+
+    /// <summary>Cloud sync is configured for at least one game; the overview only offers "立即同步全部" then.</summary>
+    [ObservableProperty]
+    private bool _hasAnyCloudSyncEndpoint;
+
     [ObservableProperty]
     private bool _isSyncingAllCloudSaves;
 
@@ -471,7 +486,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             ? "成就中心"
             : $"成就 · {SelectedAchievementsGame.Title}",
         PrimaryNavSection.Saves => IsSaveOverviewSelected || SelectedSaveGame is null
-            ? "存档时间机器"
+            ? "存档总览"
             : $"存档 · {SelectedSaveGame.Title}",
         PrimaryNavSection.Trainers => IsTrainerOverviewSelected || SelectedTrainerGame is null
             ? "修改器管理"
@@ -1861,7 +1876,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         if (dirs.Count == 0)
         {
             OpenLibrarySettings();
-            ShowStatusBanner("尚未配置游戏库扫描目录，请在「设置 → 常规与游戏库」添加目录", isError: false);
+            ShowStatusBanner("还没有添加游戏文件夹，请在「设置 → 常规与游戏库」添加", isError: false);
             return;
         }
 
@@ -4206,6 +4221,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             ? UiFormatters.FormatDeduplicationPercent(vaultStats.DeduplicationRatio)
             : string.Empty;
         HasAnyCloudConflict = overviews.Any(o => o.HasCloudConflict);
+        HasAnyCloudSyncEndpoint = overviews.Any(o => o.HasCloudEndpoint);
+        UpdateSaveSafetySummary(orderedManaged);
         HasAnySaveWatcherActive = _saveWatcherService is not null
             && _saveWatcherService.GetAllStatuses().Any(s => s.Status is SaveWatcherStatusKind.Watching or SaveWatcherStatusKind.Debouncing or SaveWatcherStatusKind.Capturing);
 
@@ -4213,6 +4230,46 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SaveOverviewCountBadgeText));
         OnPropertyChanged(nameof(SavesRailToolTip));
         OnPropertyChanged(nameof(CanSyncAllCloudSaves));
+    }
+
+    private void UpdateSaveSafetySummary(List<ManagedSaveGameOverviewItemViewModel> games)
+    {
+        (SaveSafetyHeadlineText, SaveSafetyDetailText, IsSaveSafetyWarning) = BuildSaveSafetySummary(
+            games.Count,
+            games.Count(g => g.SnapshotCount == 0),
+            games.Select(g => g.Overview.LastSnapshotAtUtc).Where(t => t.HasValue).Select(t => t!.Value).DefaultIfEmpty().Max(),
+            HasAnyCloudSyncEndpoint,
+            DateTimeOffset.Now);
+    }
+
+    /// <summary>
+    /// Player-language answer to "are my saves safe?" for the saves overview header (#84). Pure so it can be unit tested.
+    /// </summary>
+    public static (string Headline, string Detail, bool IsWarning) BuildSaveSafetySummary(
+        int gameCount,
+        int gamesWithoutBackup,
+        DateTimeOffset latestBackupUtc,
+        bool hasCloudSync,
+        DateTimeOffset now)
+    {
+        if (gameCount <= 0)
+        {
+            return (string.Empty, string.Empty, false);
+        }
+
+        string where = hasCloudSync ? "已开启云同步" : "备份只保存在这台电脑上";
+        if (gamesWithoutBackup >= gameCount)
+        {
+            string headline = gameCount == 1 ? "这个游戏还没有备份" : $"{gameCount} 个游戏都还没有备份";
+            return (headline, "在下方点「立即备份」，或在「存档设置」里打开自动备份", true);
+        }
+
+        string latest = latestBackupUtc == default
+            ? string.Empty
+            : $"最近一次备份：{UiFormatters.FormatRelativeTime(latestBackupUtc, now)} · ";
+        return gamesWithoutBackup > 0
+            ? ($"有 {gamesWithoutBackup} 个游戏还没有备份", latest + where, true)
+            : (gameCount == 1 ? "存档已备份" : $"全部 {gameCount} 个游戏的存档都已备份", latest + where, false);
     }
 
     private void RebuildFilteredSaveSidebarGames()

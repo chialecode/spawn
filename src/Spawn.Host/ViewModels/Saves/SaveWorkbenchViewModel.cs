@@ -82,6 +82,13 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
 
     public ObservableCollection<SaveBranchItemViewModel> Branches { get; } = [];
     public ObservableCollection<SaveBranchItemViewModel> BackgroundDeletableBranches { get; } = [];
+
+    /// <summary>
+    /// 只有一条路线时（大多数玩家），工作台隐藏路线选择、路线标签和「全部路线 / 当前路线」筛选（#84）。
+    /// </summary>
+    public bool HasMultipleBranches => Branches.Count > 1;
+
+    public string AllSnapshotsFilterLabel => HasMultipleBranches ? "全部路线" : "全部备份";
     public ObservableCollection<SaveSnapshotRowViewModel> GraphRows { get; } = [];
     public ObservableCollection<SaveFileEntryViewModel> SelectedNodeFiles { get; } = [];
     public ObservableCollection<SaveDiffEntryViewModel> SelectedNodeDiffItems { get; } = [];
@@ -376,9 +383,13 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
 
     public string TreeMetricsSummaryText => TotalSnapshotCount == 0
         ? "还没有备份 · 点「立即备份」先备份一次"
-        : string.Create(
-            CultureInfo.InvariantCulture,
-            $"{TotalBranchCount} 条路线 · {TotalSnapshotCount} 个备份 · 占用 {UiFormatters.FormatByteSize(TotalDeduplicatedBytes)}");
+        : TotalBranchCount > 1
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $"{TotalBranchCount} 条路线 · {TotalSnapshotCount} 个备份 · 占用 {UiFormatters.FormatByteSize(TotalDeduplicatedBytes)}")
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"{TotalSnapshotCount} 个备份 · 占用 {UiFormatters.FormatByteSize(TotalDeduplicatedBytes)}");
 
     /// <summary>技术细节：原始大小、去重后占用与去重率（D-37）。</summary>
     public string TreeMetricsTechnicalText => TotalSnapshotCount == 0
@@ -504,6 +515,12 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         _pickCustomFile = pickCustomFile ?? BrowseForCustomSaveFile;
 
         SyncColorOptionSelections();
+
+        Branches.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasMultipleBranches));
+            OnPropertyChanged(nameof(AllSnapshotsFilterLabel));
+        };
 
         if (_watcherService is not null)
         {
@@ -2181,12 +2198,13 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         }
 
         string? activeBranchName = ActiveBranch?.Name ?? _rawGraph?.ActiveBranchName;
+        bool showBranchNames = HasMultipleBranches;
 
         GraphRows.Clear();
         SaveSnapshotRowViewModel? toSelect = null;
         foreach (SaveGraphRowLayout row in layout.Rows)
         {
-            var rowVm = new SaveSnapshotRowViewModel(row, activeBranchName, colorByBranchName);
+            var rowVm = new SaveSnapshotRowViewModel(row, activeBranchName, colorByBranchName, showBranchNames);
             GraphRows.Add(rowVm);
 
             if (!string.IsNullOrWhiteSpace(preferredSnapshotId)

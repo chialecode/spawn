@@ -9,6 +9,7 @@ using Spawn.Contracts;
 using Spawn.Core;
 using Spawn.Host;
 using Spawn.Host.Controls;
+using Spawn.Host.Helpers;
 using Spawn.Host.Services;
 using Spawn.Host.ViewModels;
 using Spawn.Host.ViewModels.Saves;
@@ -59,6 +60,9 @@ public sealed class SaveWorkbenchUiTests
         Assert.Equal(4, vm.TotalBranchCount);
         Assert.Equal(7, vm.TotalSnapshotCount);
         Assert.Equal("main", vm.ActiveBranchNameText);
+        Assert.True(vm.HasMultipleBranches);
+        Assert.Equal("全部路线", vm.AllSnapshotsFilterLabel);
+        Assert.Contains(vm.GraphRows, r => r.HasBranchTipPills);
         Assert.NotNull(vm.SelectedNode);
         Assert.True(vm.SelectedNode!.IsHead);
         Assert.True(vm.HasSelectedNodeFiles);
@@ -148,6 +152,39 @@ public sealed class SaveWorkbenchUiTests
         Assert.True(vm.ShowCompactInspectorOverlay);
         vm.CloseCompactInspectorCommand.Execute(null);
         Assert.False(vm.ShowCompactInspectorOverlay);
+    }
+
+    [Fact]
+    public async Task SaveWorkbenchViewModel_SingleRoute_HidesRouteChromeAndKeepsSizesForTechnicalDetails()
+    {
+        var vm = new SaveWorkbenchViewModel(
+            new FakeSaveGameLaunchService(),
+            FakeSaveTimeMachineService.CreateWithSingleRoute("hollow-sample"),
+            openFolder: _ => { },
+            pickExportFolder: () => Path.GetTempPath());
+
+        await vm.LoadForGameAsync(new GameListItemViewModel(new GameRecord
+        {
+            GameId = "hollow-sample",
+            Title = "Hollow Sample",
+            InstallDir = @"C:\Games\HollowSample",
+            ExecutableRelPath = "hollow.exe",
+            AntiCheatTier = AntiCheatTier.Tier0,
+        }));
+
+        Assert.Equal(2, vm.TotalSnapshotCount);
+        Assert.False(vm.HasMultipleBranches);
+        Assert.Equal("全部备份", vm.AllSnapshotsFilterLabel);
+        Assert.All(vm.GraphRows, r => Assert.False(r.HasBranchTipPills));
+
+        SaveSnapshotRowViewModel untitled = vm.GraphRows.Single(r => r.SnapshotId == "snap-00000001");
+        Assert.Equal(UiFormatters.FormatSaveTriggerLabel(SaveSnapshotTriggerKind.PostExit), untitled.DisplayTitle);
+        Assert.Equal($"{untitled.TimestampText} · 已玩 1 小时", untitled.MetaLineText);
+        Assert.Contains(untitled.PlaytimeText, untitled.MetaLineTechnicalText, StringComparison.Ordinal);
+        Assert.Equal($"2 个备份 · 占用 {UiFormatters.FormatByteSize(1_500_000)}", vm.TreeMetricsSummaryText);
+        Assert.Contains(untitled.SizeText, untitled.MetaLineTechnicalText, StringComparison.Ordinal);
+        Assert.Contains(untitled.FileCountText, untitled.MetaLineTechnicalText, StringComparison.Ordinal);
+        Assert.DoesNotContain(untitled.FileCountText, untitled.MetaLineText, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -568,6 +605,20 @@ public sealed class SaveWorkbenchUiTests
                 MakeSnap("snap-00000007", gameId, "b-main", "snap-00000002", SaveSnapshotTriggerKind.PostExit, "灰城罗德尔 · 终战准备完成", t0.AddHours(13), 26_400, 26_800_000, 2_200_000, pinned: false),
             ]);
 
+            return svc;
+        }
+
+        public static FakeSaveTimeMachineService CreateWithSingleRoute(string gameId)
+        {
+            var svc = new FakeSaveTimeMachineService(gameId);
+            DateTimeOffset t0 = new(2026, 11, 22, 14, 0, 0, TimeSpan.Zero);
+            svc._branches.Add(new SaveBranchRecord { BranchId = "b-main", GameId = gameId, Name = "main", ColorHex = SaveBranchColors.Palette[0], HeadSnapshotId = "snap-00000002", IsDefault = true, SnapshotCount = 2 });
+            svc._snapshots.AddRange(
+            [
+                MakeSnap("snap-00000001", gameId, "b-main", null, SaveSnapshotTriggerKind.PostExit, string.Empty, t0, 3_600, 4_000_000, 1_200_000, pinned: false),
+                MakeSnap("snap-00000002", gameId, "b-main", "snap-00000001", SaveSnapshotTriggerKind.Manual, "第一章结束", t0.AddHours(2), 7_200, 4_100_000, 300_000, pinned: false),
+            ]);
+            svc._state = svc._state with { CurrentHeadSnapshotId = "snap-00000002" };
             return svc;
         }
 

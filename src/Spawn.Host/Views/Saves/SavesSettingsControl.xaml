@@ -25,9 +25,9 @@
                 BorderThickness="0,0,0,1"
                 Padding="0,12,0,16">
             <StackPanel>
-                <TextBlock Text="全局存档时间机器默认策略" FontSize="14.5" FontWeight="SemiBold" />
+                <TextBlock Text="全局存档时间机器默认策略" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" />
                 <TextBlock Text="支持 FastCDC + BLAKE3 + Zstd 块级去重与多分支树状存档；新入库游戏默认继承下方策略。"
-                           FontSize="12.5"
+                           FontSize="{StaticResource FontSizeCaption}"
                            Foreground="{DynamicResource SecondaryTextBrush}"
                            TextWrapping="Wrap"
                            Margin="0,3,0,12" />
@@ -48,9 +48,9 @@
 
                 <DockPanel LastChildFill="False" Margin="0,14,0,0">
                     <StackPanel DockPanel.Dock="Left" MaxWidth="440">
-                        <TextBlock Text="防撕裂静默等待窗口（500–15000 ms）" FontSize="13.5" FontWeight="SemiBold" />
+                        <TextBlock Text="防撕裂静默等待窗口（500–15000 ms）" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" />
                         <TextBlock Text="默认 2500 ms：等待游戏写完整个存档后再采样，并执行前后元数据双校验。"
-                                   FontSize="12"
+                                   FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    Margin="0,2,0,0" />
                     </StackPanel>
@@ -64,7 +64,7 @@
                                 VerticalAlignment="Center" />
                         <TextBlock Text="{Binding SaveQuiescentDebounceDisplayText}"
                                    FontFamily="{StaticResource SpawnMonoFont}"
-                                   FontSize="12.5"
+                                   FontSize="{StaticResource FontSizeCaption}"
                                    Width="72"
                                    TextAlignment="Right"
                                    VerticalAlignment="Center" />
@@ -74,7 +74,7 @@
                 <WrapPanel Orientation="Horizontal" Margin="0,12,0,0">
                     <StackPanel Orientation="Horizontal" Margin="0,0,24,4" VerticalAlignment="Center">
                         <TextBlock Text="非固定快照滚动保留上限："
-                                   FontSize="12.5"
+                                   FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    VerticalAlignment="Center" />
                         <ComboBox Style="{StaticResource SaveThemeComboBoxStyle}"
@@ -91,7 +91,7 @@
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,4" VerticalAlignment="Center">
                         <TextBlock Text="单次快照体积上限："
-                                   FontSize="12.5"
+                                   FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    VerticalAlignment="Center" />
                         <ComboBox Style="{StaticResource SaveThemeComboBoxStyle}"
@@ -117,10 +117,10 @@
             <StackPanel>
                 <DockPanel LastChildFill="False">
                     <StackPanel DockPanel.Dock="Left" MaxWidth="520">
-                        <TextBlock Text="Ludusavi 预编译存档规则与本地 CAS 块库" FontSize="14.5" FontWeight="SemiBold" />
+                        <TextBlock Text="Ludusavi 预编译存档规则与本地 CAS 块库" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" />
                         <TextBlock Text="{Binding SaveLudusaviAndVaultSummaryText}"
                                    FontFamily="{StaticResource SpawnMonoFont}"
-                                   FontSize="12"
+                                   FontSize="{StaticResource FontSizeMeta}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    TextWrapping="Wrap"
                                    Margin="0,4,0,0" />
@@ -129,14 +129,14 @@
                         <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                 Height="30"
                                 Padding="12,0"
-                                FontSize="12"
+                                FontSize="{StaticResource FontSizeCaption}"
                                 Margin="0,2,8,2"
                                 Content="导入 Ludusavi 规则 JSON…"
                                 Command="{Binding ImportLudusaviRulesJsonCommand}" />
                         <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                 Height="30"
                                 Padding="12,0"
-                                FontSize="12"
+                                FontSize="{StaticResource FontSizeCaption}"
                                 Margin="0,2,0,2"
                                 Content="清理未引用块 (GC)"
                                 Command="{Binding RunSaveCasGcCommand}" />
@@ -149,10 +149,10 @@
         <Border Padding="0,16,0,0">
             <StackPanel>
                 <TextBlock Text="去中心化云同步端点（32MB SPPK · 本地目录 / WebDAV / S3）"
-                           FontSize="14.5"
+                           FontSize="{StaticResource FontSizeBody}"
                            FontWeight="SemiBold" />
                 <TextBlock Text="同步只上传不可变 32MB SPPK 数据包与 JSON 血缘指针，严禁同步 spawn.db；访问密钥经 Windows CurrentUser DPAPI 加密存为独立 .sec 文件。"
-                           FontSize="12.5"
+                           FontSize="{StaticResource FontSizeCaption}"
                            Foreground="{DynamicResource SecondaryTextBrush}"
                            TextWrapping="Wrap"
                            Margin="0,3,0,12" />
@@ -175,7 +175,7 @@
                                     <StackPanel Grid.Column="0" Margin="0,0,12,0">
                                         <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <TextBlock Text="{Binding DisplayName}"
-                                                       FontSize="13.5"
+                                                       FontSize="{StaticResource FontSizeBody}"
                                                        FontWeight="SemiBold"
                                                        VerticalAlignment="Center" />
                                             <Border CornerRadius="4"
@@ -185,23 +185,23 @@
                                                     VerticalAlignment="Center"
                                                     Visibility="{Binding IsDefault, Converter={StaticResource BoolToVis}}">
                                                 <TextBlock Text="默认端点"
-                                                           FontSize="10.5"
+                                                           FontSize="{StaticResource FontSizeMeta}"
                                                            FontWeight="SemiBold"
                                                            Foreground="{DynamicResource AccentBrush}" />
                                             </Border>
                                         </WrapPanel>
                                         <TextBlock Text="{Binding SummaryLine}"
                                                    FontFamily="{StaticResource SpawnMonoFont}"
-                                                   FontSize="11.5"
+                                                   FontSize="{StaticResource FontSizeMeta}"
                                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                                    TextTrimming="CharacterEllipsis"
                                                    Margin="0,3,0,0" />
                                         <TextBlock Text="{Binding SecretStatusText}"
-                                                   FontSize="11.5"
+                                                   FontSize="{StaticResource FontSizeCaption}"
                                                    Foreground="{DynamicResource MutedTextBrush}"
                                                    Margin="0,2,0,0" />
                                         <TextBlock Text="{Binding LastTestResultText}"
-                                                   FontSize="11.5"
+                                                   FontSize="{StaticResource FontSizeCaption}"
                                                    Foreground="{DynamicResource AccentBrush}"
                                                    Margin="0,3,0,0"
                                                    Visibility="{Binding HasTestResult, Converter={StaticResource BoolToVis}}" />
@@ -211,7 +211,7 @@
                                         <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                                 Height="28"
                                                 Padding="10,0"
-                                                FontSize="12"
+                                                FontSize="{StaticResource FontSizeCaption}"
                                                 Margin="0,2,6,2"
                                                 Content="测试连接"
                                                 Command="{Binding DataContext.TestCloudEndpointCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
@@ -219,7 +219,7 @@
                                         <Button Style="{StaticResource DangerSecondaryCapsuleButtonStyle}"
                                                 Height="28"
                                                 Padding="10,0"
-                                                FontSize="12"
+                                                FontSize="{StaticResource FontSizeCaption}"
                                                 Margin="0,2,0,2"
                                                 Content="删除"
                                                 Command="{Binding DataContext.DeleteCloudEndpointCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
@@ -238,15 +238,15 @@
                         BorderThickness="1"
                         Padding="14,12">
                     <StackPanel>
-                        <TextBlock Text="新增云同步端点" FontSize="13.5" FontWeight="SemiBold" Margin="0,0,0,10" />
+                        <TextBlock Text="新增云同步端点" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" Margin="0,0,0,10" />
 
                         <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
                             <StackPanel Margin="0,0,12,6">
-                                <TextBlock Text="端点名称" FontSize="12" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
+                                <TextBlock Text="端点名称" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
                                 <TextBox Width="180"
                                          Height="30"
                                          Padding="8,4"
-                                         FontSize="12.5"
+                                         FontSize="{StaticResource FontSizeBody}"
                                          Background="{DynamicResource CapsuleInputBackgroundBrush}"
                                          BorderBrush="{DynamicResource ControlBorderBrush}"
                                          BorderThickness="1"
@@ -255,7 +255,7 @@
                             </StackPanel>
 
                             <StackPanel Margin="0,0,12,6">
-                                <TextBlock Text="同步协议" FontSize="12" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
+                                <TextBlock Text="同步协议" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
                                 <ComboBox Style="{StaticResource SaveThemeComboBoxStyle}"
                                           Background="{DynamicResource CapsuleInputBackgroundBrush}"
                                           BorderBrush="{DynamicResource ControlBorderBrush}"
@@ -281,13 +281,13 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="目录路径或服务端点 URL（LocalFolder / https://...）"
-                                           FontSize="12"
+                                           FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            Margin="0,0,0,4" />
                                 <TextBox Height="30"
                                          Padding="8,4"
                                          FontFamily="{StaticResource SpawnMonoFont}"
-                                         FontSize="12"
+                                         FontSize="{StaticResource FontSizeBody}"
                                          Background="{DynamicResource CapsuleInputBackgroundBrush}"
                                          BorderBrush="{DynamicResource ControlBorderBrush}"
                                          BorderThickness="1"
@@ -298,7 +298,7 @@
                                     Style="{StaticResource SecondaryCapsuleButtonStyle}"
                                     Height="30"
                                     Padding="12,0"
-                                    FontSize="12"
+                                    FontSize="{StaticResource FontSizeCaption}"
                                     Margin="8,20,0,0"
                                     Content="浏览目录…"
                                     Command="{Binding BrowseLocalCloudEndpointFolderCommand}"
@@ -309,12 +309,12 @@
                                    Margin="0,0,0,8"
                                    Visibility="{Binding IsNewCloudEndpointRemote, Converter={StaticResource BoolToVis}}">
                             <StackPanel Margin="0,0,12,6">
-                                <TextBlock Text="Bucket / 远程根路径" FontSize="12" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
+                                <TextBlock Text="Bucket / 远程根路径" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
                                 <TextBox Width="180"
                                          Height="30"
                                          Padding="8,4"
                                          FontFamily="{StaticResource SpawnMonoFont}"
-                                         FontSize="12"
+                                         FontSize="{StaticResource FontSizeBody}"
                                          Background="{DynamicResource CapsuleInputBackgroundBrush}"
                                          BorderBrush="{DynamicResource ControlBorderBrush}"
                                          BorderThickness="1"
@@ -324,12 +324,12 @@
 
                             <StackPanel Margin="0,0,12,6"
                                         Visibility="{Binding NewCloudProviderType, Converter={StaticResource EqToVis}, ConverterParameter=S3}">
-                                <TextBlock Text="Region（如 auto / us-east-1）" FontSize="12" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
+                                <TextBlock Text="Region（如 auto / us-east-1）" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
                                 <TextBox Width="148"
                                          Height="30"
                                          Padding="8,4"
                                          FontFamily="{StaticResource SpawnMonoFont}"
-                                         FontSize="12"
+                                         FontSize="{StaticResource FontSizeBody}"
                                          Background="{DynamicResource CapsuleInputBackgroundBrush}"
                                          BorderBrush="{DynamicResource ControlBorderBrush}"
                                          BorderThickness="1"
@@ -338,12 +338,12 @@
                             </StackPanel>
 
                             <StackPanel Margin="0,0,12,6">
-                                <TextBlock Text="用户名 / Access Key ID" FontSize="12" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
+                                <TextBlock Text="用户名 / Access Key ID" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
                                 <TextBox Width="180"
                                          Height="30"
                                          Padding="8,4"
                                          FontFamily="{StaticResource SpawnMonoFont}"
-                                         FontSize="12"
+                                         FontSize="{StaticResource FontSizeBody}"
                                          Background="{DynamicResource CapsuleInputBackgroundBrush}"
                                          BorderBrush="{DynamicResource ControlBorderBrush}"
                                          BorderThickness="1"
@@ -352,13 +352,13 @@
                             </StackPanel>
 
                             <StackPanel Margin="0,0,0,6">
-                                <TextBlock Text="密码 / Secret Key（DPAPI 加密）" FontSize="12" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
+                                <TextBlock Text="密码 / Secret Key（DPAPI 加密）" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4" />
                                 <PasswordBox x:Name="EndpointSecretPasswordBox"
                                              Width="200"
                                              Height="30"
                                              Padding="8,4"
                                              FontFamily="{StaticResource SpawnMonoFont}"
-                                             FontSize="12"
+                                             FontSize="{StaticResource FontSizeBody}"
                                              Background="{DynamicResource CapsuleInputBackgroundBrush}"
                                              BorderBrush="{DynamicResource ControlBorderBrush}"
                                              BorderThickness="1"

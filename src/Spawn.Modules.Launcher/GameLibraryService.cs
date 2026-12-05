@@ -608,6 +608,159 @@ public sealed class GameLibraryService : IGameLibraryService
         return await _database.GetGameByIdAsync(existing.GameId, cancellationToken).ConfigureAwait(false) ?? relocated;
     }
 
+    public async Task<GameRelocationMergeResult> MergeRelocatedDuplicateAsync(
+        string missingGameId,
+        string relocatedGameId,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(missingGameId)
+            || string.IsNullOrWhiteSpace(relocatedGameId)
+            || string.Equals(missingGameId, relocatedGameId, StringComparison.Ordinal))
+        {
+            return GameRelocationMergeResult.Fail("找不到要合并的两条游戏记录。");
+        }
+
+        var missing = await _database.GetGameByIdAsync(missingGameId, cancellationToken).ConfigureAwait(false);
+        var copy = await _database.GetGameByIdAsync(relocatedGameId, cancellationToken).ConfigureAwait(false);
+        if (missing is null || copy is null)
+        {
+            return GameRelocationMergeResult.Fail("找不到要合并的两条游戏记录。");
+        }
+
+        if (Directory.Exists(missing.InstallDir))
+        {
+            return GameRelocationMergeResult.Fail($"《{missing.Title}》原来的文件夹还在，不需要合并。");
+        }
+
+        if (!Directory.Exists(copy.InstallDir))
+        {
+            return GameRelocationMergeResult.Fail($"新位置的《{copy.Title}》也找不到了，请重新扫描游戏库。");
+        }
+
+        if (!RelocatedGameMatcher.IsSameGame(missing, copy))
+        {
+            return GameRelocationMergeResult.Fail($"《{missing.Title}》和《{copy.Title}》看起来不是同一款游戏，没有合并。");
+        }
+
+        string? copyHistory = await DescribeOwnHistoryAsync(copy, cancellationToken).ConfigureAwait(false);
+        if (copyHistory is not null)
+        {
+            return GameRelocationMergeResult.Fail(
+                $"新位置那条《{copy.Title}》已经有自己的{copyHistory}，为免丢失没有自动合并。");
+        }
+
+        string targetInstallDir = copy.InstallDir;
+        if (!File.Exists(Path.Combine(targetInstallDir, copy.ExecutableRelPath)))
+        {
+            return GameRelocationMergeResult.Fail($"新位置里没有找到《{copy.Title}》的主程序，没有合并。");
+        }
+
+        // The install folder belongs to the duplicate until it is gone; RelocateGameDirectoryAsync refuses a folder
+        // another record owns, so the history-free duplicate is removed first.
+        if (!await RemoveGameAsync(copy.GameId, cancellationToken).ConfigureAwait(false))
+        {
+            return GameRelocationMergeResult.Fail($"去掉重复的《{copy.Title}》失败，没有合并。");
+        }
+
+        GameRecord? relocated;
+        try
+        {
+            relocated = await RelocateGameDirectoryAsync(missing.GameId, targetInstallDir, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            if (_logger.IsEnabled(LogLevel.Warning))
+            {
+                _logger.LogWarning(ex, "Relocating {GameId} to {TargetDir} failed while merging a moved duplicate.", missing.GameId, targetInstallDir);
+            }
+
+            // The record may already have been saved before the failure (e.g. while publishing the rescan event).
+            GameRecord? current = await _database.GetGameByIdAsync(missing.GameId, CancellationToken.None).ConfigureAwait(false);
+            relocated = current is not null
+                        && string.Equals(
+                            Path.TrimEndingDirectorySeparator(current.InstallDir),
+                            Path.TrimEndingDirectorySeparator(targetInstallDir),
+                            StringComparison.OrdinalIgnoreCase)
+                ? current
+                : null;
+        }
+
+        if (relocated is null)
+        {
+            // Keep the game playable from its new folder: bring the duplicate back as a fresh import.
+            GameRecord? restored = null;
+            try
+            {
+                restored = await ImportGameAsync(targetInstallDir, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                if (_logger.IsEnabled(LogLevel.Warning))
+                {
+                    _logger.LogWarning(ex, "Re-importing {TargetDir} after a failed merge also failed.", targetInstallDir);
+                }
+            }
+
+            return GameRelocationMergeResult.Fail(restored is not null
+                ? $"没能把《{missing.Title}》改到新位置，已恢复新位置的那条记录。"
+                : $"没能把《{missing.Title}》改到新位置，请在设置里重新扫描新位置所在的游戏文件夹。");
+        }
+
+        if (_logger.IsEnabled(LogLevel.Information))
+        {
+            _logger.LogInformation(
+                "Merged relocated duplicate {CopyId} into {GameId} ({Title}); install folder moved.",
+                copy.GameId,
+                relocated.GameId,
+                relocated.Title);
+        }
+
+        return new GameRelocationMergeResult { Game = relocated };
+    }
+
+    /// <summary>
+    /// Names the player-visible history a game record owns (play sessions, save backups, trainers, an offline
+    /// achievement patch SPAWN installed for this record), or <see langword="null"/> when it has none and can be removed
+    /// without losing anything.
+    /// </summary>
+    /// <remarks>
+    /// The patch counts only through this record's own backup row: a patched game that was moved carries its patch
+    /// files (and so a patched capture mode) to the new folder, but the backup row still belongs to the original record.
+    /// </remarks>
+    private async Task<string?> DescribeOwnHistoryAsync(GameRecord game, CancellationToken cancellationToken)
+    {
+        var kinds = new List<string>(4);
+        if (game.TotalPlaytimeSec > 0
+            || game.LastPlayedUtc.HasValue
+            || (await _database.GetPlaySessionsByGameAsync(game.GameId, limit: 1, cancellationToken: cancellationToken).ConfigureAwait(false)).Count > 0)
+        {
+            kinds.Add("游玩记录");
+        }
+
+        var saveSnapshots = await _database.GetSaveSnapshotsByGameAsync(game.GameId, limit: 1, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+        var preTrainerSnapshots = await _database.GetPreTrainerSnapshotsByGameAsync(game.GameId, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+        if (saveSnapshots.Count > 0 || preTrainerSnapshots.Count > 0)
+        {
+            kinds.Add("存档备份");
+        }
+
+        var trainers = await _database.GetTrainersByGameIdAsync(game.GameId, cancellationToken).ConfigureAwait(false);
+        if (trainers.Count > 0)
+        {
+            kinds.Add("修改器");
+        }
+
+        if (await _database.GetEnablerBackupAsync(game.GameId, cancellationToken).ConfigureAwait(false) is not null)
+        {
+            kinds.Add("离线成就补丁");
+        }
+
+        return kinds.Count == 0 ? null : string.Join("、", kinds);
+    }
+
     public async Task<GameRecord?> UpdateGameMetadataAsync(
         string gameId,
         GameMetadataUpdate update,

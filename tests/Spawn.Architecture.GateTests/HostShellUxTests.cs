@@ -898,6 +898,18 @@ public sealed class HostShellUxTests
                     Assert.NotNull(window.FindName("SettingsContentScrollViewer"));
                     Assert.NotNull(window.FindName("SteamApiKeyPasswordBox"));
 
+                    // #96 moved / deleted game folders: banner and header strip bind to the view model state, and the
+                    // window supplies the folder picker used by "重新指定位置…".
+                    var missingBanner = Assert.IsType<Border>(window.FindName("MissingGamesBanner"));
+                    Assert.Equal(
+                        nameof(MainWindowViewModel.ShowMissingGamesBanner),
+                        BindingOperations.GetBinding(missingBanner, UIElement.VisibilityProperty)?.Path.Path);
+                    var missingStrip = Assert.IsType<Border>(window.FindName("MissingInstallStrip"));
+                    Assert.Equal(
+                        nameof(GameListItemViewModel.IsInstallMissing),
+                        BindingOperations.GetBinding(missingStrip, UIElement.VisibilityProperty)?.Path.Path);
+                    Assert.NotNull(env.MainVm.FolderPickerHandler);
+
                     var comboStyle = window.TryFindResource(typeof(ComboBox)) as Style;
                     var checkStyle = window.TryFindResource(typeof(CheckBox)) as Style;
                     Assert.NotNull(comboStyle);
@@ -1090,6 +1102,241 @@ public sealed class HostShellUxTests
                 }
                 : null,
         };
+
+    [Fact]
+    public async Task MissingInstallFolder_FlagsGamesAndBanner_BlocksLaunch_AndMergesOnlyAfterConfirmation()
+    {
+        await using var env = await TestShellHarness.CreateAsync();
+        string newDir = env.CreateFakeGameDirectory("Hades", "Hades.exe");
+        string oldDir = Path.Combine(env.TempRoot, "old-library", "Hades");
+        string lostDir = Path.Combine(env.TempRoot, "old-library", "Lost Game");
+        await env.SeedGameAsync(new GameRecord
+        {
+            GameId = "game-hades-old",
+            Title = "Hades",
+            InstallDir = oldDir,
+            ExecutableRelPath = "Hades.exe",
+            SteamAppId = 1145360,
+            TotalActiveSec = 3600,
+        });
+        await env.SeedGameAsync(new GameRecord
+        {
+            GameId = "game-hades-new",
+            Title = "Hades",
+            InstallDir = newDir,
+            ExecutableRelPath = "Hades.exe",
+            SteamAppId = 1145360,
+        });
+        await env.SeedGameAsync(new GameRecord
+        {
+            GameId = "game-lost",
+            Title = "Lost Game",
+            InstallDir = lostDir,
+            ExecutableRelPath = "Lost.exe",
+        });
+
+        await env.MainVm.InitializeAsync();
+        await env.MainVm.MissingInstallRefreshTask;
+
+        GameListItemViewModel oldVm = env.MainVm.AllGames.Single(g => g.GameId == "game-hades-old");
+        GameListItemViewModel newVm = env.MainVm.AllGames.Single(g => g.GameId == "game-hades-new");
+        GameListItemViewModel lostVm = env.MainVm.AllGames.Single(g => g.GameId == "game-lost");
+        Assert.True(oldVm.IsInstallMissing);
+        Assert.True(oldVm.HasRelocatedCopy);
+        Assert.Same(newVm, oldVm.RelocatedCopy);
+        Assert.Equal("找不到文件", oldVm.SidebarRightTag);
+        Assert.Contains(newDir, oldVm.MissingInstallDetailText, StringComparison.OrdinalIgnoreCase);
+        Assert.False(newVm.IsInstallMissing);
+        Assert.True(lostVm.IsInstallMissing);
+        Assert.False(lostVm.HasRelocatedCopy);
+        Assert.Equal(2, env.MainVm.MissingInstallGameCount);
+        Assert.Equal(1, env.MainVm.RelocatedMissingGameCount);
+        Assert.True(env.MainVm.ShowMissingGamesBanner);
+        Assert.Contains("2 款", env.MainVm.MissingGamesBannerText, StringComparison.Ordinal);
+
+        // A game whose files are gone cannot be launched; the reason is explained instead.
+        env.MainVm.SelectLibraryGameCommand.Execute(oldVm);
+        Assert.False(env.MainVm.IsPrimaryLaunchButtonEnabled);
+        Assert.Contains("找不到游戏文件", env.MainVm.PrimaryLaunchButtonToolTip, StringComparison.Ordinal);
+        await env.MainVm.LaunchOrStopSpecificGameCommand.ExecuteAsync(oldVm);
+        Assert.Null(env.Launch.GetActiveSession(oldVm.GameId));
+        Assert.True(env.MainVm.IsStatusBannerError);
+
+        env.MainVm.DismissMissingGamesBannerCommand.Execute(null);
+        Assert.False(env.MainVm.ShowMissingGamesBanner);
+
+        // Cancelling the confirmation changes nothing.
+        ShellConfirmPrompt? prompt = null;
+        env.MainVm.ConfirmPromptHandler = p =>
+        {
+            prompt = p;
+            return false;
+        };
+        await env.MainVm.MergeRelocatedGameCommand.ExecuteAsync(oldVm);
+        Assert.NotNull(prompt);
+        Assert.Contains(oldDir, prompt!.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(newDir, prompt.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(env.Library.MergeCalls);
+        Assert.Equal(3, (await env.Db.GetAllGamesAsync()).Count);
+
+        env.MainVm.ConfirmPromptHandler = _ => true;
+        await env.MainVm.MergeRelocatedGameCommand.ExecuteAsync(oldVm);
+        await env.MainVm.MissingInstallRefreshTask;
+
+        var mergeCall = Assert.Single(env.Library.MergeCalls);
+        Assert.Equal("game-hades-old", mergeCall.MissingGameId);
+        Assert.Equal("game-hades-new", mergeCall.RelocatedGameId);
+        Assert.DoesNotContain(env.MainVm.AllGames, g => g.GameId == "game-hades-new");
+        Assert.Same(oldVm, env.MainVm.SelectedGame);
+        Assert.Equal(newDir, oldVm.Record.InstallDir, ignoreCase: true);
+        Assert.False(oldVm.IsInstallMissing);
+        Assert.True(env.MainVm.IsPrimaryLaunchButtonEnabled);
+        Assert.Equal(1, env.MainVm.MissingInstallGameCount);
+        Assert.Equal(0, env.MainVm.RelocatedMissingGameCount);
+        Assert.False(env.MainVm.ShowMissingGamesBanner);
+        Assert.False(env.MainVm.IsStatusBannerError);
+        Assert.Contains("合并到新位置", env.MainVm.StatusBannerMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task MissingInstallFolder_UnpluggedDriveIsNotPairedOrBannered_AndStaleFlagIsRecheckedOnLaunch()
+    {
+        await using var env = await TestShellHarness.CreateAsync();
+        char? freeLetter = "ZYXWVUTSRQPONMLKJIHGFED".Cast<char?>().FirstOrDefault(c => !Directory.Exists($"{c}:\\"));
+        Assert.True(freeLetter.HasValue, "Test needs one unused drive letter.");
+
+        string copyDir = env.CreateFakeGameDirectory("Hades", "Hades.exe");
+        await env.SeedGameAsync(new GameRecord
+        {
+            GameId = "game-hades-usb",
+            Title = "Hades",
+            InstallDir = $"{freeLetter}:\\Games\\Hades",
+            ExecutableRelPath = "Hades.exe",
+            SteamAppId = 1145360,
+            TotalActiveSec = 600,
+        });
+        await env.SeedGameAsync(new GameRecord
+        {
+            GameId = "game-hades-ssd",
+            Title = "Hades",
+            InstallDir = copyDir,
+            ExecutableRelPath = "Hades.exe",
+            SteamAppId = 1145360,
+        });
+        string comebackDir = Path.Combine(env.TempRoot, "games", "Comeback");
+        await env.SeedGameAsync(new GameRecord
+        {
+            GameId = "game-comeback",
+            Title = "Comeback",
+            InstallDir = comebackDir,
+            ExecutableRelPath = "Comeback.exe",
+        });
+
+        await env.MainVm.InitializeAsync();
+        await env.MainVm.MissingInstallRefreshTask;
+
+        // An unplugged drive: flagged on the game, but never paired with the other install and no banner.
+        GameListItemViewModel usbVm = env.MainVm.AllGames.Single(g => g.GameId == "game-hades-usb");
+        Assert.True(usbVm.IsInstallMissing);
+        Assert.True(usbVm.IsInstallDriveMissing);
+        Assert.False(usbVm.HasRelocatedCopy);
+        Assert.Equal("硬盘未连接", usbVm.SidebarRightTag);
+        Assert.Contains("硬盘没有连接", usbVm.MissingInstallHeadline, StringComparison.Ordinal);
+
+        // A folder that vanished from a connected drive raises the banner.
+        GameListItemViewModel comebackVm = env.MainVm.AllGames.Single(g => g.GameId == "game-comeback");
+        Assert.True(comebackVm.IsInstallMissing);
+        Assert.False(comebackVm.IsInstallDriveMissing);
+        Assert.Equal(1, env.MainVm.MissingInstallGameCount);
+        Assert.Equal(0, env.MainVm.RelocatedMissingGameCount);
+
+        // The unplugged game asks for the drive, not a merge; the banner's "查看" goes to the game it counts.
+        env.MainVm.SelectLibraryGameCommand.Execute(usbVm);
+        Assert.False(env.MainVm.IsPrimaryLaunchButtonEnabled);
+        Assert.Contains("硬盘没有连接", env.MainVm.PrimaryLaunchButtonToolTip, StringComparison.Ordinal);
+        env.MainVm.ShowFirstMissingGameCommand.Execute(null);
+        Assert.Same(comebackVm, env.MainVm.SelectedGame);
+
+        // The folder comes back (moved back in Explorer): launching re-checks instead of trusting the stale flag.
+        env.CreateFakeGameDirectory("Comeback", "Comeback.exe");
+        await env.MainVm.LaunchOrStopSpecificGameCommand.ExecuteAsync(comebackVm);
+        await env.MainVm.MissingInstallRefreshTask;
+
+        Assert.NotNull(env.Launch.GetActiveSession("game-comeback"));
+        Assert.False(comebackVm.IsInstallMissing);
+        Assert.Equal(0, env.MainVm.MissingInstallGameCount);
+        Assert.False(env.MainVm.ShowMissingGamesBanner);
+    }
+
+    [Fact]
+    public async Task RelocateMissingGame_UsesPickedFolderAfterConfirmation_AndRefusesFolderOwnedByAnotherGame()
+    {
+        await using var env = await TestShellHarness.CreateAsync();
+        string otherDir = env.CreateFakeGameDirectory("Other", "Other.exe");
+        string lostDir = Path.Combine(env.TempRoot, "games", "Lost Game");
+        await env.SeedGameAsync(new GameRecord
+        {
+            GameId = "game-lost",
+            Title = "Lost Game",
+            InstallDir = lostDir,
+            ExecutableRelPath = "Lost.exe",
+        });
+        await env.SeedGameAsync(new GameRecord
+        {
+            GameId = "game-other",
+            Title = "Other",
+            InstallDir = otherDir,
+            ExecutableRelPath = "Other.exe",
+        });
+
+        await env.MainVm.InitializeAsync();
+        await env.MainVm.MissingInstallRefreshTask;
+        GameListItemViewModel lostVm = env.MainVm.AllGames.Single(g => g.GameId == "game-lost");
+        Assert.True(lostVm.IsInstallMissing);
+        Assert.False(lostVm.HasRelocatedCopy);
+        Assert.Contains("重新指定位置", env.MainVm.MissingGamesBannerText, StringComparison.Ordinal);
+
+        // Headless: no picker available.
+        await env.MainVm.RelocateMissingGameCommand.ExecuteAsync(lostVm);
+        Assert.True(env.MainVm.IsStatusBannerError);
+        Assert.Empty(env.Library.RelocateCalls);
+
+        // A folder that already belongs to a different game is refused without asking.
+        ShellFolderPickerRequest? pickerRequest = null;
+        string? pickedFolder = otherDir;
+        env.MainVm.FolderPickerHandler = request =>
+        {
+            pickerRequest = request;
+            return pickedFolder;
+        };
+        int promptCount = 0;
+        env.MainVm.ConfirmPromptHandler = _ =>
+        {
+            promptCount++;
+            return true;
+        };
+        await env.MainVm.RelocateMissingGameCommand.ExecuteAsync(lostVm);
+        Assert.NotNull(pickerRequest);
+        Assert.Contains("Lost Game", pickerRequest!.Title, StringComparison.Ordinal);
+        Assert.Equal(Path.Combine(env.TempRoot, "games"), pickerRequest.InitialDirectory, ignoreCase: true);
+        Assert.Equal(0, promptCount);
+        Assert.Empty(env.Library.RelocateCalls);
+        Assert.Contains("《Other》", env.MainVm.StatusBannerMessage, StringComparison.Ordinal);
+
+        // Picking the game's new folder relocates it, keeping the same record.
+        pickedFolder = env.CreateFakeGameDirectory("Lost Game Moved", "Lost.exe");
+        await env.MainVm.RelocateMissingGameCommand.ExecuteAsync(lostVm);
+        await env.MainVm.MissingInstallRefreshTask;
+
+        Assert.Equal(1, promptCount);
+        var relocateCall = Assert.Single(env.Library.RelocateCalls);
+        Assert.Equal("game-lost", relocateCall.GameId);
+        Assert.Equal(pickedFolder, relocateCall.NewInstallDir, ignoreCase: true);
+        Assert.Equal(pickedFolder, lostVm.Record.InstallDir, ignoreCase: true);
+        Assert.False(lostVm.IsInstallMissing);
+        Assert.Equal(0, env.MainVm.MissingInstallGameCount);
+        Assert.False(env.MainVm.ShowMissingGamesBanner);
+    }
 
     private static TrainerCatalogRecord CreateTrainerRecord(string trainerId, string gameId) =>
         new()
@@ -1376,6 +1623,40 @@ public sealed class HostShellUxTests
 
         public Task<bool> RemoveGameAsync(string gameId, CancellationToken cancellationToken = default) =>
             db.DeleteGameAsync(gameId, cancellationToken);
+
+        public List<(string MissingGameId, string RelocatedGameId)> MergeCalls { get; } = [];
+
+        public List<(string GameId, string NewInstallDir)> RelocateCalls { get; } = [];
+
+        public async Task<GameRecord?> RelocateGameDirectoryAsync(string gameId, string newInstallDir, CancellationToken cancellationToken = default)
+        {
+            RelocateCalls.Add((gameId, newInstallDir));
+            var existing = await db.GetGameByIdAsync(gameId, cancellationToken);
+            if (existing is null)
+            {
+                return null;
+            }
+
+            var moved = existing with { InstallDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(newInstallDir)) };
+            await db.UpsertGameAsync(moved, cancellationToken);
+            return moved;
+        }
+
+        public async Task<GameRelocationMergeResult> MergeRelocatedDuplicateAsync(string missingGameId, string relocatedGameId, CancellationToken cancellationToken = default)
+        {
+            MergeCalls.Add((missingGameId, relocatedGameId));
+            var missing = await db.GetGameByIdAsync(missingGameId, cancellationToken);
+            var copy = await db.GetGameByIdAsync(relocatedGameId, cancellationToken);
+            if (missing is null || copy is null)
+            {
+                return GameRelocationMergeResult.Fail("找不到要合并的两条游戏记录。");
+            }
+
+            await db.DeleteGameAsync(copy.GameId, cancellationToken);
+            var moved = missing with { InstallDir = copy.InstallDir };
+            await db.UpsertGameAsync(moved, cancellationToken);
+            return new GameRelocationMergeResult { Game = moved };
+        }
     }
 
     private sealed class FakeGameLaunchService : IGameLaunchService

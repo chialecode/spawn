@@ -1250,6 +1250,13 @@ public sealed class HostShellUxTests
         Assert.Equal(1, env.MainVm.MissingInstallGameCount);
         Assert.Equal(0, env.MainVm.RelocatedMissingGameCount);
 
+        // The unplugged game asks for the drive, not a merge; the banner's "查看" goes to the game it counts.
+        env.MainVm.SelectLibraryGameCommand.Execute(usbVm);
+        Assert.False(env.MainVm.IsPrimaryLaunchButtonEnabled);
+        Assert.Contains("硬盘没有连接", env.MainVm.PrimaryLaunchButtonToolTip, StringComparison.Ordinal);
+        env.MainVm.ShowFirstMissingGameCommand.Execute(null);
+        Assert.Same(comebackVm, env.MainVm.SelectedGame);
+
         // The folder comes back (moved back in Explorer): launching re-checks instead of trusting the stale flag.
         env.CreateFakeGameDirectory("Comeback", "Comeback.exe");
         await env.MainVm.LaunchOrStopSpecificGameCommand.ExecuteAsync(comebackVm);

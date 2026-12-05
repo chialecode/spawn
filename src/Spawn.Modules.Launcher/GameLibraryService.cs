@@ -675,7 +675,15 @@ public sealed class GameLibraryService : IGameLibraryService
                 _logger.LogWarning(ex, "Relocating {GameId} to {TargetDir} failed while merging a moved duplicate.", missing.GameId, targetInstallDir);
             }
 
-            relocated = null;
+            // The record may already have been saved before the failure (e.g. while publishing the rescan event).
+            GameRecord? current = await _database.GetGameByIdAsync(missing.GameId, CancellationToken.None).ConfigureAwait(false);
+            relocated = current is not null
+                        && string.Equals(
+                            Path.TrimEndingDirectorySeparator(current.InstallDir),
+                            Path.TrimEndingDirectorySeparator(targetInstallDir),
+                            StringComparison.OrdinalIgnoreCase)
+                ? current
+                : null;
         }
 
         if (relocated is null)

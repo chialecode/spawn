@@ -754,7 +754,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     };
 
     public string PrimaryLaunchButtonToolTip => IsSelectedGameLaunchBlockedByMissingFiles
-        ? "找不到游戏文件，先在上方把它合并到新位置或重新指定位置"
+        ? SelectedGame is { IsInstallDriveMissing: true }
+            ? "游戏所在的硬盘没有连接，连上后就能启动"
+            : "找不到游戏文件，先在上方把它合并到新位置或重新指定位置"
         : PrimaryLaunchButtonPhase switch
         {
             GameLaunchButtonPhase.Launching => "正在拉起游戏主程序，请稍候…",
@@ -2225,7 +2227,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 .ConfigureAwait(true);
             if (!folderBack)
             {
-                ShowStatusBanner($"找不到《{game.Title}》的游戏文件，先把它合并到新位置或重新指定位置", isError: true);
+                ShowStatusBanner(
+                    game.IsInstallDriveMissing
+                        ? $"《{game.Title}》所在的硬盘没有连接，连上后再启动"
+                        : $"找不到《{game.Title}》的游戏文件，先把它合并到新位置或重新指定位置",
+                    isError: true);
                 return;
             }
 
@@ -2794,7 +2800,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private void ShowFirstMissingGame()
     {
         GameListItemViewModel? first = AllGames.FirstOrDefault(static g => g.HasRelocatedCopy)
-                                       ?? AllGames.FirstOrDefault(static g => g.IsInstallMissing);
+                                       ?? AllGames.FirstOrDefault(static g => g.IsInstallMissing && !g.IsInstallDriveMissing);
         if (first is not null)
         {
             SelectLibraryGame(first);
@@ -4556,7 +4562,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         long now = Environment.TickCount64;
-        if (now - Volatile.Read(ref _lastInstallFolderRecheckTicks) < InstallFolderRecheckThrottleMs)
+        if (!MissingInstallRefreshTask.IsCompleted
+            || now - Volatile.Read(ref _lastInstallFolderRecheckTicks) < InstallFolderRecheckThrottleMs)
         {
             return;
         }
@@ -4576,34 +4583,43 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         var rootExists = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         foreach (var (gameId, installDir) in folders)
         {
-            if (!string.IsNullOrWhiteSpace(installDir) && Directory.Exists(installDir))
+            if (string.IsNullOrWhiteSpace(installDir))
             {
+                missing[gameId] = false;
                 continue;
             }
 
-            string? root = null;
+            string? root;
             try
             {
-                root = string.IsNullOrWhiteSpace(installDir) ? null : Path.GetPathRoot(Path.GetFullPath(installDir));
+                root = Path.GetPathRoot(Path.GetFullPath(installDir));
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
             {
                 root = null;
             }
 
-            bool driveMissing = false;
+            // Check each drive / network share once, before any folder on it, so an offline share costs one timeout
+            // rather than one per game.
             if (!string.IsNullOrEmpty(root))
             {
-                if (!rootExists.TryGetValue(root, out bool exists))
+                if (!rootExists.TryGetValue(root, out bool rootIsThere))
                 {
-                    exists = Directory.Exists(root);
-                    rootExists[root] = exists;
+                    rootIsThere = Directory.Exists(root);
+                    rootExists[root] = rootIsThere;
                 }
 
-                driveMissing = !exists;
+                if (!rootIsThere)
+                {
+                    missing[gameId] = true;
+                    continue;
+                }
             }
 
-            missing[gameId] = driveMissing;
+            if (!Directory.Exists(installDir))
+            {
+                missing[gameId] = false;
+            }
         }
 
         return missing;

@@ -353,7 +353,7 @@
                                 Command="{Binding JumpToParentSnapshotCommand}"
                                 Visibility="{Binding SelectedNode.HasParent, Converter={StaticResource BoolToVis}}">
                             <TextBlock FontFamily="{StaticResource SpawnMonoFont}"
-                                       FontSize="{StaticResource FontSizeMeta}"
+                                       FontSize="{StaticResource FontSizeCaption}"
                                        Text="↳ 跳转至父节点快照" />
                         </Button>
                     </StackPanel>
@@ -920,7 +920,7 @@
                                         <StackPanel Visibility="{Binding HasBackgroundDeletableBranches, Converter={StaticResource BoolToVis}}">
                                             <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="6,4" />
                                             <TextBlock Text="后台删除其他路线（不改写磁盘）"
-                                                       FontSize="{StaticResource FontSizeMeta}"
+                                                       FontSize="{StaticResource FontSizeCaption}"
                                                        Foreground="{DynamicResource MutedTextBrush}"
                                                        Margin="10,2,8,4" />
                                             <ItemsControl ItemsSource="{Binding BackgroundDeletableBranches}">
@@ -1192,7 +1192,7 @@
                     <TextBlock DockPanel.Dock="Left"
                                Text="{Binding TreeMetricsSummaryText}"
                                FontFamily="{StaticResource SpawnMonoFont}"
-                               FontSize="{StaticResource FontSizeMeta}"
+                               FontSize="{StaticResource FontSizeCaption}"
                                Foreground="{DynamicResource SecondaryTextBrush}"
                                TextTrimming="CharacterEllipsis" />
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
@@ -1238,7 +1238,7 @@
                                     </TextBlock.Style>
                                 </TextBlock>
                                 <TextBlock Text=" · 通过 SPAWN 启动自动生效"
-                                           FontSize="{StaticResource FontSizeMeta}"
+                                           FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource MutedTextBrush}"
                                            VerticalAlignment="Center"
                                            Visibility="{Binding IsWatcherActive, Converter={StaticResource InvBoolToVis}}" />
@@ -1990,7 +1990,7 @@
                                    Margin="0,5,0,0" />
                         <TextBlock Text="{Binding CloudPlanTransferMetricsText}"
                                    FontFamily="{StaticResource SpawnMonoFont}"
-                                   FontSize="{StaticResource FontSizeMeta}"
+                                   FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource AccentBrush}"
                                    Margin="0,3,0,0"
                                    Visibility="{Binding CloudPlanTransferMetricsText, Converter={StaticResource StrNotEmptyToVis}}" />
@@ -2402,7 +2402,7 @@
                             Margin="0,0,0,12">
                         <TextBlock Text="{Binding CommonAncestorSummaryText}"
                                    FontFamily="{StaticResource SpawnMonoFont}"
-                                   FontSize="{StaticResource FontSizeMeta}"
+                                   FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource SecondaryTextBrush}" />
                     </Border>
 
@@ -2428,7 +2428,7 @@
                                            TextWrapping="Wrap" />
                                 <TextBlock Text="{Binding LocalDivergenceCardDetails}"
                                            FontFamily="{StaticResource SpawnMonoFont}"
-                                           FontSize="{StaticResource FontSizeMeta}"
+                                           FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            TextWrapping="Wrap"
                                            Margin="0,6,0,0" />
@@ -2449,7 +2449,7 @@
                                            TextWrapping="Wrap" />
                                 <TextBlock Text="{Binding RemoteDivergenceCardDetails}"
                                            FontFamily="{StaticResource SpawnMonoFont}"
-                                           FontSize="{StaticResource FontSizeMeta}"
+                                           FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            TextWrapping="Wrap"
                                            Margin="0,6,0,0" />

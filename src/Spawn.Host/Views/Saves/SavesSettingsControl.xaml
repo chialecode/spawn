@@ -120,7 +120,7 @@
                         <TextBlock Text="Ludusavi 预编译存档规则与本地 CAS 块库" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" />
                         <TextBlock Text="{Binding SaveLudusaviAndVaultSummaryText}"
                                    FontFamily="{StaticResource SpawnMonoFont}"
-                                   FontSize="{StaticResource FontSizeMeta}"
+                                   FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    TextWrapping="Wrap"
                                    Margin="0,4,0,0" />

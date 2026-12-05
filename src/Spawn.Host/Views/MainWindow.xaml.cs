@@ -1145,7 +1145,7 @@ public partial class MainWindow : Window
             Height = 32,
             Padding = new Thickness(10, 0, 10, 0),
             VerticalContentAlignment = VerticalAlignment.Center,
-            FontSize = TypeScale.Caption,
+            FontSize = TypeScale.Body,
             FontFamily = mono ? monoFont : dialog.FontFamily,
             Background = inputBg,
             Foreground = primaryBrush,

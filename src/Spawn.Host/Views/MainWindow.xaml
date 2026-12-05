@@ -338,7 +338,7 @@
 
                                     <TextBlock Text="{Binding SubtitleText}"
                                                FontFamily="{StaticResource SpawnMonoFont}"
-                                               FontSize="{StaticResource FontSizeMeta}"
+                                               FontSize="{StaticResource FontSizeCaption}"
                                                Foreground="{DynamicResource MutedTextBrush}"
                                                TextTrimming="CharacterEllipsis"
                                                Margin="0,2,0,0" />
@@ -479,7 +479,7 @@
                                     </DockPanel>
 
                                     <TextBlock Text="{Binding SubtitleText}"
-                                               FontSize="{StaticResource FontSizeMeta}"
+                                               FontSize="{StaticResource FontSizeCaption}"
                                                Foreground="{DynamicResource MutedTextBrush}"
                                                TextTrimming="CharacterEllipsis"
                                                Margin="0,2,0,0" />
@@ -1123,7 +1123,7 @@
                                         Visibility="{Binding IsOfflinePanelExpanded, Converter={StaticResource BoolToVis}}">
                                 <TextBlock Text="{Binding LiveAntiCheatStatusText}"
                                            FontFamily="{StaticResource SpawnMonoFont}"
-                                           FontSize="{StaticResource FontSizeMeta}"
+                                           FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource SecondaryTextBrush}"
                                            TextWrapping="Wrap" />
                                 <TextBlock Text="此游戏的静态安全分级将始终保持 Tier 2 不被覆盖。仅当您以离线/无反作弊方式游玩单人内容且实时核验 AC 进程与会话驱动为 0 时，方可临时放行修改器。"
@@ -2398,7 +2398,7 @@
                                                    Margin="0,7,0,0" />
                                         <TextBlock Text="{Binding GuardChannelText}"
                                                    FontFamily="{StaticResource SpawnMonoFont}"
-                                                   FontSize="{StaticResource FontSizeMeta}"
+                                                   FontSize="{StaticResource FontSizeCaption}"
                                                    Foreground="{DynamicResource MutedTextBrush}"
                                                    Margin="0,7,0,0" />
                                         <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,10,0,8" />
@@ -4474,7 +4474,7 @@
                                                                         </Ellipse>
                                                                         <TextBlock Text="{Binding StatusSummaryText}"
                                                                                    FontFamily="{StaticResource SpawnMonoFont}"
-                                                                                   FontSize="{StaticResource FontSizeMeta}"
+                                                                                   FontSize="{StaticResource FontSizeCaption}"
                                                                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                                                                    VerticalAlignment="Center" />
                                                                     </StackPanel>
@@ -4818,7 +4818,7 @@
                                 </WrapPanel>
                                 <TextBlock Text="{Binding PlaytimeSummaryText}"
                                            FontFamily="{StaticResource SpawnMonoFont}"
-                                           FontSize="{StaticResource FontSizeMeta}"
+                                           FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource MutedTextBrush}"
                                            Margin="0,3,0,0" />
                             </StackPanel>
@@ -6356,7 +6356,7 @@
                                                 Margin="10,0,0,0"
                                                 VerticalAlignment="Center">
                                             <TextBlock Text="非 SPAWN 内置 · 外部网站按需直连 / 本地导入"
-                                                       FontSize="{StaticResource FontSizeMeta}"
+                                                       FontSize="{StaticResource FontSizeCaption}"
                                                        FontWeight="SemiBold"
                                                        Foreground="{DynamicResource AccentBrush}" />
                                         </Border>
@@ -6368,7 +6368,7 @@
                                                Margin="0,6,0,0" />
                                     <TextBlock Text="在线检索外部站点白名单：https://flingtrainer.com · https://archive.flingtrainer.com（Opt-in） | 本地文件标识：本地导入 · 用户手动添加"
                                                FontFamily="{StaticResource SpawnMonoFont}"
-                                               FontSize="{StaticResource FontSizeMeta}"
+                                               FontSize="{StaticResource FontSizeCaption}"
                                                Foreground="{DynamicResource MutedTextBrush}"
                                                TextWrapping="Wrap"
                                                Margin="0,6,0,0" />
@@ -7291,7 +7291,7 @@
                                     <TextBlock Text="开发工作区桥接路径 (dev-workspace.json)" FontSize="{StaticResource FontSizeBody}" />
                                     <TextBlock Text="{Binding WorkspaceBridgeSummaryText}"
                                                FontFamily="{StaticResource SpawnMonoFont}"
-                                               FontSize="{StaticResource FontSizeMeta}"
+                                               FontSize="{StaticResource FontSizeCaption}"
                                                Foreground="{DynamicResource SecondaryTextBrush}"
                                                TextWrapping="Wrap"
                                                Margin="0,4,0,0" />

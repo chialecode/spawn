@@ -1,7 +1,11 @@
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Runtime.ExceptionServices;
 using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
 using Spawn.Contracts;
 using Spawn.Core;
 using Spawn.Host.Helpers;
@@ -15,6 +19,7 @@ namespace Spawn.Architecture.GateTests;
 /// Readability gates for the desktop shell (issue #82, decision D-37): a fixed type scale,
 /// readable text contrast in both themes, and the persisted "显示技术细节" switch.
 /// </summary>
+[Collection(WpfStaHeadlessCollection.Name)]
 public sealed class TypeScaleAndReadabilityGateTests
 {
     private static readonly string RepoRoot = LocateRepositoryRoot();
@@ -95,7 +100,12 @@ public sealed class TypeScaleAndReadabilityGateTests
         var colors = Regex.Matches(theme, "<Color x:Key=\"(\\w+)\">#([0-9A-Fa-f]{6})</Color>")
             .ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value);
 
-        string[] surfaces = ["PageBackgroundColor", "SidebarBackgroundColor", "RailBackgroundColor", "SubtleSurfaceColor"];
+        // Includes hovered and selected list rows, where sidebar subtitles sit on a tinted background.
+        string[] surfaces =
+        [
+            "PageBackgroundColor", "SidebarBackgroundColor", "RailBackgroundColor", "SubtleSurfaceColor",
+            "ItemHoverColor", "SelectedPillColor",
+        ];
         string[] texts = ["PrimaryTextColor", "SecondaryTextColor", "MutedTextColor"];
         foreach (string text in texts)
         {
@@ -153,7 +163,15 @@ public sealed class TypeScaleAndReadabilityGateTests
                 await reloaded.InitializeAsync();
                 Assert.True(reloaded.ShowTechnicalDetails);
                 Assert.True(UiPreferences.Instance.ShowTechnicalDetails);
+
+                // Wait for the fire-and-forget write so it never races the database disposal.
                 reloaded.ShowTechnicalDetails = false;
+                var deadline = DateTime.UtcNow.AddSeconds(10);
+                while (await db.GetSettingAsync(SettingsViewModel.SettingKeyShowTechnicalDetails) != "false")
+                {
+                    Assert.True(DateTime.UtcNow < deadline, "Turning ShowTechnicalDetails off was not persisted");
+                    await Task.Delay(20);
+                }
             }
         }
         finally
@@ -170,6 +188,73 @@ public sealed class TypeScaleAndReadabilityGateTests
             {
                 // Best-effort cleanup.
             }
+        }
+    }
+
+    [Fact]
+    public void HostXaml_MetaSizeIsOnlyUsedForShortLiteralBadges()
+    {
+        // 12 DIPs is reserved for digits, hashes and short badges; Chinese sentences start at 13.
+        var offenders = new List<string>();
+        foreach (string file in EnumerateHostFiles("*.xaml"))
+        {
+            string text = File.ReadAllText(file, Encoding.UTF8);
+            foreach (Match tag in Regex.Matches(text, "<[A-Za-z][^<>]*FontSizeMeta[^<>]*>"))
+            {
+                Match literal = Regex.Match(tag.Value, @"\b(?:Text|Content)=""([^""{][^""]*)""");
+                if (literal.Success && Regex.Count(literal.Groups[1].Value, @"\p{IsCJKUnifiedIdeographs}") > 6)
+                {
+                    offenders.Add($"{Path.GetRelativePath(RepoRoot, file)}:{LineOf(text, tag.Index)} \"{literal.Groups[1].Value}\"");
+                }
+            }
+        }
+
+        Assert.True(offenders.Count == 0, "Chinese text longer than a short badge must use FontSizeCaption (13) or larger:\n" + string.Join('\n', offenders));
+    }
+
+    [Fact]
+    public void TechnicalDetailMarkers_FollowTheSwitchInBothDirections()
+    {
+        Exception? staException = null;
+        var staThread = new Thread(() =>
+        {
+            try
+            {
+                UiPreferences.Instance.ShowTechnicalDetails = false;
+                var technicalOnly = new TextBlock();
+                var playerOnly = new TextBlock();
+                TechnicalDetail.SetOnly(technicalOnly, true);
+                TechnicalDetail.SetPlayerOnly(playerOnly, true);
+
+                Assert.Equal(Visibility.Collapsed, technicalOnly.Visibility);
+                Assert.Equal(Visibility.Visible, playerOnly.Visibility);
+
+                UiPreferences.Instance.ShowTechnicalDetails = true;
+                Assert.Equal(Visibility.Visible, technicalOnly.Visibility);
+                Assert.Equal(Visibility.Collapsed, playerOnly.Visibility);
+
+                UiPreferences.Instance.ShowTechnicalDetails = false;
+                Assert.Equal(Visibility.Collapsed, technicalOnly.Visibility);
+                Assert.Equal(Visibility.Visible, playerOnly.Visibility);
+            }
+            catch (Exception ex)
+            {
+                staException = ex;
+            }
+            finally
+            {
+                UiPreferences.Instance.ShowTechnicalDetails = false;
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            }
+        });
+
+        staThread.SetApartmentState(ApartmentState.STA);
+        staThread.IsBackground = true;
+        staThread.Start();
+        Assert.True(staThread.Join(TimeSpan.FromSeconds(30)), "STA technical-detail marker verification timed out.");
+        if (staException is not null)
+        {
+            ExceptionDispatchInfo.Capture(staException).Throw();
         }
     }
 

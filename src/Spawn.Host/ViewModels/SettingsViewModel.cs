@@ -980,8 +980,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             string msg = value switch
             {
                 UiThemePreferenceMode.System => $"已切换为跟随 Windows 系统（当前：{(resolved == SpawnUiThemeKind.Dark ? "深色" : "浅色")}）",
-                UiThemePreferenceMode.Dark => "已切换为极客深色主题",
-                _ => "已切换为清透浅色主题",
+                UiThemePreferenceMode.Dark => "已切换为深色主题",
+                _ => "已切换为浅色主题",
             };
             EmitStatusFeedback(msg, isError: false);
         }
@@ -1009,7 +1009,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             }
 
             _ = _db.SetSettingAsync(AppSettingKeys.UiTheme, value.ToString());
-            EmitStatusFeedback(value == SpawnUiThemeKind.Dark ? "已切换为极客深色主题" : "已切换为清透浅色主题", isError: false);
+            EmitStatusFeedback(value == SpawnUiThemeKind.Dark ? "已切换为深色主题" : "已切换为浅色主题", isError: false);
         }
     }
 

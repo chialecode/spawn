@@ -7,13 +7,16 @@
 - **从 Agent 命令里启动常驻程序要先脱离作业对象。** Agent 的命令沙箱结束时会结束作业里的全部进程，托盘常驻的开发版会被一起关掉；开发版安装脚本经桌面外壳启动并核对进程不在活动作业里。证据：2026-11-22。出现 1 次。
 - **在 Windows 上用 Python 或脚本改文本文件要保留原换行符。** Python 的 `Path.write_text` 默认按平台换行，会把整个文件的 LF 换成 CRLF，文档检查与源码匹配型测试随之失败。读写用字节或 `newline=""`。证据：2026-11-24 另一个项目。出现 1 次。
 - **中文 Windows 的默认代码页（cp936）会让文本模式子进程解码失败。** 调用 `git`、`gh`、`dotnet` 取输出时显式 `encoding="utf-8", errors="replace"`，打印前设 `PYTHONIOENCODING=utf-8`。证据：2026-11-24。出现 1 次。
-- **含反斜杠的代码或替换表不要经 Git Bash 的 heredoc 写入。** 本机 Agent 的命令通道会把 heredoc 里的 `\\\\` 折成 `\\`、`\\n` 折成真换行，生成的 C# 字符串、正则或 Windows 路径悄悄变样，替换脚本因匹配不到而失败，或更糟地写进错误内容；改用编辑工具直接写文件，或在脚本里用 `chr(92)` 拼反斜杠，写完用 `repr` 或 `cat -A` 核对。证据：[#83](https://github.com/chialecode/spawn/issues/83)。出现 2 次。
 
 ## 测试与 CI
 
 - **测试里不要写死会过期的日期。** 固定的过期时间、证书有效期或“未来”日期到期后测试会突然失败；用相对当前时间计算。证据：2026-11-24 另一个项目的 CI。出现 1 次。
-- **性能与超时类测试在机器忙时会偶发失败。** 冷启动、全量并行测试与打包同时进行时，固定时限的断言会抖动；用显式就绪信号代替固定等待，性能断言单独运行或放宽到能区分回归的阈值。证据：2026-11-24 另一个项目；[#31](https://github.com/chialecode/spawn/issues/31)（反作弊冷却测试在 CI 上停在 `ResidualGuardWatch`）。出现 2 次。
 - **在临时目录跑 `git` 的测试要先清掉继承的 `GIT_*` 环境变量。** 在 `git worktree` 或 Git 钩子（如 `pre-push`）里运行测试时，Git 会导出 `GIT_DIR`、`GIT_WORK_TREE`、`GIT_COMMON_DIR` 等变量，临时仓库里的 `git init`、`git config`、`git commit` 与 `git tag` 会落到外层仓库与共享 `.git/config` 上；测试进程与派生的 `git` 子进程要统一剔除 `GIT_DIR`、`GIT_WORK_TREE`、`GIT_INDEX_FILE`、`GIT_COMMON_DIR`、`GIT_OBJECT_DIRECTORY`、`GIT_ALTERNATE_OBJECT_DIRECTORIES`。证据：[#44](https://github.com/chialecode/spawn/pull/44)、[#45](https://github.com/chialecode/spawn/pull/45)、[#46](https://github.com/chialecode/spawn/pull/46)。出现 1 次。
+- **叠在其他 PR 分支上的 PR 没有 CI 结果。** `ci.yml` 只对目标为 `main` 的 PR 触发，叠放 PR 在下层合并、base 自动改到 `main` 之前只有 DCO 检查；提交前在本机跑完快速门禁，PR 里写明 CI 待 base 改到 `main` 后回填。证据：[#87](https://github.com/chialecode/spawn/pull/87)、[#88](https://github.com/chialecode/spawn/pull/88)。出现 1 次。
+
+## WPF 界面
+
+- **把绑定挪进另一个 XAML 文件前，先确认那里声明了同名转换器。** `MainWindow.xaml`、`SaveWorkbenchControl.xaml`、`SavesOverviewControl.xaml` 等各有自己的资源字典，`StrNotEmptyToVis` 这类 `StaticResource` 转换器不会跨控件继承；漏声明时编译能过，打开窗口即抛 `XamlParseException` 闪退。`MainWindow_HeadlessStaInitializeComponent_SucceedsWithoutShowingWindow` 能抓到，改 XAML 后至少跑它。证据：[#84](https://github.com/chialecode/spawn/issues/84)。出现 1 次。
 
 ## 打包与安装
 

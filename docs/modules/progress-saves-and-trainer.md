@@ -106,7 +106,7 @@ stateDiagram-v2
     Matching --> Downloading : 用户选择候选并点击“下载所选版本”
     Matching --> FallbackBrowser : 403 / Challenge / HTML 负载
     FallbackBrowser --> Importing : 用户拖放本地文件
-    Unbound --> Importing : “导入本地文件”
+    Unbound --> Importing : “⋯ → 导入修改器文件”
     Downloading --> Verifying : 落入 .staging
     Importing --> Verifying
     Verifying --> Ready : 魔数/PE/清单字节核对通过并钉扎 SHA-256
@@ -382,7 +382,7 @@ stateDiagram-v2
   - Column 1（`52px` 图标栏）挂载已完整落地的第 3 个非空壳业务一级入口 **③ 修改器（`PrimaryNavSection.Trainers`）**，采用 `1.6px` / 选中 `2.0px` 线性滑块图标，存在活跃修改器会话时右上角同步点亮 `8px` 翡翠绿 `#10B981` 状态圆点；
   - Column 2（`264px` 上下文侧栏）在修改器视图顶部提供刷新按钮、固定 **`全部修改器总览`** 入口、带中文输入法（IME）组合态 `Enter` 防误触保护的检索框，以及按优先级排序的游戏列表（运行中修改器 → 已就绪已绑定修改器 → 可用单机 `Tier 0` / 混合单机 → 受保护屏蔽游戏）；
   - Column 3（右侧主面板）在选中 `全部修改器总览` 时展示全库统计摘要条、修改器文件夹与杀毒软件白名单快捷栏、活跃运行横幅及 `Recycling` 虚拟化已纳管修改器列表（支持直启/停止、打开沙箱、打开/复制有效 `https://` 外部来源网页、校验 SHA-256、VirusTotal 外链及经 `PlacementTarget.Tag` 桥接的 `⋯` 菜单移除；无修改器时显示明确区分外部网站检索与本地导入的空状态引导）；选中侧栏任意游戏时复用共享 `TrainerWorkbenchTemplate` 渲染单游戏工作台，并与游戏详情页 **`成就 (x/y) | 游戏数据 | 修改器`**（`GameDetailSubTab.Trainers`，头部 `⋯` 菜单含“打开修改器”）保持实时状态与选中项双向同步；设置页保留第 6 分类 **`修改器`**（`SettingsCategory.TrainerAndSandbox`，顶部一句话来源说明，可展开完整说明与外部网站白名单边界）。
-- 单区域唯一主按钮：未绑定 → `匹配修改器`（次要“导入本地文件”）；就绪 → `启动修改器`（`⋯` 菜单：重新匹配、导入覆盖、打开沙箱目录、打开/复制外部来源网页链接（有效 `https://` 时可见）、校验 SHA-256、重置开关显示、在 VirusTotal 查看哈希、红字“移除”，严格经 `PlacementTarget.Tag` 桥接 `DataContext`）；运行中 → 翡翠绿 `运行中 · 停止修改器`（次要“显示 / 隐藏原窗口”）。
+- 单区域唯一主按钮 + `⋯`（[UI 设计规范 §1.3](../design-rules/DESIGN.md#layout-density)）：未绑定 → `匹配修改器`（`⋯`：“导入修改器文件”；「英文搜索词」输入条常驻）；就绪 → `启动修改器`（`⋯` 菜单：换个词重新搜索（重新显示「英文搜索词」输入条）、导入覆盖、打开沙箱目录、打开/复制外部来源网页链接（有效 `https://` 时可见）、校验 SHA-256、重置开关显示、在 VirusTotal 查看哈希、红字“移除”，严格经 `PlacementTarget.Tag` 桥接 `DataContext`）；运行中 → 翡翠绿 `运行中 · 停止修改器`（`⋯`：“显示 / 隐藏原窗口”）。
 - 安全视觉：修复 `AntiCheatBadgeText` 硬编码绿色——`Tier 0` 不显示徽标、`Tier 1` 琥珀 `#F59E0B`、`Tier 2/3` 警戒红 `#DC2626`（玩家文案：`Tier 1/3`「网游 · 不能用修改器」，`Tier 2`「有反作弊 · 修改器受限」），`VerifiedOfflineBypass` 显示「离线模式 · 可用修改器」；受保护联网游戏的 `修改器` 页签仅渲染安全围栏说明卡（物理不渲染下载/启动控件）；混合单机渲染可展开离线校验面板（实时 AC 进程/驱动清零状态 + 显式确认勾选）；守卫非 `IdleSafe` 时顶部常驻等宽倒计时横幅并置灰运行/热键控件；`vgk.sys` 空闲驻留显示可折叠橙色警示条。
 - 热键列表虚拟化；深浅主题与 `1000 DIP` 窄窗口无截断。
 

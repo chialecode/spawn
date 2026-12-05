@@ -361,6 +361,26 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
     public bool CanModifyBoundTrainer => HasBoundTrainer && !IsRunningForCurrentGame && !IsBusy;
     public bool ShowRunningWindowToggleButton => ShowTrainerWorkspaceControls && IsRunningForCurrentGame;
 
+    /// <summary>Header keeps one primary button (#84); every other action lives in the ⋯ menu, available in all states.</summary>
+    public bool ShowMoreMenuButton => ShowTrainerWorkspaceControls;
+
+    /// <summary>
+    /// The English search-term strip shows before a trainer is installed, while search results or the browser fallback
+    /// are on screen, or after the player picks 「换个词重新搜索…」 in ⋯ (#84 review).
+    /// </summary>
+    public bool ShowSearchOverrideStrip => ShowUnboundSecondaryImportButton
+        || (ShowTrainerWorkspaceControls
+            && !IsRunningForCurrentGame
+            && (IsSearchOverrideRequested || HasMatchCandidates || RuntimeState == TrainerRuntimeState.FallbackBrowser));
+
+    [ObservableProperty]
+    private bool _isSearchOverrideRequested;
+
+    partial void OnIsSearchOverrideRequestedChanged(bool value) => OnPropertyChanged(nameof(ShowSearchOverrideStrip));
+
+    [RelayCommand]
+    private void OpenSearchOverride() => IsSearchOverrideRequested = true;
+
     public string OriginalWindowToggleButtonText => IsOriginalWindowVisible ? "隐藏原窗口" : "显示原窗口";
 
     public bool CanLaunchOrRunTrainer =>
@@ -521,6 +541,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             LatestSnapshotNoticeText = string.Empty;
             ExternalGameLaunchNotice = string.Empty;
             MatchCandidates.Clear();
+            IsSearchOverrideRequested = false;
         }
 
         PendingRollbackSnapshot = null;
@@ -2628,6 +2649,8 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         OnPropertyChanged(nameof(ShowReadyMoreMenuButton));
         OnPropertyChanged(nameof(CanModifyBoundTrainer));
         OnPropertyChanged(nameof(ShowRunningWindowToggleButton));
+        OnPropertyChanged(nameof(ShowMoreMenuButton));
+        OnPropertyChanged(nameof(ShowSearchOverrideStrip));
         OnPropertyChanged(nameof(OriginalWindowToggleButtonText));
         OnPropertyChanged(nameof(CanLaunchOrRunTrainer));
         OnPropertyChanged(nameof(IsPrimaryActionButtonEnabled));

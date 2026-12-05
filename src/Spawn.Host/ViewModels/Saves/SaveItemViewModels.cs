@@ -216,7 +216,7 @@ public sealed partial class SaveSnapshotRowViewModel : ObservableObject
         SaveSnapshotTriggerKind.PreRollbackSafety or SaveSnapshotTriggerKind.PreBranchSwitchSafety => "M12,2 L19,5 V11 C19,16 15.8,20.4 12,22 C8.2,20.4 5,16 5,11 V5 Z",
         SaveSnapshotTriggerKind.PreTrainerImport => "M6,4 V9 M6,13 V20 M12,4 V14 M12,18 V20 M18,4 V7 M18,11 V20",
         SaveSnapshotTriggerKind.CloudPull or SaveSnapshotTriggerKind.CloudDivergenceBackup => "M6.5,18 H17.5 A4,4 0 0,0 18,10.1 A5.5,5.5 0 0,0 7.4,8.6 A3.8,3.8 0 0,0 6.5,18 Z",
-        SaveSnapshotTriggerKind.BranchFork => "M6,4 V20 M18,6 V10 C18,13 15,14 12,14 H6 M4,6 A2,2 0 1,0 8,6 A2,2 0 1,0 4,6 M16,6 A2,2 0 1,0 20,6 A2,2 0 1,0 16,6",
+        SaveSnapshotTriggerKind.BranchFork => "M6,8 V20 M18,8 V10 C18,13 15,14 12,14 H6 M4,6 A2,2 0 1,0 8,6 A2,2 0 1,0 4,6 M16,6 A2,2 0 1,0 20,6 A2,2 0 1,0 16,6",
         _ => "M5,4 H19 V20 L12,16 L5,20 Z",
     };
 

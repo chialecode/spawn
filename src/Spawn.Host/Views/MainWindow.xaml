@@ -2432,7 +2432,7 @@
                                      ToolTip="设置"
                                      AutomationProperties.Name="设置"
                                      IsChecked="{Binding ActiveSection, Converter={StaticResource EqToBool}, ConverterParameter={x:Static vm:PrimaryNavSection.Settings}}">
-                            <Path Data="M12,8.6 A3.4,3.4 0 1,0 12,15.4 A3.4,3.4 0 1,0 12,8.6 M19.4,13 A7.6,7.6 0 0,0 19.4,11 L21.2,9.6 L19.4,6.5 L17.2,7.3 A7.4,7.4 0 0,0 15.5,6.3 L15.2,4 H11.6 L11.3,6.3 A7.4,7.4 0 0,0 9.6,7.3 L7.4,6.5 L5.6,9.6 L7.4,11 A7.6,7.6 0 0,0 7.4,13 L5.6,14.4 L7.4,17.5 L9.6,16.7 A7.4,7.4 0 0,0 11.3,17.7 L11.6,20 H15.2 L15.5,17.7 A7.4,7.4 0 0,0 17.2,16.7 L19.4,17.5 L21.2,14.4 Z"
+                            <Path Data="M12,8.6 A3.4,3.4 0 1,0 12,15.4 A3.4,3.4 0 1,0 12,8.6 M18,13 A7.6,7.6 0 0,0 18,11 L19.8,9.6 L18,6.5 L15.8,7.3 A7.4,7.4 0 0,0 14.1,6.3 L13.8,4 H10.2 L9.9,6.3 A7.4,7.4 0 0,0 8.2,7.3 L6,6.5 L4.2,9.6 L6,11 A7.6,7.6 0 0,0 6,13 L4.2,14.4 L6,17.5 L8.2,16.7 A7.4,7.4 0 0,0 9.9,17.7 L10.2,20 H13.8 L14.1,17.7 A7.4,7.4 0 0,0 15.8,16.7 L18,17.5 L19.8,14.4 Z"
                                   Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
                                   StrokeThickness="1.6"
                                   Stretch="Uniform"
@@ -2517,7 +2517,7 @@
                                      AutomationProperties.Name="存档"
                                      IsChecked="{Binding ActiveSection, Converter={StaticResource EqToBool}, ConverterParameter={x:Static vm:PrimaryNavSection.Saves}}">
                             <Grid Width="24" Height="24">
-                                <Path Data="M6,5 V19 M18,7 V10 C18,13 15,14 12,14 H6 M4,5 A2,2 0 1,0 8,5 A2,2 0 1,0 4,5 M16,5 A2,2 0 1,0 20,5 A2,2 0 1,0 16,5 M4,19 A2,2 0 1,0 8,19 A2,2 0 1,0 4,19"
+                                <Path Data="M6,7 V17 M18,7 V10 C18,13 15,14 12,14 H6 M4,5 A2,2 0 1,0 8,5 A2,2 0 1,0 4,5 M16,5 A2,2 0 1,0 20,5 A2,2 0 1,0 16,5 M4,19 A2,2 0 1,0 8,19 A2,2 0 1,0 4,19"
                                       Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
                                       StrokeStartLineCap="Round"
                                       StrokeEndLineCap="Round"
@@ -3185,7 +3185,7 @@
                                             <DockPanel LastChildFill="False">
                                                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
                                                     <Path x:Name="OverviewIcon"
-                                                          Data="M6,5 V19 M18,7 V10 C18,13 15,14 12,14 H6 M4,5 A2,2 0 1,0 8,5 A2,2 0 1,0 4,5 M16,5 A2,2 0 1,0 20,5 A2,2 0 1,0 16,5"
+                                                          Data="M6,7 V19 M18,7 V10 C18,13 15,14 12,14 H6 M4,5 A2,2 0 1,0 8,5 A2,2 0 1,0 4,5 M16,5 A2,2 0 1,0 20,5 A2,2 0 1,0 16,5"
                                                           Stroke="{DynamicResource SecondaryTextBrush}"
                                                           StrokeThickness="1.55"
                                                           StrokeLineJoin="Round"
@@ -3603,7 +3603,7 @@
                                          GroupName="SettingsCategoryGroup"
                                          IsChecked="{Binding Settings.SelectedCategory, Converter={StaticResource EqToBool}, ConverterParameter={x:Static vm:SettingsCategory.SavesAndCloudSync}}">
                                 <StackPanel Orientation="Horizontal">
-                                    <Path Data="M6,5 V19 M18,7 V10 C18,13 15,14 12,14 H6 M4,5 A2,2 0 1,0 8,5 A2,2 0 1,0 4,5 M16,5 A2,2 0 1,0 20,5 A2,2 0 1,0 16,5"
+                                    <Path Data="M6,7 V19 M18,7 V10 C18,13 15,14 12,14 H6 M4,5 A2,2 0 1,0 8,5 A2,2 0 1,0 4,5 M16,5 A2,2 0 1,0 20,5 A2,2 0 1,0 16,5"
                                           Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
                                           StrokeThickness="1.6"
                                           StrokeStartLineCap="Round"

@@ -2175,6 +2175,12 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
             _suppressBranchSelectionCommand = false;
         }
 
+        if (!HasMultipleBranches && TreeFilterMode == SaveTreeFilterMode.CurrentBranch)
+        {
+            // The 「当前路线」 chip is hidden with a single route (#84); don't leave an invisible filter selected.
+            TreeFilterMode = SaveTreeFilterMode.All;
+        }
+
         RebuildLayoutRows(preserveSelectionId ?? graph.CurrentHeadSnapshotId);
     }
 

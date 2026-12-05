@@ -16,6 +16,7 @@
             <BooleanToVisibilityConverter x:Key="BoolToVis" />
             <conv:InverseBooleanToVisibilityConverter x:Key="InvBoolToVis" />
             <conv:NullToVisibilityConverter x:Key="NullToVis" />
+            <conv:StringNotEmptyToVisibilityConverter x:Key="StrNotEmptyToVis" />
         </ResourceDictionary>
     </UserControl.Resources>
 
@@ -38,7 +39,12 @@
                 Padding="0,0,0,16">
             <StackPanel>
                 <DockPanel LastChildFill="False">
-                    <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center" MaxWidth="620" Margin="0,0,16,0">
+                    <!-- Hidden until there is something to say (empty library, nothing played yet, before the first refresh) -->
+                    <StackPanel DockPanel.Dock="Left"
+                                VerticalAlignment="Center"
+                                MaxWidth="620"
+                                Margin="0,0,16,0"
+                                Visibility="{Binding SaveSafetyHeadlineText, Converter={StaticResource StrNotEmptyToVis}}">
                         <StackPanel Orientation="Horizontal">
                             <Ellipse Width="10"
                                      Height="10"
@@ -182,6 +188,7 @@
         <!-- Row 3 (*): Virtualized Per-Game Overview List -->
         <Grid Grid.Row="3">
             <ListBox ItemsSource="{Binding ManagedSaveGames}"
+                     KeyboardNavigation.TabNavigation="Continue"
                      Background="Transparent"
                      BorderThickness="0"
                      Padding="0,0,4,24"

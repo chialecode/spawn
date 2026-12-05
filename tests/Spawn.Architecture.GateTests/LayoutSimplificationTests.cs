@@ -102,7 +102,14 @@ public sealed class LayoutSimplificationTests
             HasCloudEndpoint = true,
             HasCloudConflict = true,
         });
-        Assert.Equal($"上次备份 {backedUpText} · 两台电脑的进度不同", conflict.PlayerStatusText);
+        // The conflict already shows as the row pill and the amber 「同步」 button; the status line doesn't repeat it.
+        Assert.Equal($"上次备份 {backedUpText}", conflict.PlayerStatusText);
+
+        var unplayedGame = new GameListItemViewModel(Game("unplayed", totalActiveSec: 0, lastPlayedUtc: null));
+        ManagedSaveGameOverviewItemViewModel unplayed = Row(new SaveLibraryGameOverviewDto { GameId = "unplayed", GameTitle = "U" }, unplayedGame);
+        Assert.False(unplayed.HasBeenPlayed);
+        Assert.False(unplayed.HasNeverBackedUp);
+        Assert.Equal("还没有备份", unplayed.PlayerStatusText);
     }
 
     [Fact]
@@ -119,8 +126,8 @@ public sealed class LayoutSimplificationTests
         Assert.Equal(1, CountOccurrences(played.PlaytimeLineText, "已玩"));
     }
 
-    private static ManagedSaveGameOverviewItemViewModel Row(SaveLibraryGameOverviewDto overview) =>
-        new(overview, game: null, onOpenTree: _ => { }, onQuickBackup: _ => Task.CompletedTask, onQuickSync: _ => Task.CompletedTask);
+    private static ManagedSaveGameOverviewItemViewModel Row(SaveLibraryGameOverviewDto overview, GameListItemViewModel? game = null) =>
+        new(overview, game, onOpenTree: _ => { }, onQuickBackup: _ => Task.CompletedTask, onQuickSync: _ => Task.CompletedTask);
 
     private static GameRecord Game(string id, long totalActiveSec, DateTimeOffset? lastPlayedUtc) => new()
     {

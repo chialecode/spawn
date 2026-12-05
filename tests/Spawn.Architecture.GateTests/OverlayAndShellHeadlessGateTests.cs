@@ -1485,6 +1485,9 @@ public sealed class OverlayAndShellHeadlessGateTests
             Assert.True(vm.ShowReadyMoreMenuButton);
             Assert.True(vm.ShowMoreMenuButton);
             Assert.False(vm.ShowSearchOverrideStrip);
+            vm.OpenSearchOverrideCommand.Execute(null); // ⋯ 「换个词重新搜索…」 brings the strip back for a bound trainer
+            Assert.True(vm.ShowSearchOverrideStrip);
+            vm.IsSearchOverrideRequested = false;
             Assert.Single(vm.Hotkeys);
 
             // VirusTotal hash link opens ONLY on explicit click and contains exact SHA-256 URL (never uploads file)

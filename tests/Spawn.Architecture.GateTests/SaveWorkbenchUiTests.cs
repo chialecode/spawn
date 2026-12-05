@@ -163,14 +163,15 @@ public sealed class SaveWorkbenchUiTests
             openFolder: _ => { },
             pickExportFolder: () => Path.GetTempPath());
 
-        await vm.LoadForGameAsync(new GameListItemViewModel(new GameRecord
+        var hollow = new GameListItemViewModel(new GameRecord
         {
             GameId = "hollow-sample",
             Title = "Hollow Sample",
             InstallDir = @"C:\Games\HollowSample",
             ExecutableRelPath = "hollow.exe",
             AntiCheatTier = AntiCheatTier.Tier0,
-        }));
+        });
+        await vm.LoadForGameAsync(hollow);
 
         Assert.Equal(2, vm.TotalSnapshotCount);
         Assert.False(vm.HasMultipleBranches);
@@ -185,6 +186,12 @@ public sealed class SaveWorkbenchUiTests
         Assert.Contains(untitled.SizeText, untitled.MetaLineTechnicalText, StringComparison.Ordinal);
         Assert.Contains(untitled.FileCountText, untitled.MetaLineTechnicalText, StringComparison.Ordinal);
         Assert.DoesNotContain(untitled.FileCountText, untitled.MetaLineText, StringComparison.Ordinal);
+
+        // A 「当前路线」 filter left over from a multi-route game is cleared: its chip is hidden with one route.
+        vm.TreeFilterMode = SaveTreeFilterMode.CurrentBranch;
+        await vm.LoadForGameAsync(hollow);
+        Assert.Equal(SaveTreeFilterMode.All, vm.TreeFilterMode);
+        Assert.Equal(2, vm.GraphRows.Count);
     }
 
     [Fact]

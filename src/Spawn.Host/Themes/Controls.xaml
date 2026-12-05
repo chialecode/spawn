@@ -1103,7 +1103,8 @@
         <Setter Property="IsIndeterminate" Value="True" />
     </Style>
 
-    <!-- 17. Row button that stays in layout but only shows on row hover or keyboard focus (#84: one persistent button per row). -->
+    <!-- 17. Row button that stays in layout but only shows on row hover or keyboard focus (#84: one persistent button per row).
+         Only works inside a ListBoxItem; give the host ListBox KeyboardNavigation.TabNavigation="Continue" so Tab reaches every row's buttons. -->
     <Style x:Key="HoverRevealRowButtonStyle" TargetType="Button" BasedOn="{StaticResource SecondaryCapsuleButtonStyle}">
         <Setter Property="Opacity" Value="0" />
         <Style.Triggers>
@@ -1115,6 +1116,8 @@
             </DataTrigger>
             <Trigger Property="IsKeyboardFocused" Value="True">
                 <Setter Property="Opacity" Value="1" />
+                <!-- The base capsule style has no focus visual; mark which revealed button has keyboard focus. -->
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
             </Trigger>
         </Style.Triggers>
     </Style>

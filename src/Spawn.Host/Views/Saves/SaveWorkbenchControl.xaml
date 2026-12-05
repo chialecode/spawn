@@ -2068,7 +2068,7 @@
                                         <MenuItem Header="恢复到游戏"
                                                   Command="{Binding RequestRollbackSelectedCommand}"
                                                   IsEnabled="{Binding CanRollbackSelected}" />
-                                        <MenuItem Header="从这里开新路线"
+                                        <MenuItem Header="从这里开新路线…"
                                                   Command="{Binding OpenForkPopoverFromSelectedCommand}"
                                                   IsEnabled="{Binding CanForkFromSelected}" />
                                         <Separator />

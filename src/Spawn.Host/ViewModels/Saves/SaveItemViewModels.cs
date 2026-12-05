@@ -535,7 +535,10 @@ public sealed partial class ManagedSaveGameOverviewItemViewModel : ObservableObj
         ? $"最近备份 {Overview.LastSnapshotAtUtc.Value.ToLocalTime():yyyy-MM-dd HH:mm}"
         : "还没有备份";
 
-    /// <summary>Row status for players (#84): when the last backup happened, plus cloud state only if cloud sync is set up.</summary>
+    /// <summary>
+    /// Row status for players (#84): when the last backup happened, plus cloud state only if cloud sync is set up.
+    /// A sync conflict is already shown by the row's 「⚠ 进度不同」 pill and amber 「同步」 button, so it is not repeated here.
+    /// </summary>
     public string PlayerStatusText
     {
         get
@@ -543,12 +546,7 @@ public sealed partial class ManagedSaveGameOverviewItemViewModel : ObservableObj
             string backup = Overview.LastSnapshotAtUtc.HasValue
                 ? $"上次备份 {UiFormatters.FormatRelativeTime(Overview.LastSnapshotAtUtc.Value)}"
                 : "还没有备份";
-            if (HasCloudConflict)
-            {
-                return $"{backup} · 两台电脑的进度不同";
-            }
-
-            if (!HasCloudEndpoint)
+            if (!HasCloudEndpoint || HasCloudConflict)
             {
                 return backup;
             }
@@ -559,7 +557,11 @@ public sealed partial class ManagedSaveGameOverviewItemViewModel : ObservableObj
         }
     }
 
-    public bool HasNeverBackedUp => SnapshotCount == 0;
+    /// <summary>Unplayed games have nothing to back up yet; only played games count toward "还没有备份" warnings.</summary>
+    public bool HasBeenPlayed => Game?.HasEverPlayed ?? true;
+
+    /// <summary>Amber "还没有备份": played at least once and never backed up.</summary>
+    public bool HasNeverBackedUp => SnapshotCount == 0 && HasBeenPlayed;
 
     /// <summary>The route pill only matters when the player switched away from the main route.</summary>
     public bool IsOnSideRoute => !string.Equals(ActiveBranchName, "main", StringComparison.OrdinalIgnoreCase);

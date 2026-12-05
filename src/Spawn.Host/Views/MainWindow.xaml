@@ -1476,9 +1476,9 @@
                                                         Visibility="{Binding ShowRunningWindowToggleButton, Converter={StaticResource BoolToVis}}" />
                                                 <StackPanel Visibility="{Binding ShowReadyMoreMenuButton, Converter={StaticResource BoolToVis}}">
                                                     <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                            Content="重新搜索"
+                                                            Content="换个词重新搜索…"
                                                             Click="OnAnyPopupMenuItemClick"
-                                                            Command="{Binding MatchTrainersCommand}" />
+                                                            Command="{Binding OpenSearchOverrideCommand}" />
                                                     <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
                                                             Content="导入新版本"
                                                             Click="OnAnyPopupMenuItemClick"
@@ -1536,7 +1536,7 @@
                                    Visibility="{Binding BusyMessage, Converter={StaticResource StrNotEmptyToVis}}" />
                     </StackPanel>
 
-                    <!-- Optional English Search Override Strip (with Submit Button + IME-Guarded Enter); only before a trainer is installed -->
+                    <!-- Optional English Search Override Strip (with Submit Button + IME-Guarded Enter); before a trainer is installed, with results on screen, or via ⋯ 「换个词重新搜索…」 -->
                     <Grid Margin="0,8,0,0"
                           Visibility="{Binding ShowSearchOverrideStrip, Converter={StaticResource BoolToVis}}">
                         <Grid.ColumnDefinitions>

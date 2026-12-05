@@ -99,6 +99,10 @@ python -B scripts/package.py --install-dev
 - 出现 3 次的教训提升进本目录的规则或 [AGENTS](../../AGENTS.md)，并从 LESSONS 删除。
 - 与本项目无关、对其他项目也适用的教训（工具链、平台陷阱、流程），在其他项目仓库里开 `chore` issue 分享，不在本仓库写其他项目的名字。
 
+已提升的规则（出现 3 次）：
+
+- **含反斜杠的代码或替换表不要经 Git Bash 的 heredoc 写入。** 本机 Agent 的命令通道会把 heredoc 里的 `\\\\` 折成 `\\`、`\\n` 折成真换行，生成的 C# 字符串、正则或 Windows 路径悄悄变样，替换脚本因匹配不到而失败，或更糟地写进错误内容；改用编辑工具直接写文件，或在脚本里用 `chr(92)` 拼反斜杠，写完用 `repr` 或 `cat -A` 核对。证据：[#83](https://github.com/chialecode/spawn/issues/83)、[#84](https://github.com/chialecode/spawn/issues/84)。
+
 <a id="weekly"></a>
 <a id="dependency-inventory"></a>
 ## 6. 每周维护：依赖、漏洞与无用文件

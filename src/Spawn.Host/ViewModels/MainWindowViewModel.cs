@@ -4234,9 +4234,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     private void UpdateSaveSafetySummary(List<ManagedSaveGameOverviewItemViewModel> games)
     {
+        // Only games that were played or already have backups count; an unplayed game has no save to protect yet.
+        List<ManagedSaveGameOverviewItemViewModel> relevant = games.Where(g => g.HasBeenPlayed || g.SnapshotCount > 0).ToList();
         (SaveSafetyHeadlineText, SaveSafetyDetailText, IsSaveSafetyWarning) = BuildSaveSafetySummary(
-            games.Count,
-            games.Count(g => g.SnapshotCount == 0),
+            relevant.Count,
+            relevant.Count(g => g.SnapshotCount == 0),
             games.Select(g => g.Overview.LastSnapshotAtUtc).Where(t => t.HasValue).Select(t => t!.Value).DefaultIfEmpty().Max(),
             HasAnyCloudSyncEndpoint,
             DateTimeOffset.Now);

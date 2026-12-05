@@ -74,6 +74,11 @@ public partial class MainWindow : Window
 
         _viewModel.ConfirmPromptHandler = ShowNativeConfirmDialog;
         _viewModel.EditGamePropertiesHandler = ShowGamePropertiesDialog;
+        _viewModel.FolderPickerHandler = ShowFolderPicker;
+
+        // Coming back to the window after plugging a drive in or moving a folder in Explorer refreshes the
+        // "找不到文件" state without a restart (#96).
+        Activated += (_, _) => _viewModel.RecheckInstallFolders();
 
         _placementSaveDebounceTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
         {
@@ -1061,6 +1066,25 @@ public partial class MainWindow : Window
         };
 
         return dialog;
+    }
+
+    private string? ShowFolderPicker(ShellFolderPickerRequest request)
+    {
+        var dialog = new OpenFolderDialog
+        {
+            Title = request.Title,
+            Multiselect = false,
+        };
+
+        // The view model already resolved an existing folder off the UI thread.
+        if (!string.IsNullOrWhiteSpace(request.InitialDirectory))
+        {
+            dialog.InitialDirectory = request.InitialDirectory;
+        }
+
+        return dialog.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dialog.FolderName)
+            ? dialog.FolderName
+            : null;
     }
 
     private bool ShowNativeConfirmDialog(ShellConfirmPrompt prompt)

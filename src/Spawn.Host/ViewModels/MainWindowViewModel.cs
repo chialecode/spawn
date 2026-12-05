@@ -23,6 +23,13 @@ public sealed record ShellConfirmPrompt(
     string CancelLabel = "取消",
     bool IsDanger = false);
 
+/// <summary>
+/// Request to let the player pick a folder (for example the new location of a moved game, #96).
+/// </summary>
+public sealed record ShellFolderPickerRequest(
+    string Title,
+    string? InitialDirectory = null);
+
 public sealed record GamePropertiesEditRequest(
     string GameId,
     string Title,
@@ -192,6 +199,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     /// When unset in headless tests, defaults to confirming so legacy tests remain non-blocking.
     /// </summary>
     public Func<ShellConfirmPrompt, bool>? ConfirmPromptHandler { get; set; }
+
+    /// <summary>
+    /// Host window folder picker; returns the chosen folder or <see langword="null"/> when cancelled.
+    /// Unset in headless runs, where commands that need a folder report that picking is unavailable.
+    /// </summary>
+    public Func<ShellFolderPickerRequest, string?>? FolderPickerHandler { get; set; }
 
     /// <summary>
     /// Host window native Game Properties editor dialog delegate.
@@ -370,6 +383,70 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private string _unimportedLocalGamesHintText = string.Empty;
+
+    // Games whose install folder disappeared, e.g. after the player moved their library (#96).
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowMissingGamesBanner))]
+    [NotifyPropertyChangedFor(nameof(MissingGamesBannerText))]
+    private int _missingInstallGameCount;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasRelocatedMissingGames))]
+    [NotifyPropertyChangedFor(nameof(MissingGamesBannerText))]
+    [NotifyPropertyChangedFor(nameof(MergeAllRelocatedGamesButtonText))]
+    private int _relocatedMissingGameCount;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowMissingGamesBanner))]
+    private bool _isMissingGamesBannerDismissed;
+
+    private HashSet<string> _lastMissingGameIds = new(StringComparer.OrdinalIgnoreCase);
+    private int _missingInstallRefreshVersion;
+
+    /// <summary>
+    /// The latest background check of game install folders, started by every library reload. Exposed so callers
+    /// (and tests) can wait for the missing-folder state to settle.
+    /// </summary>
+    public Task MissingInstallRefreshTask { get; private set; } = Task.CompletedTask;
+
+    public bool ShowMissingGamesBanner => MissingInstallGameCount > 0 && !IsMissingGamesBannerDismissed;
+
+    public bool HasRelocatedMissingGames => RelocatedMissingGameCount > 0;
+
+    public string MergeAllRelocatedGamesButtonText => RelocatedMissingGameCount > 1
+        ? string.Create(CultureInfo.InvariantCulture, $"全部合并（{RelocatedMissingGameCount}）")
+        : "合并到新位置";
+
+    public string MissingGamesBannerText
+    {
+        get
+        {
+            int missing = MissingInstallGameCount;
+            int relocated = RelocatedMissingGameCount;
+            if (missing <= 0)
+            {
+                return string.Empty;
+            }
+
+            if (relocated >= missing)
+            {
+                return string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"有 {missing} 款游戏换了位置：原来的文件夹找不到了，但在新位置找到了同一款游戏。合并后，原来的游玩记录、存档备份和修改器都会保留。");
+            }
+
+            if (relocated > 0)
+            {
+                return string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"有 {missing} 款游戏找不到文件（文件夹被移动、删除，或硬盘没有连接），其中 {relocated} 款在新位置找到了同一款游戏，可以直接合并。");
+            }
+
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"有 {missing} 款游戏找不到文件（文件夹被移动、删除，或硬盘没有连接）。可以在游戏页重新指定位置，或从游戏库移除。");
+        }
+    }
 
     // Selected game's achievement workbench states
     [ObservableProperty]
@@ -649,7 +726,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     };
 
     public bool IsPrimaryLaunchButtonEnabled => SelectedGame is not null
+        && !IsSelectedGameLaunchBlockedByMissingFiles
         && PrimaryLaunchButtonPhase is GameLaunchButtonPhase.Idle or GameLaunchButtonPhase.Running;
+
+    private bool IsSelectedGameLaunchBlockedByMissingFiles =>
+        SelectedGame is { IsInstallMissing: true } game
+        && PrimaryLaunchButtonPhase == GameLaunchButtonPhase.Idle
+        && !game.IsRunning;
 
     public string PrimaryLaunchButtonText => PrimaryLaunchButtonPhase switch
     {
@@ -663,17 +746,19 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _ => "启动游戏",
     };
 
-    public string PrimaryLaunchButtonToolTip => PrimaryLaunchButtonPhase switch
-    {
-        GameLaunchButtonPhase.Launching => "正在拉起游戏主程序，请稍候…",
-        GameLaunchButtonPhase.WaitingForWindow => "正在等待启动器交接游戏主窗口…",
-        GameLaunchButtonPhase.Running => "游戏正在运行；点击将二次确认后停止游戏",
-        GameLaunchButtonPhase.Stopping => "正在安全结束游戏进程…",
-        GameLaunchButtonPhase.GuardCooldownLocked => string.Create(
-            CultureInfo.InvariantCulture,
-            $"网游刚退出，{Math.Max(1, Math.Ceiling(GuardCooldownRemainingSeconds)):0} 秒后可以启动"),
-        _ => "启动当前游戏并自动追踪游玩时长与成就进度",
-    };
+    public string PrimaryLaunchButtonToolTip => IsSelectedGameLaunchBlockedByMissingFiles
+        ? "找不到游戏文件，先在上方把它合并到新位置或重新指定位置"
+        : PrimaryLaunchButtonPhase switch
+        {
+            GameLaunchButtonPhase.Launching => "正在拉起游戏主程序，请稍候…",
+            GameLaunchButtonPhase.WaitingForWindow => "正在等待启动器交接游戏主窗口…",
+            GameLaunchButtonPhase.Running => "游戏正在运行；点击将二次确认后停止游戏",
+            GameLaunchButtonPhase.Stopping => "正在安全结束游戏进程…",
+            GameLaunchButtonPhase.GuardCooldownLocked => string.Create(
+                CultureInfo.InvariantCulture,
+                $"网游刚退出，{Math.Max(1, Math.Ceiling(GuardCooldownRemainingSeconds)):0} 秒后可以启动"),
+            _ => "启动当前游戏并自动追踪游玩时长与成就进度",
+        };
 
     public bool ShowPrimaryLaunchPlayGlyph => PrimaryLaunchButtonPhase == GameLaunchButtonPhase.Idle;
 
@@ -2114,6 +2199,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (game.IsInstallMissing)
+        {
+            ShowStatusBanner($"找不到《{game.Title}》的游戏文件，先把它合并到新位置或重新指定位置", isError: true);
+            return;
+        }
+
         if (GuardPhase == AntiCheatGuardPhase.CooldownLocked)
         {
             ShowStatusBanner(
@@ -2165,7 +2256,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         if (game is null || !Directory.Exists(game.Record.InstallDir))
         {
-            ShowStatusBanner("游戏安装目录不存在", isError: true);
+            ShowStatusBanner("找不到游戏文件夹，它可能被挪走或删掉了", isError: true);
             return;
         }
 
@@ -2622,35 +2713,365 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         bool removed = await _libraryService.RemoveGameAsync(removedGameId).ConfigureAwait(true);
         if (removed)
         {
-            Interlocked.Increment(ref _userSelectionVersion);
-            if (SelectedGame is not null && string.Equals(SelectedGame.GameId, removedGameId, StringComparison.OrdinalIgnoreCase))
-            {
-                SelectedGame = null;
-            }
-
-            if (SelectedSaveGame is not null && string.Equals(SelectedSaveGame.GameId, removedGameId, StringComparison.OrdinalIgnoreCase))
-            {
-                SelectedSaveGame = null;
-                IsSaveOverviewSelected = true;
-                _ = Saves.LoadForGameAsync(null);
-            }
-
-            if (SelectedAchievementsGame is not null && string.Equals(SelectedAchievementsGame.GameId, removedGameId, StringComparison.OrdinalIgnoreCase))
-            {
-                SelectedAchievementsGame = null;
-                IsAchievementsOverviewSelected = true;
-            }
-
-            if (SelectedTrainerGame is not null && string.Equals(SelectedTrainerGame.GameId, removedGameId, StringComparison.OrdinalIgnoreCase))
-            {
-                SelectedTrainerGame = null;
-                IsTrainerOverviewSelected = true;
-            }
-
+            RetargetSelectionsAfterGameRemoved(removedGameId);
             await EnqueueLibraryReloadAsync(LibraryReloadRequest.PreserveCurrent()).ConfigureAwait(true);
             RefreshUnimportedLocalGamesHint();
             ShowStatusBanner($"已从游戏库移除《{title}》（游戏本体与存档文件完好保留）", isError: false);
         }
+    }
+
+    /// <summary>
+    /// Clears every section's selection that still points at a game record that no longer exists. The library
+    /// selection moves to <paramref name="replacement"/> when one is given (the record it was merged into).
+    /// </summary>
+    private void RetargetSelectionsAfterGameRemoved(string removedGameId, GameListItemViewModel? replacement = null)
+    {
+        Interlocked.Increment(ref _userSelectionVersion);
+        if (SelectedGame is not null && string.Equals(SelectedGame.GameId, removedGameId, StringComparison.OrdinalIgnoreCase))
+        {
+            SelectedGame = replacement;
+        }
+
+        if (SelectedSaveGame is not null && string.Equals(SelectedSaveGame.GameId, removedGameId, StringComparison.OrdinalIgnoreCase))
+        {
+            SelectedSaveGame = null;
+            IsSaveOverviewSelected = true;
+            _ = Saves.LoadForGameAsync(null);
+        }
+
+        if (SelectedAchievementsGame is not null && string.Equals(SelectedAchievementsGame.GameId, removedGameId, StringComparison.OrdinalIgnoreCase))
+        {
+            SelectedAchievementsGame = null;
+            IsAchievementsOverviewSelected = true;
+        }
+
+        if (SelectedTrainerGame is not null && string.Equals(SelectedTrainerGame.GameId, removedGameId, StringComparison.OrdinalIgnoreCase))
+        {
+            SelectedTrainerGame = null;
+            IsTrainerOverviewSelected = true;
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Moved / Missing Game Folders (#96)
+    // -------------------------------------------------------------------------
+
+    [RelayCommand]
+    private void DismissMissingGamesBanner() => IsMissingGamesBannerDismissed = true;
+
+    [RelayCommand]
+    private void ShowFirstMissingGame()
+    {
+        GameListItemViewModel? first = AllGames.FirstOrDefault(static g => g.HasRelocatedCopy)
+                                       ?? AllGames.FirstOrDefault(static g => g.IsInstallMissing);
+        if (first is not null)
+        {
+            SelectLibraryGame(first);
+        }
+    }
+
+    [RelayCommand]
+    private async Task MergeRelocatedGameAsync(GameListItemViewModel? game)
+    {
+        if (game?.RelocatedCopy is not { } copy || !game.IsInstallMissing)
+        {
+            return;
+        }
+
+        await ConfirmAndMergeRelocatedGameAsync(game, copy).ConfigureAwait(true);
+    }
+
+    [RelayCommand]
+    private async Task MergeAllRelocatedGamesAsync()
+    {
+        if (IsBusyWorking)
+        {
+            return;
+        }
+
+        var pairs = AllGames
+            .Where(static g => g.HasRelocatedCopy)
+            .Select(static g => (Missing: g, Copy: g.RelocatedCopy!))
+            .ToList();
+        if (pairs.Count == 0)
+        {
+            return;
+        }
+
+        if (pairs.Count == 1)
+        {
+            await ConfirmAndMergeRelocatedGameAsync(pairs[0].Missing, pairs[0].Copy).ConfigureAwait(true);
+            return;
+        }
+
+        if (pairs.FirstOrDefault(static p => p.Missing.IsRunning || p.Copy.IsRunning) is { Copy: not null } running)
+        {
+            ShowStatusBanner($"《{running.Copy.Title}》正在运行，请先退出游戏再合并", isError: true);
+            return;
+        }
+
+        const int maxListed = 8;
+        string titles = string.Join("\n", pairs.Take(maxListed).Select(static p => $"• 《{p.Missing.Title}》"));
+        if (pairs.Count > maxListed)
+        {
+            titles += string.Create(CultureInfo.InvariantCulture, $"\n… 共 {pairs.Count} 款");
+        }
+
+        bool confirmed = ConfirmAction(new ShellConfirmPrompt(
+            Title: string.Create(CultureInfo.InvariantCulture, $"把 {pairs.Count} 款游戏合并到新位置？"),
+            Message: "这些游戏原来的文件夹找不到了，但在新位置找到了同一款游戏：\n"
+                     + titles
+                     + "\n\n合并后，它们原来的游玩记录、存档备份和修改器会接到新位置上，每款游戏只留一条。"
+                     + "新位置那些重复的记录会被去掉；游戏文件不会被移动或删除。",
+            ConfirmLabel: "全部合并",
+            CancelLabel: "取消"));
+        if (!confirmed)
+        {
+            return;
+        }
+
+        IsBusyWorking = true;
+        int mergedCount = 0;
+        var failures = new List<string>();
+        try
+        {
+            foreach (var (missing, copy) in pairs)
+            {
+                GameRelocationMergeResult result = await MergeRelocatedPairCoreAsync(missing, copy).ConfigureAwait(true);
+                if (result.Succeeded)
+                {
+                    mergedCount++;
+                }
+                else
+                {
+                    failures.Add(result.FailureReason ?? $"合并《{missing.Title}》失败。");
+                }
+            }
+
+            await EnqueueLibraryReloadAsync(LibraryReloadRequest.PreserveCurrent()).ConfigureAwait(true);
+        }
+        finally
+        {
+            IsBusyWorking = false;
+        }
+
+        if (failures.Count == 0)
+        {
+            ShowStatusBanner(
+                string.Create(CultureInfo.InvariantCulture, $"已把 {mergedCount} 款游戏合并到新位置，原来的游玩记录、存档备份和修改器都保留了"),
+                isError: false);
+        }
+        else
+        {
+            ShowStatusBanner(
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"合并了 {mergedCount} 款，{failures.Count} 款没有合并：{failures[0]}"),
+                isError: true);
+        }
+    }
+
+    [RelayCommand]
+    private async Task RelocateMissingGameAsync(GameListItemViewModel? game)
+    {
+        if (game is null || IsBusyWorking)
+        {
+            return;
+        }
+
+        if (game.IsRunning)
+        {
+            ShowStatusBanner($"《{game.Title}》正在运行，请先退出游戏再重新指定位置", isError: true);
+            return;
+        }
+
+        if (FolderPickerHandler is null)
+        {
+            ShowStatusBanner("当前环境不能选择文件夹", isError: true);
+            return;
+        }
+
+        string? picked = FolderPickerHandler(new ShellFolderPickerRequest(
+            Title: $"选择《{game.Title}》现在所在的文件夹",
+            InitialDirectory: FindNearestExistingDirectory(game.Record.InstallDir)));
+        if (string.IsNullOrWhiteSpace(picked))
+        {
+            return;
+        }
+
+        string? target = TryNormalizeDirectory(picked);
+        if (target is null || !Directory.Exists(target))
+        {
+            ShowStatusBanner($"找不到文件夹：{picked}", isError: true);
+            return;
+        }
+
+        if (TryNormalizeDirectory(game.Record.InstallDir) is { } currentDir
+            && string.Equals(currentDir, target, StringComparison.OrdinalIgnoreCase))
+        {
+            ShowStatusBanner($"《{game.Title}》已经在这个位置了", isError: false);
+            return;
+        }
+
+        GameListItemViewModel? owner = AllGames.FirstOrDefault(g =>
+            !ReferenceEquals(g, game)
+            && TryNormalizeDirectory(g.Record.InstallDir) is { } dir
+            && string.Equals(dir, target, StringComparison.OrdinalIgnoreCase));
+        if (owner is not null)
+        {
+            if (RelocatedGameMatcher.IsSameGame(game.Record, owner.Record))
+            {
+                // The new folder was already imported as a separate entry: fold that entry into this one instead.
+                await ConfirmAndMergeRelocatedGameAsync(game, owner).ConfigureAwait(true);
+            }
+            else
+            {
+                ShowStatusBanner(
+                    $"这个文件夹已经是游戏库里《{owner.Title}》的位置。如果它们是同一款游戏，先把《{owner.Title}》从游戏库移除，再重新指定位置。",
+                    isError: true);
+            }
+
+            return;
+        }
+
+        string oldExe = game.Record.ExecutableRelPath;
+        string exeWarning = File.Exists(Path.Combine(target, oldExe))
+            ? string.Empty
+            : $"\n\n⚠ 这个文件夹里没有找到原来的主程序（{oldExe}），请确认选的是同一款游戏。";
+        bool confirmed = ConfirmAction(new ShellConfirmPrompt(
+            Title: $"把《{game.Title}》的位置改到这里？",
+            Message: $"原来的位置：\n{game.Record.InstallDir}\n\n新的位置：\n{target}\n\n"
+                     + $"《{game.Title}》的游玩记录、存档备份和修改器都会保留；游戏文件不会被移动或删除。{exeWarning}",
+            ConfirmLabel: "改到这里",
+            CancelLabel: "取消"));
+        if (!confirmed)
+        {
+            return;
+        }
+
+        string title = game.Title;
+        IsBusyWorking = true;
+        try
+        {
+            GameRecord? relocated = await _libraryService.RelocateGameDirectoryAsync(game.GameId, target).ConfigureAwait(true);
+            await EnqueueLibraryReloadAsync(LibraryReloadRequest.PreserveCurrent()).ConfigureAwait(true);
+            if (relocated is null)
+            {
+                ShowStatusBanner(
+                    $"没能把《{title}》改到这个文件夹：里面没有找到游戏主程序，或它已经属于游戏库里的另一款游戏",
+                    isError: true);
+            }
+            else
+            {
+                ShowStatusBanner($"已把《{relocated.Title}》的位置改到：{relocated.InstallDir}", isError: false);
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowStatusBanner($"重新指定位置失败：{ex.Message}", isError: true);
+        }
+        finally
+        {
+            IsBusyWorking = false;
+        }
+    }
+
+    private async Task ConfirmAndMergeRelocatedGameAsync(GameListItemViewModel game, GameListItemViewModel copy)
+    {
+        if (IsBusyWorking)
+        {
+            return;
+        }
+
+        if (game.IsRunning || copy.IsRunning)
+        {
+            ShowStatusBanner($"《{copy.Title}》正在运行，请先退出游戏再合并", isError: true);
+            return;
+        }
+
+        bool confirmed = ConfirmAction(new ShellConfirmPrompt(
+            Title: $"把《{game.Title}》合并到新位置？",
+            Message: $"原来的位置找不到了：\n{game.Record.InstallDir}\n\n新的位置：\n{copy.Record.InstallDir}\n\n"
+                     + $"合并后，《{game.Title}》原来的游玩记录、存档备份和修改器会接到新位置上，游戏库里只留一条。"
+                     + "新位置那条重复的记录会被去掉；游戏文件不会被移动或删除。",
+            ConfirmLabel: "合并",
+            CancelLabel: "取消"));
+        if (!confirmed)
+        {
+            return;
+        }
+
+        string title = game.Title;
+        GameRelocationMergeResult result;
+        IsBusyWorking = true;
+        try
+        {
+            result = await MergeRelocatedPairCoreAsync(game, copy).ConfigureAwait(true);
+            await EnqueueLibraryReloadAsync(LibraryReloadRequest.PreserveCurrent()).ConfigureAwait(true);
+        }
+        finally
+        {
+            IsBusyWorking = false;
+        }
+
+        ShowStatusBanner(
+            result.Succeeded
+                ? $"已把《{title}》合并到新位置，原来的游玩记录、存档备份和修改器都保留了"
+                : result.FailureReason ?? $"合并《{title}》失败",
+            isError: !result.Succeeded);
+    }
+
+    private async Task<GameRelocationMergeResult> MergeRelocatedPairCoreAsync(GameListItemViewModel game, GameListItemViewModel copy)
+    {
+        GameRelocationMergeResult result;
+        try
+        {
+            result = await _libraryService.MergeRelocatedDuplicateAsync(game.GameId, copy.GameId).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            return GameRelocationMergeResult.Fail($"合并《{game.Title}》失败：{ex.Message}");
+        }
+
+        if (result.Succeeded)
+        {
+            RetargetSelectionsAfterGameRemoved(copy.GameId, replacement: game);
+        }
+
+        return result;
+    }
+
+    private static string? TryNormalizeDirectory(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path.Trim().Trim('"')));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+
+    private static string? FindNearestExistingDirectory(string? path)
+    {
+        string? current = TryNormalizeDirectory(path);
+        while (!string.IsNullOrEmpty(current))
+        {
+            if (Directory.Exists(current))
+            {
+                return current;
+            }
+
+            current = Path.GetDirectoryName(current);
+        }
+
+        return null;
     }
 
     // -------------------------------------------------------------------------
@@ -3358,6 +3779,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         ApplyAchievementsCenterAggregates(AllGames, summariesByGameId, recentUnlocks);
         RefreshUnimportedLocalGamesHint();
+
+        // Not awaited: an unreachable network drive can stall Directory.Exists for many seconds, and that must not hold
+        // up this reload pass or the ones queued behind it.
+        MissingInstallRefreshTask = RefreshMissingInstallStateAsync();
         OnPropertyChanged(nameof(HasAnyRunningGame));
         OnPropertyChanged(nameof(CanSyncAllCloudSaves));
         OnPropertyChanged(nameof(LibraryRailToolTip));
@@ -4029,6 +4454,90 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             HasUnimportedLocalGamesHint = false;
             UnimportedLocalGamesHintText = string.Empty;
         }
+    }
+
+    /// <summary>
+    /// Checks every library entry's install folder off the UI thread (slow or disconnected drives must not freeze the
+    /// window), then marks the missing ones and pairs each with a single same-game copy found elsewhere (#96).
+    /// </summary>
+    private async Task RefreshMissingInstallStateAsync()
+    {
+        int version = Interlocked.Increment(ref _missingInstallRefreshVersion);
+        var folders = AllGames.Select(static g => (g.GameId, g.Record.InstallDir)).ToList();
+        try
+        {
+            HashSet<string> missingIds = await Task.Run(() => folders
+                    .Where(static f => string.IsNullOrWhiteSpace(f.InstallDir) || !Directory.Exists(f.InstallDir))
+                    .Select(static f => f.GameId)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase))
+                .ConfigureAwait(true);
+
+            // A newer reload already started its own check; only the latest result may touch the UI.
+            if (version != Volatile.Read(ref _missingInstallRefreshVersion) || Volatile.Read(ref _isDisposed) != 0)
+            {
+                return;
+            }
+
+            ApplyMissingInstallState(missingIds);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+        {
+            // Best effort: keep the previous missing-folder state; the next library reload checks again.
+        }
+    }
+
+    private void ApplyMissingInstallState(HashSet<string> missingIds)
+    {
+        var present = AllGames.Where(g => !missingIds.Contains(g.GameId)).ToList();
+        var presentById = present.ToDictionary(static g => g.GameId, StringComparer.OrdinalIgnoreCase);
+        var presentRecords = present.Select(static g => g.Record).ToList();
+
+        var copyByMissing = new Dictionary<GameListItemViewModel, GameListItemViewModel>();
+        foreach (var game in AllGames.Where(g => missingIds.Contains(g.GameId)))
+        {
+            if (RelocatedGameMatcher.FindRelocatedCopy(game.Record, presentRecords) is { } copyRecord
+                && presentById.TryGetValue(copyRecord.GameId, out var copy))
+            {
+                copyByMissing[game] = copy;
+            }
+        }
+
+        // Two missing entries claiming the same copy (the game was moved more than once) is ambiguous: let the player
+        // pick through "重新指定位置" instead of guessing which history to keep.
+        var claimedCopies = copyByMissing.Values
+            .GroupBy(static c => c.GameId, StringComparer.OrdinalIgnoreCase)
+            .Where(static group => group.Count() > 1)
+            .Select(static group => group.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        int relocatedCount = 0;
+        foreach (var game in AllGames)
+        {
+            bool isMissing = missingIds.Contains(game.GameId);
+            GameListItemViewModel? copy = isMissing
+                                          && copyByMissing.TryGetValue(game, out var candidate)
+                                          && !claimedCopies.Contains(candidate.GameId)
+                ? candidate
+                : null;
+            game.IsInstallMissing = isMissing;
+            game.RelocatedCopy = copy;
+            if (copy is not null)
+            {
+                relocatedCount++;
+            }
+        }
+
+        var currentMissing = AllGames.Where(static g => g.IsInstallMissing).Select(static g => g.GameId).ToList();
+        if (currentMissing.Any(id => !_lastMissingGameIds.Contains(id)))
+        {
+            // A newly missing game re-surfaces the banner even if the player hid it earlier this session.
+            IsMissingGamesBannerDismissed = false;
+        }
+
+        _lastMissingGameIds = currentMissing.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        MissingInstallGameCount = currentMissing.Count;
+        RelocatedMissingGameCount = relocatedCount;
+        NotifyPrimaryLaunchButtonProperties();
     }
 
     private string ResolveUserEnteredPath(string rawInput)

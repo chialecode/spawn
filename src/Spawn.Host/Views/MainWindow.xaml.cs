@@ -74,6 +74,7 @@ public partial class MainWindow : Window
 
         _viewModel.ConfirmPromptHandler = ShowNativeConfirmDialog;
         _viewModel.EditGamePropertiesHandler = ShowGamePropertiesDialog;
+        _viewModel.FolderPickerHandler = ShowFolderPicker;
 
         _placementSaveDebounceTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
         {
@@ -1061,6 +1062,24 @@ public partial class MainWindow : Window
         };
 
         return dialog;
+    }
+
+    private string? ShowFolderPicker(ShellFolderPickerRequest request)
+    {
+        var dialog = new OpenFolderDialog
+        {
+            Title = request.Title,
+            Multiselect = false,
+        };
+
+        if (!string.IsNullOrWhiteSpace(request.InitialDirectory) && Directory.Exists(request.InitialDirectory))
+        {
+            dialog.InitialDirectory = request.InitialDirectory;
+        }
+
+        return dialog.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dialog.FolderName)
+            ? dialog.FolderName
+            : null;
     }
 
     private bool ShowNativeConfirmDialog(ShellConfirmPrompt prompt)

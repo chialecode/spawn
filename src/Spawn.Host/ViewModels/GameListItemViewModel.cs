@@ -63,6 +63,35 @@ public sealed partial class GameListItemViewModel : ObservableObject
     [ObservableProperty]
     private BitmapImage? _coverImage;
 
+    /// <summary>Set by the library after each reload when the install folder no longer exists (#96).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SidebarRightTag))]
+    [NotifyPropertyChangedFor(nameof(HasRelocatedCopy))]
+    [NotifyPropertyChangedFor(nameof(MissingInstallHeadline))]
+    [NotifyPropertyChangedFor(nameof(MissingInstallDetailText))]
+    private bool _isInstallMissing;
+
+    /// <summary>The same game imported again from another folder, when exactly one such record exists.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasRelocatedCopy))]
+    [NotifyPropertyChangedFor(nameof(MissingInstallHeadline))]
+    [NotifyPropertyChangedFor(nameof(MissingInstallDetailText))]
+    private GameListItemViewModel? _relocatedCopy;
+
+    public bool HasRelocatedCopy => IsInstallMissing && RelocatedCopy is not null;
+
+    public string MissingInstallHeadline => !IsInstallMissing
+        ? string.Empty
+        : HasRelocatedCopy
+            ? "找不到游戏文件，但在新位置找到了同一款游戏"
+            : "找不到游戏文件：原来的文件夹不在了，可能被移动、改名、删除，或所在的硬盘没有连接";
+
+    public string MissingInstallDetailText => !IsInstallMissing
+        ? string.Empty
+        : HasRelocatedCopy
+            ? $"原来的位置：{Record.InstallDir}\n新的位置：{RelocatedCopy!.Record.InstallDir}"
+            : $"原来的位置：{Record.InstallDir}";
+
     public string GameId => Record.GameId;
     public string Title => Record.Title;
     public PlatformSource PlatformSource => Record.PlatformSource;
@@ -152,7 +181,7 @@ public sealed partial class GameListItemViewModel : ObservableObject
 
     public bool HasEverPlayed => Record.TotalPlaytimeSec > 0 || Record.LastPlayedUtc.HasValue || IsRunning;
 
-    public string SidebarRightTag => IsRunning ? "运行中" : PlatformShortLabel;
+    public string SidebarRightTag => IsRunning ? "运行中" : IsInstallMissing ? "找不到文件" : PlatformShortLabel;
 
     public double CompletionPercent => TotalAchievements <= 0
         ? 0.0
@@ -595,6 +624,7 @@ public sealed partial class GameListItemViewModel : ObservableObject
     private void NotifyDerivedProperties()
     {
         OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(MissingInstallDetailText));
         OnPropertyChanged(nameof(PlatformSource));
         OnPropertyChanged(nameof(PlatformShortLabel));
         OnPropertyChanged(nameof(PlatformFullLabel));

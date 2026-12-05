@@ -2,6 +2,8 @@ using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Threading;
 using Microsoft.Extensions.Logging.Abstractions;
 using Spawn.Contracts;
@@ -288,6 +290,184 @@ public sealed class HostShellUxTests
 
         await env.MainVm.RestoreOriginalDllCommand.ExecuteAsync(null);
         Assert.Equal(1, env.Achievements.RestoreDllCallCount);
+    }
+
+    [Fact]
+    public async Task GbeForkVisibilityMatrix_ShowsTopBannerOnlyForPendingActivation_AndPreventsCrossGameLeak()
+    {
+        await using var env = await TestShellHarness.CreateAsync();
+
+        string pendingDir = env.CreateFakeGameDirectory("PendingFlt", "PendingFlt.exe");
+        string codexDir = env.CreateFakeGameDirectory("CodexReady", "CodexReady.exe");
+        string activatedDir = env.CreateFakeGameDirectory("GbeDone", "GbeDone.exe");
+        string noDllSteamripDir = env.CreateFakeGameDirectory("NoDllSteamrip", "NoDllSteamrip.exe");
+        string standaloneDir = env.CreateFakeGameDirectory("PureIndie", "PureIndie.exe");
+        string gogDir = env.CreateFakeGameDirectory("GogOffline", "GogOffline.exe");
+        string tier2Dir = env.CreateFakeGameDirectory("Tier2Online", "Tier2Online.exe");
+        string steamAppsDir = Path.Combine(env.TempRoot, "Steam", "steamapps", "common", "OfficialSteam");
+        Directory.CreateDirectory(steamAppsDir);
+        File.WriteAllBytes(Path.Combine(steamAppsDir, "OfficialSteam.exe"), [0x4D, 0x5A]);
+
+        var pending = new GameRecord
+        {
+            GameId = "g-pending",
+            Title = "PendingFlt",
+            InstallDir = pendingDir,
+            ExecutableRelPath = "PendingFlt.exe",
+            PlatformSource = PlatformSource.Steamrip,
+            AchievementCaptureMode = AchievementCaptureMode.PendingGbeForkActivation,
+        };
+        var codex = new GameRecord
+        {
+            GameId = "g-codex",
+            Title = "CodexReady",
+            InstallDir = codexDir,
+            ExecutableRelPath = "CodexReady.exe",
+            PlatformSource = PlatformSource.Steamrip,
+            AchievementCaptureMode = AchievementCaptureMode.SteamEmulator,
+            AchievementChannelLabel = "CODEX 离线成就监听 · 就绪",
+        };
+        var activated = new GameRecord
+        {
+            GameId = "g-activated",
+            Title = "GbeDone",
+            InstallDir = activatedDir,
+            ExecutableRelPath = "GbeDone.exe",
+            PlatformSource = PlatformSource.Steamrip,
+            AchievementCaptureMode = AchievementCaptureMode.GbeForkActivated,
+        };
+        var noDllSteamrip = new GameRecord
+        {
+            GameId = "g-nodll",
+            Title = "NoDllSteamrip",
+            InstallDir = noDllSteamripDir,
+            ExecutableRelPath = "NoDllSteamrip.exe",
+            PlatformSource = PlatformSource.Steamrip,
+            AchievementCaptureMode = AchievementCaptureMode.None,
+        };
+        var standalone = new GameRecord
+        {
+            GameId = "g-standalone",
+            Title = "PureIndie",
+            InstallDir = standaloneDir,
+            ExecutableRelPath = "PureIndie.exe",
+            PlatformSource = PlatformSource.Standalone,
+            AchievementCaptureMode = AchievementCaptureMode.None,
+        };
+        var officialSteam = new GameRecord
+        {
+            GameId = "g-steam",
+            Title = "OfficialSteam",
+            InstallDir = steamAppsDir,
+            ExecutableRelPath = "OfficialSteam.exe",
+            PlatformSource = PlatformSource.Steamrip,
+            AchievementCaptureMode = AchievementCaptureMode.PendingGbeForkActivation,
+        };
+        var gog = new GameRecord
+        {
+            GameId = "g-gog",
+            Title = "GogOffline",
+            InstallDir = gogDir,
+            ExecutableRelPath = "GogOffline.exe",
+            PlatformSource = PlatformSource.GogOffline,
+            AchievementCaptureMode = AchievementCaptureMode.GogCometLocal,
+        };
+        var tier2 = new GameRecord
+        {
+            GameId = "g-tier2",
+            Title = "Tier2Online",
+            InstallDir = tier2Dir,
+            ExecutableRelPath = "Tier2Online.exe",
+            PlatformSource = PlatformSource.Steamrip,
+            AchievementCaptureMode = AchievementCaptureMode.PendingGbeForkActivation,
+            AntiCheatTier = AntiCheatTier.Tier2,
+        };
+
+        foreach (var rec in new[] { pending, codex, activated, noDllSteamrip, standalone, officialSteam, gog, tier2 })
+        {
+            await env.SeedGameAsync(rec);
+            env.Achievements.SetSummaryOverride(rec.GameId, await env.Db.GetGameAchievementSummaryAsync(rec.GameId));
+        }
+
+        await env.MainVm.InitializeAsync();
+        env.MainVm.ActiveSection = PrimaryNavSection.Library;
+
+        var changedProps = new List<string>();
+        env.MainVm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is not null)
+            {
+                changedProps.Add(e.PropertyName);
+            }
+        };
+
+        GameListItemViewModel ById(string id) => env.MainVm.AllGames.Single(g => g.GameId == id);
+
+        async Task SelectAndWaitSummaryAsync(string id)
+        {
+            env.MainVm.SelectLibraryGameCommand.Execute(ById(id));
+            await WaitUntilAsync(() => string.Equals(env.MainVm.CurrentAchievementSummary?.GameId, id, StringComparison.OrdinalIgnoreCase));
+        }
+
+        // 1. Truly pending FLT / unconfigured game: top banner + menu switch both visible.
+        await SelectAndWaitSummaryAsync(pending.GameId);
+        Assert.True(env.MainVm.ShowPendingGbeForkBannerOnActiveWorkbenchGame);
+        Assert.True(env.MainVm.CanActivateGbeForkOnActiveWorkbenchGame);
+        Assert.True(env.MainVm.CanActivateGbeForkOnSelected);
+        Assert.False(env.MainVm.CanRestoreDllOnActiveWorkbenchGame);
+
+        // 2. Existing working offline emulator (CODEX / RUNE / Goldberg / gbe_fork):
+        //    top banner MUST stay hidden; ⋯ menu still allows optional switch.
+        changedProps.Clear();
+        await SelectAndWaitSummaryAsync(codex.GameId);
+        Assert.Contains(nameof(MainWindowViewModel.ShowPendingGbeForkBannerOnActiveWorkbenchGame), changedProps);
+        Assert.False(env.MainVm.ShowPendingGbeForkBannerOnActiveWorkbenchGame);
+        Assert.True(env.MainVm.CanActivateGbeForkOnActiveWorkbenchGame);
+        Assert.True(env.MainVm.CanActivateGbeForkOnSelected);
+        Assert.False(env.MainVm.CanRestoreDllOnActiveWorkbenchGame);
+
+        // 3. Already activated by SPAWN: banner & activate hidden, restore visible.
+        await SelectAndWaitSummaryAsync(activated.GameId);
+        Assert.False(env.MainVm.ShowPendingGbeForkBannerOnActiveWorkbenchGame);
+        Assert.False(env.MainVm.CanActivateGbeForkOnActiveWorkbenchGame);
+        Assert.True(env.MainVm.CanRestoreDllOnActiveWorkbenchGame);
+
+        // 4. Steamrip with CaptureMode.None (no steam_api*.dll) & pure Standalone: both hidden.
+        foreach (string id in new[] { noDllSteamrip.GameId, standalone.GameId, officialSteam.GameId, gog.GameId, tier2.GameId })
+        {
+            await SelectAndWaitSummaryAsync(id);
+            Assert.False(env.MainVm.ShowPendingGbeForkBannerOnActiveWorkbenchGame);
+            Assert.False(env.MainVm.CanActivateGbeForkOnActiveWorkbenchGame);
+            Assert.False(env.MainVm.CanActivateGbeForkOnSelected);
+            Assert.False(env.MainVm.CanRestoreDllOnActiveWorkbenchGame);
+        }
+
+        // 5. Cross-game isolation: Library selected = Codex (not activated), Achievements Center active = Activated.
+        await SelectAndWaitSummaryAsync(codex.GameId);
+        env.MainVm.ActiveSection = PrimaryNavSection.Achievements;
+        env.MainVm.SelectAchievementsGameItemCommand.Execute(ById(activated.GameId));
+        await WaitUntilAsync(() => string.Equals(env.MainVm.CurrentAchievementSummary?.GameId, activated.GameId, StringComparison.OrdinalIgnoreCase));
+
+        Assert.False(env.MainVm.CanRestoreDllOnSelected);
+        Assert.True(env.MainVm.CanActivateGbeForkOnSelected);
+        Assert.True(env.MainVm.CanRestoreDllOnActiveWorkbenchGame);
+        Assert.False(env.MainVm.ShowPendingGbeForkBannerOnActiveWorkbenchGame);
+
+        // 6. Live summary CaptureMode upgrade (Pending -> SteamEmulator) hides top banner immediately.
+        env.MainVm.ActiveSection = PrimaryNavSection.Library;
+        await SelectAndWaitSummaryAsync(pending.GameId);
+        Assert.True(env.MainVm.ShowPendingGbeForkBannerOnActiveWorkbenchGame);
+
+        env.MainVm.CurrentAchievementSummary = new GameAchievementSummaryDto
+        {
+            GameId = pending.GameId,
+            CaptureMode = AchievementCaptureMode.SteamEmulator,
+            ChannelStatusText = "Goldberg GSE · 就绪",
+            CanActivateGbeFork = true,
+            HasGbeForkActivated = false,
+        };
+        Assert.False(env.MainVm.ShowPendingGbeForkBannerOnActiveWorkbenchGame);
+        Assert.True(env.MainVm.CanActivateGbeForkOnActiveWorkbenchGame);
     }
 
     [Fact]
@@ -749,6 +929,136 @@ public sealed class HostShellUxTests
         }
     }
 
+    [Fact]
+    public void MainWindow_HeadlessSta_BindsPendingGbeForkBannerStrictlyToPendingActivation()
+    {
+        Exception? staException = null;
+        var staThread = new Thread(() =>
+        {
+            try
+            {
+                using var env = TestShellHarness.CreateAsync().GetAwaiter().GetResult();
+                string pendingDir = env.CreateFakeGameDirectory("StaPending", "StaPending.exe");
+                string codexDir = env.CreateFakeGameDirectory("StaCodex", "StaCodex.exe");
+                string indieDir = env.CreateFakeGameDirectory("StaIndie", "StaIndie.exe");
+
+                var pending = new GameRecord
+                {
+                    GameId = "sta-pending",
+                    Title = "StaPending",
+                    InstallDir = pendingDir,
+                    ExecutableRelPath = "StaPending.exe",
+                    PlatformSource = PlatformSource.Steamrip,
+                    AchievementCaptureMode = AchievementCaptureMode.PendingGbeForkActivation,
+                };
+                var codex = new GameRecord
+                {
+                    GameId = "sta-codex",
+                    Title = "StaCodex",
+                    InstallDir = codexDir,
+                    ExecutableRelPath = "StaCodex.exe",
+                    PlatformSource = PlatformSource.Steamrip,
+                    AchievementCaptureMode = AchievementCaptureMode.SteamEmulator,
+                };
+                var indie = new GameRecord
+                {
+                    GameId = "sta-indie",
+                    Title = "StaIndie",
+                    InstallDir = indieDir,
+                    ExecutableRelPath = "StaIndie.exe",
+                    PlatformSource = PlatformSource.Standalone,
+                    AchievementCaptureMode = AchievementCaptureMode.None,
+                };
+
+                foreach (var rec in new[] { pending, codex, indie })
+                {
+                    env.SeedGameAsync(rec).GetAwaiter().GetResult();
+                    env.Achievements.SetSummaryOverride(rec.GameId, env.Db.GetGameAchievementSummaryAsync(rec.GameId).GetAwaiter().GetResult());
+                }
+
+                env.MainVm.InitializeAsync().GetAwaiter().GetResult();
+                env.MainVm.ActiveSection = PrimaryNavSection.Library;
+
+                using var tray = new TrayIconService();
+                var window = new MainWindow(env.MainVm, tray, () => { });
+                try
+                {
+                    var template = window.TryFindResource("AchievementManagementListTemplate") as DataTemplate;
+                    Assert.NotNull(template);
+
+                    var rootElement = Assert.IsAssignableFrom<FrameworkElement>(template!.LoadContent());
+                    rootElement.DataContext = env.MainVm;
+                    window.Content = rootElement;
+                    window.Measure(new Size(1280, 800));
+                    window.Arrange(new Rect(0, 0, 1280, 800));
+                    window.UpdateLayout();
+
+                    var banner = Assert.IsType<Border>(rootElement.FindName("PendingGbeForkGuideBanner"));
+                    var bannerBinding = BindingOperations.GetBinding(banner, UIElement.VisibilityProperty);
+                    Assert.NotNull(bannerBinding);
+                    Assert.Equal(nameof(MainWindowViewModel.ShowPendingGbeForkBannerOnActiveWorkbenchGame), bannerBinding!.Path.Path);
+
+                    var moreToggle = Assert.IsType<ToggleButton>(rootElement.FindName("AchievementTabMoreToggle"));
+                    Assert.NotNull(moreToggle);
+
+                    var menuActivateButton = Assert.IsType<Button>(rootElement.FindName("AchievementMenuActivateGbeForkButton"));
+                    var menuBinding = BindingOperations.GetBinding(menuActivateButton, UIElement.VisibilityProperty);
+                    Assert.NotNull(menuBinding);
+                    Assert.Equal(nameof(MainWindowViewModel.CanActivateGbeForkOnActiveWorkbenchGame), menuBinding!.Path.Path);
+
+                    static void FlushBindings() =>
+                        Dispatcher.CurrentDispatcher.Invoke(static () => { }, DispatcherPriority.Background);
+
+                    // Bind the unopened Popup's child button offscreen (no popup window opened) so live Visibility evaluates.
+                    menuActivateButton.DataContext = env.MainVm;
+
+                    // Pending game: banner Visible, menu switch Visible.
+                    env.MainVm.SelectedGame = env.MainVm.AllGames.Single(g => g.GameId == pending.GameId);
+                    env.MainVm.CurrentAchievementSummary = env.Db.GetGameAchievementSummaryAsync(pending.GameId).GetAwaiter().GetResult();
+                    FlushBindings();
+                    Assert.Equal(Visibility.Visible, banner.Visibility);
+                    Assert.Equal(Visibility.Visible, menuActivateButton.Visibility);
+
+                    // Existing SteamEmulator game: banner Collapsed, menu switch still Visible.
+                    env.MainVm.SelectedGame = env.MainVm.AllGames.Single(g => g.GameId == codex.GameId);
+                    env.MainVm.CurrentAchievementSummary = env.Db.GetGameAchievementSummaryAsync(codex.GameId).GetAwaiter().GetResult();
+                    FlushBindings();
+                    Assert.Equal(Visibility.Collapsed, banner.Visibility);
+                    Assert.Equal(Visibility.Visible, menuActivateButton.Visibility);
+
+                    // Pure Standalone game (CaptureMode.None): both Collapsed.
+                    env.MainVm.SelectedGame = env.MainVm.AllGames.Single(g => g.GameId == indie.GameId);
+                    env.MainVm.CurrentAchievementSummary = env.Db.GetGameAchievementSummaryAsync(indie.GameId).GetAwaiter().GetResult();
+                    FlushBindings();
+                    Assert.Equal(Visibility.Collapsed, banner.Visibility);
+                    Assert.Equal(Visibility.Collapsed, menuActivateButton.Visibility);
+                }
+                finally
+                {
+                    window.PrepareForApplicationExit();
+                    window.Close();
+                }
+            }
+            catch (Exception ex)
+            {
+                staException = ex;
+            }
+            finally
+            {
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            }
+        });
+
+        staThread.SetApartmentState(ApartmentState.STA);
+        staThread.IsBackground = true;
+        staThread.Start();
+        Assert.True(staThread.Join(TimeSpan.FromSeconds(60)), "STA headless test timed out.");
+        if (staException is not null)
+        {
+            ExceptionDispatchInfo.Capture(staException).Throw();
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Helpers & Isolated Fakes
     // -------------------------------------------------------------------------
@@ -1121,6 +1431,7 @@ public sealed class HostShellUxTests
     private sealed class FakeAchievementService : IAchievementService
     {
         private readonly Dictionary<string, IReadOnlyList<GameAchievementItemDto>> _itemsByGame = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, GameAchievementSummaryDto> _summaryOverrides = new(StringComparer.OrdinalIgnoreCase);
         public int ResetCallCount { get; private set; }
         public int ActivateGbeCallCount { get; private set; }
         public int RestoreDllCallCount { get; private set; }
@@ -1131,8 +1442,16 @@ public sealed class HostShellUxTests
         public void SetSummary(string gameId, IReadOnlyList<GameAchievementItemDto> items) =>
             _itemsByGame[gameId] = items;
 
+        public void SetSummaryOverride(string gameId, GameAchievementSummaryDto summary) =>
+            _summaryOverrides[gameId] = summary;
+
         public Task<GameAchievementSummaryDto> GetGameAchievementsAsync(string gameId, CancellationToken cancellationToken = default)
         {
+            if (_summaryOverrides.TryGetValue(gameId, out var overrideSummary))
+            {
+                return Task.FromResult(overrideSummary);
+            }
+
             _itemsByGame.TryGetValue(gameId, out var items);
             var list = items ?? [];
             return Task.FromResult(new GameAchievementSummaryDto

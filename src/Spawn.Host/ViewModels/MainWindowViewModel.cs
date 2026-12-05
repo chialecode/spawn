@@ -677,51 +677,81 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public bool ShowPrimaryLaunchPlayGlyph => PrimaryLaunchButtonPhase == GameLaunchButtonPhase.Idle;
 
-    public bool CanActivateGbeForkOnSelected =>
-        !CanRestoreDllOnSelected
-        && SelectedGame is { Record.AntiCheatTier: AntiCheatTier.Tier0 } selected
-        && (selected.Record.PlatformSource == PlatformSource.Steamrip
-            || selected.Record.AchievementCaptureMode == AchievementCaptureMode.PendingGbeForkActivation
-            || CurrentAchievementSummary is { CanActivateGbeFork: true });
+    public bool CanActivateGbeForkOnSelected => CanActivateGbeForkFor(SelectedGame);
 
-    public bool CanRestoreDllOnSelected =>
-        CurrentAchievementSummary is { HasGbeForkActivated: true }
-        || SelectedGame?.Record.AchievementCaptureMode == AchievementCaptureMode.GbeForkActivated;
+    public bool CanRestoreDllOnSelected => CanRestoreDllFor(SelectedGame);
 
-    public bool CanActivateGbeForkOnActiveWorkbenchGame
+    public bool CanActivateGbeForkOnActiveWorkbenchGame => CanActivateGbeForkFor(ActiveWorkbenchGame);
+
+    public bool ShowPendingGbeForkBannerOnActiveWorkbenchGame => ShowPendingGbeForkBannerFor(ActiveWorkbenchGame);
+
+    public bool CanRestoreDllOnActiveWorkbenchGame => CanRestoreDllFor(ActiveWorkbenchGame);
+
+    private static bool IsOfficialSteamAppsInstallDir(string? installDir)
     {
-        get
+        if (string.IsNullOrWhiteSpace(installDir))
         {
-            var game = ActiveWorkbenchGame;
-            if (game is null || CanRestoreDllOnActiveWorkbenchGame)
-            {
-                return false;
-            }
-
-            bool summaryMatch = CurrentAchievementSummary is not null
-                                && string.Equals(CurrentAchievementSummary.GameId, game.GameId, StringComparison.OrdinalIgnoreCase);
-            return game.Record.AntiCheatTier == AntiCheatTier.Tier0
-                   && (game.Record.PlatformSource == PlatformSource.Steamrip
-                       || game.Record.AchievementCaptureMode == AchievementCaptureMode.PendingGbeForkActivation
-                       || (summaryMatch && CurrentAchievementSummary!.CanActivateGbeFork));
+            return false;
         }
+
+        string normalized = installDir.Replace('/', '\\');
+        return normalized.Contains(@"\steamapps\common\", StringComparison.OrdinalIgnoreCase)
+               || normalized.EndsWith(@"\steamapps\common", StringComparison.OrdinalIgnoreCase);
     }
 
-    public bool CanRestoreDllOnActiveWorkbenchGame
-    {
-        get
-        {
-            var game = ActiveWorkbenchGame;
-            if (game is null)
-            {
-                return false;
-            }
+    private static bool IsGbeForkEligibleTarget(GameRecord record) =>
+        record.AntiCheatTier == AntiCheatTier.Tier0
+        && record.PlatformSource is not (PlatformSource.SteamLocal or PlatformSource.GogOffline)
+        && !IsOfficialSteamAppsInstallDir(record.InstallDir);
 
-            bool summaryMatch = CurrentAchievementSummary is not null
-                                && string.Equals(CurrentAchievementSummary.GameId, game.GameId, StringComparison.OrdinalIgnoreCase);
-            return (summaryMatch && CurrentAchievementSummary!.HasGbeForkActivated)
-                   || game.Record.AchievementCaptureMode == AchievementCaptureMode.GbeForkActivated;
+    private AchievementCaptureMode ResolveEffectiveCaptureMode(GameListItemViewModel game, out bool summaryMatch)
+    {
+        summaryMatch = CurrentAchievementSummary is not null
+                       && string.Equals(CurrentAchievementSummary.GameId, game.GameId, StringComparison.OrdinalIgnoreCase);
+        return summaryMatch && CurrentAchievementSummary!.CaptureMode != AchievementCaptureMode.None
+            ? CurrentAchievementSummary.CaptureMode
+            : game.Record.AchievementCaptureMode;
+    }
+
+    private bool CanRestoreDllFor(GameListItemViewModel? game)
+    {
+        if (game is null)
+        {
+            return false;
         }
+
+        bool summaryMatch = CurrentAchievementSummary is not null
+                            && string.Equals(CurrentAchievementSummary.GameId, game.GameId, StringComparison.OrdinalIgnoreCase);
+        return (summaryMatch && CurrentAchievementSummary!.HasGbeForkActivated)
+               || game.Record.AchievementCaptureMode == AchievementCaptureMode.GbeForkActivated;
+    }
+
+    private bool CanActivateGbeForkFor(GameListItemViewModel? game)
+    {
+        if (game is null || CanRestoreDllFor(game) || !IsGbeForkEligibleTarget(game.Record))
+        {
+            return false;
+        }
+
+        AchievementCaptureMode effectiveMode = ResolveEffectiveCaptureMode(game, out bool summaryMatch);
+        if (effectiveMode is AchievementCaptureMode.PendingGbeForkActivation or AchievementCaptureMode.SteamEmulator)
+        {
+            return true;
+        }
+
+        return effectiveMode == AchievementCaptureMode.None
+               && summaryMatch
+               && CurrentAchievementSummary!.CanActivateGbeFork;
+    }
+
+    private bool ShowPendingGbeForkBannerFor(GameListItemViewModel? game)
+    {
+        if (game is null || CanRestoreDllFor(game) || !IsGbeForkEligibleTarget(game.Record))
+        {
+            return false;
+        }
+
+        return ResolveEffectiveCaptureMode(game, out _) == AchievementCaptureMode.PendingGbeForkActivation;
     }
 
     public int CurrentGameUnlockedCount => CurrentAchievementSummary?.UnlockedCount ?? 0;
@@ -1299,6 +1329,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanActivateGbeForkOnSelected));
         OnPropertyChanged(nameof(CanRestoreDllOnSelected));
         OnPropertyChanged(nameof(CanActivateGbeForkOnActiveWorkbenchGame));
+        OnPropertyChanged(nameof(ShowPendingGbeForkBannerOnActiveWorkbenchGame));
         OnPropertyChanged(nameof(CanRestoreDllOnActiveWorkbenchGame));
     }
 
@@ -3331,6 +3362,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanSyncAllCloudSaves));
         OnPropertyChanged(nameof(LibraryRailToolTip));
         NotifyPrimaryLaunchButtonProperties();
+        NotifyGbeForkWorkbenchFlags();
 
         await RefreshSaveHubStateAsync().ConfigureAwait(true);
         await RefreshTrainerHubStateAsync().ConfigureAwait(true);
@@ -3703,6 +3735,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanSyncAllCloudSaves));
         OnPropertyChanged(nameof(LibraryRailToolTip));
         NotifyPrimaryLaunchButtonProperties();
+        NotifyGbeForkWorkbenchFlags();
     }
 
     private void OnAchievementUnlocked(object? sender, AchievementUnlockedNotification notification)

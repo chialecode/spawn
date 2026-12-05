@@ -20,8 +20,17 @@ namespace Spawn.Architecture.GateTests;
 /// </summary>
 public sealed partial class IconGeometryGateTests
 {
+    // Tolerances for the 24-unit line-icon canvas; FindFaults scales them with the geometry's size so larger
+    // canvases (the 1024-unit brand mark in BrandIconGeometry) are held to the same visual precision.
+    private const double IconCanvas = 24;
     private const double Tolerance = 0.05;
     private const double MaxHoleOffset = 0.25;
+
+    // The hole rule targets holes meant to be centred: a roughly square outline (sides within 10 %) whose hole sits
+    // within 15 % of the outline size from its centre. Deliberately off-centre circles (the sun in a picture frame,
+    // a toggle knob, a lens under a camera bump, a map-pin dot) fall outside one of the two bounds.
+    private const double SquareOutlineRatio = 0.10;
+    private const double NearCentreRatio = 0.15;
 
     [Fact]
     public void SourceIcons_StrokesStopAtNodeCirclesAndHolesAreConcentric()
@@ -40,13 +49,15 @@ public sealed partial class IconGeometryGateTests
                 continue;
             }
 
-            Regex pattern = isXaml ? PathMarkupAttribute() : PathMarkupStringLiteral();
-            string[] lines = File.ReadAllLines(file);
-            for (int i = 0; i < lines.Length; i++)
+            // Whole-file matching so attribute values that wrap across lines are still inspected.
+            string text = File.ReadAllText(file);
+            Regex[] patterns = isXaml ? [PathMarkupAttribute(), GeometryElementContent()] : [PathMarkupStringLiteral()];
+            foreach (Regex pattern in patterns)
             {
-                foreach (Match match in pattern.Matches(lines[i]))
+                foreach (Match match in pattern.Matches(text))
                 {
-                    markup.Add(($"{relative}:{i + 1}", match.Groups[1].Value));
+                    int line = 1 + text.AsSpan(0, match.Index).Count('\n');
+                    markup.Add(($"{relative}:{line}", match.Groups[1].Value));
                 }
             }
         }
@@ -72,6 +83,7 @@ public sealed partial class IconGeometryGateTests
             }
         });
 
+        // Floor against a scan that silently stops matching (68 geometries when this gate was added).
         Assert.True(parsed >= 60, $"Expected to inspect the desktop icon set, parsed only {parsed} geometries.");
         Assert.True(faults.Count == 0, "Crooked icon geometry:" + Environment.NewLine + string.Join(Environment.NewLine, faults));
     }
@@ -102,6 +114,13 @@ public sealed partial class IconGeometryGateTests
     [InlineData("M12,2 A10,10 0 1,0 22,12 A10,10 0 0,0 12,2 Z M12,11 V16 M12,8 V8.4")]
     // Settings gear after #89.
     [InlineData("M12,8.6 A3.4,3.4 0 1,0 12,15.4 A3.4,3.4 0 1,0 12,8.6 M18,13 A7.6,7.6 0 0,0 18,11 L19.8,9.6 L18,6.5 L15.8,7.3 A7.4,7.4 0 0,0 14.1,6.3 L13.8,4 H10.2 L9.9,6.3 A7.4,7.4 0 0,0 8.2,7.3 L6,6.5 L4.2,9.6 L6,11 A7.6,7.6 0 0,0 6,13 L4.2,14.4 L6,17.5 L8.2,16.7 A7.4,7.4 0 0,0 9.9,17.7 L10.2,20 H13.8 L14.1,17.7 A7.4,7.4 0 0,0 15.8,16.7 L18,17.5 L19.8,14.4 Z")]
+    // Deliberately off-centre circles: picture frame with sun, toggle knob, lens under a camera bump, map-pin dot.
+    [InlineData("M3,3 H21 V21 H3 Z M7,9 A2,2 0 1,0 11,9 A2,2 0 1,0 7,9 M21,15 L16,10 L5,21")]
+    [InlineData("M7,6 H17 A6,6 0 0,1 17,18 H7 A6,6 0 0,1 7,6 Z M4,12 A3,3 0 1,0 10,12 A3,3 0 1,0 4,12")]
+    [InlineData("M3,8 H7 L9,5 H15 L17,8 H21 V19 H3 Z M8.5,13 A3.5,3.5 0 1,0 15.5,13 A3.5,3.5 0 1,0 8.5,13")]
+    [InlineData("M12,22 C12,22 19,15 19,9.5 A7,7 0 0,0 5,9.5 C5,15 12,22 12,22 Z M9.5,9.5 A2.5,2.5 0 1,0 14.5,9.5 A2.5,2.5 0 1,0 9.5,9.5")]
+    // The gear after #89 drawn on a 1024-unit canvas with sub-unit rounding: tolerances scale with the canvas.
+    [InlineData("M512,367 A145,145 0 1,0 512,657 A145,145 0 1,0 512,367 M768,555 A324,324 0 0,0 768,469 L845,410 L768,277 L674,311 A316,316 0 0,0 602,269 L589,171 H435 L422,269 A316,316 0 0,0 350,311 L256,277 L179,410 L256,469 A324,324 0 0,0 256,555 L179,614 L256,747 L350,713 A316,316 0 0,0 422,755 L435,853 H589 L602,755 A316,316 0 0,0 674,713 L768,747 L845,614 Z")]
     public void FindFaults_AcceptsWellFormedIcons(string data)
     {
         List<string> faults = [];
@@ -113,10 +132,15 @@ public sealed partial class IconGeometryGateTests
     private static IEnumerable<string> FindFaults(Geometry geometry)
     {
         List<PathFigure> figures = PathGeometry.CreateFromGeometry(geometry).Figures.ToList();
+        Rect overall = geometry.Bounds;
+        double scale = overall.IsEmpty ? 1 : Math.Max(1, Math.Max(overall.Width, overall.Height) / IconCanvas);
+        double tolerance = Tolerance * scale;
+        double maxHoleOffset = MaxHoleOffset * scale;
+
         var circles = new List<(int Index, Point Center, double Radius)>();
         for (int i = 0; i < figures.Count; i++)
         {
-            if (TryGetCircle(figures[i], out Point center, out double radius))
+            if (TryGetCircle(figures[i], tolerance, out Point center, out double radius))
             {
                 circles.Add((i, center, radius));
             }
@@ -132,11 +156,11 @@ public sealed partial class IconGeometryGateTests
                 }
 
                 List<Point> points = Flatten(figures[j]);
-                if (points.Any(p => (p - center).Length > radius + Tolerance))
+                if (points.Any(p => (p - center).Length > radius + tolerance))
                 {
                     for (int k = 1; k < points.Count; k++)
                     {
-                        if (DistanceToSegment(center, points[k - 1], points[k]) < radius - Tolerance)
+                        if (DistanceToSegment(center, points[k - 1], points[k]) < radius - tolerance)
                         {
                             yield return $"stroke near ({points[k - 1].X:0.##},{points[k - 1].Y:0.##}) runs into the circle at ({center.X:0.##},{center.Y:0.##})";
                             break;
@@ -146,11 +170,17 @@ public sealed partial class IconGeometryGateTests
 
                 Rect outline = BoundsOf(figures[j]);
                 var hole = new Rect(center.X - radius, center.Y - radius, radius * 2, radius * 2);
-                if (IsClosed(figures[j]) && outline.Contains(hole) && outline.Width > hole.Width + 1 && outline.Height > hole.Height + 1)
+                double outlineSize = Math.Max(outline.Width, outline.Height);
+                bool roughlySquare = Math.Abs(outline.Width - outline.Height) <= SquareOutlineRatio * outlineSize;
+                if (roughlySquare
+                    && IsClosed(figures[j])
+                    && outline.Contains(hole)
+                    && outline.Width > hole.Width + scale
+                    && outline.Height > hole.Height + scale)
                 {
                     var outlineCenter = new Point(outline.X + (outline.Width / 2), outline.Y + (outline.Height / 2));
                     double offset = (outlineCenter - center).Length;
-                    if (offset > MaxHoleOffset)
+                    if (offset > maxHoleOffset && offset <= NearCentreRatio * outlineSize)
                     {
                         yield return $"hole at ({center.X:0.##},{center.Y:0.##}) sits {offset:0.##} off the centre ({outlineCenter.X:0.##},{outlineCenter.Y:0.##}) of its outline";
                     }
@@ -159,7 +189,7 @@ public sealed partial class IconGeometryGateTests
         }
     }
 
-    private static bool TryGetCircle(PathFigure figure, out Point center, out double radius)
+    private static bool TryGetCircle(PathFigure figure, double tolerance, out Point center, out double radius)
     {
         center = default;
         radius = 0;
@@ -175,7 +205,7 @@ public sealed partial class IconGeometryGateTests
         }
 
         Rect bounds = BoundsOf(figure);
-        if (Math.Abs(bounds.Width - bounds.Height) > Tolerance)
+        if (Math.Abs(bounds.Width - bounds.Height) > tolerance)
         {
             return false;
         }
@@ -230,11 +260,16 @@ public sealed partial class IconGeometryGateTests
 
     private static Rect BoundsOf(PathFigure figure) => new PathGeometry([figure.Clone()]).Bounds;
 
-    [GeneratedRegex("(?:Data|Value)=\"([Mm][^\"]*)\"")]
+    // Data="…", Setter Value="…" and PathGeometry Figures="…", optionally prefixed with a fill rule (F0/F1).
+    [GeneratedRegex("\\b(?:Data|Value|Figures)=\"\\s*((?:F[01]\\s*)?[Mm][^\"]*)\"")]
     private static partial Regex PathMarkupAttribute();
 
-    // C# icon strings such as SaveSnapshotRowViewModel.TriggerIconPathData: "M<number>,<number> ...".
-    [GeneratedRegex("\"(M[0-9.]+[, ][0-9][^\"]*)\"")]
+    // <Geometry x:Key="…">M…</Geometry> and <StreamGeometry>/<PathGeometry> element content.
+    [GeneratedRegex("<(?:Stream|Path)?Geometry\\b[^>]*>\\s*((?:F[01]\\s*)?[Mm][^<]*?)\\s*</")]
+    private static partial Regex GeometryElementContent();
+
+    // C# icon strings such as SaveSnapshotRowViewModel.TriggerIconPathData: "M6,8 V20 …", "m 4 -2 …", "F1 M…".
+    [GeneratedRegex("\"((?:F[01] ?)?[Mm] ?-?[0-9.]+[, ]+-?[0-9.][^\"]*)\"")]
     private static partial Regex PathMarkupStringLiteral();
 
     private static void RunOnSta(Action action)

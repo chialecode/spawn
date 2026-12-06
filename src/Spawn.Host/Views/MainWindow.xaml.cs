@@ -15,6 +15,7 @@ using Spawn.Contracts;
 using Spawn.Host.Helpers;
 using Spawn.Host.Services;
 using Spawn.Host.ViewModels;
+using Spawn.Modules.Launcher;
 
 namespace Spawn.Host.Views;
 
@@ -1280,6 +1281,7 @@ public partial class MainWindow : Window
         Brush dangerBgBrush = ResolveThemeBrush("DangerSoftBannerBackgroundBrush", Colors.MistyRose);
         Brush dangerBorderBrush = ResolveThemeBrush("DangerSoftBannerBorderBrush", Colors.LightCoral);
         Brush subtleBgBrush = ResolveThemeBrush("SubtleSurfaceBrush", Colors.WhiteSmoke);
+        Brush selectedPillBrush = ResolveThemeBrush("SelectedPillBrush", Colors.AliceBlue);
         Brush dividerBrush = ResolveThemeBrush("DividerBrush", Colors.Gainsboro);
 
         TextBox CreateInput(string initialText, bool mono = false) => new()
@@ -1421,10 +1423,670 @@ public partial class MainWindow : Window
             root.Children.Add(candidateRow);
         }
 
-        // 3. Launch Arguments
+        // 3. Launch Arguments + Engine-Aware Quick Preset Chips
         root.Children.Add(CreateLabel("自定义启动参数（可选，如 -windowed -skipintro）"));
         TextBox argsBox = CreateInput(req.LaunchArguments, mono: true);
         root.Children.Add(argsBox);
+
+        var quickArgsHeader = new TextBlock
+        {
+            Text = "常用启动参数（点击添加或移除）：",
+            FontSize = TypeScale.Caption,
+            Foreground = secondaryBrush,
+            Margin = new Thickness(0, 6, 0, 4),
+        };
+        root.Children.Add(quickArgsHeader);
+
+        var quickArgsWrap = new WrapPanel
+        {
+            Margin = new Thickness(0, 0, 0, 2),
+        };
+        root.Children.Add(quickArgsWrap);
+
+        var quickArgChipButtons = new List<(Button Button, QuickLaunchArgumentPreset Preset)>();
+
+        void UpdateQuickArgChipStates()
+        {
+            string currentArgs = argsBox.Text;
+            foreach (var (chipBtn, preset) in quickArgChipButtons)
+            {
+                bool active = LaunchArgumentHelper.ContainsLaunchArgumentToken(currentArgs, preset.ArgumentToken);
+                chipBtn.Background = active ? selectedPillBrush : subtleBgBrush;
+                chipBtn.BorderBrush = active ? accentBrush : borderBrush;
+                chipBtn.Foreground = active ? accentBrush : primaryBrush;
+                chipBtn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+            }
+        }
+
+        void RenderQuickArgPresets(GameEngineKind engineKind, IReadOnlyList<QuickLaunchArgumentPreset> presets)
+        {
+            quickArgsHeader.Text = engineKind == GameEngineKind.Unknown
+                ? "常用启动参数（点击添加或移除）："
+                : $"常用启动参数 · {LaunchArgumentHelper.GetEngineDisplayName(engineKind)}（点击添加或移除）：";
+
+            quickArgsWrap.Children.Clear();
+            quickArgChipButtons.Clear();
+
+            foreach (QuickLaunchArgumentPreset preset in presets)
+            {
+                var chipBtn = new Button
+                {
+                    Content = $"{preset.DisplayLabel} ({preset.ArgumentToken})",
+                    ToolTip = preset.Description,
+                    Height = 28,
+                    Padding = new Thickness(10, 0, 10, 0),
+                    Margin = new Thickness(0, 0, 6, 6),
+                    FontSize = TypeScale.Caption,
+                    Cursor = Cursors.Hand,
+                    Style = ResolveStyle("SecondaryCapsuleButtonStyle"),
+                };
+                chipBtn.Click += (_, _) =>
+                {
+                    argsBox.Text = LaunchArgumentHelper.ToggleLaunchArgumentToken(argsBox.Text, preset.ArgumentToken);
+                    argsBox.CaretIndex = argsBox.Text.Length;
+                    UpdateQuickArgChipStates();
+                };
+                quickArgChipButtons.Add((chipBtn, preset));
+                quickArgsWrap.Children.Add(chipBtn);
+            }
+
+            UpdateQuickArgChipStates();
+        }
+
+        GameEngineKind initialEngine = LaunchArgumentHelper.DetectEngineKind(req.InstallDir);
+        RenderQuickArgPresets(initialEngine, LaunchArgumentHelper.GetQuickLaunchPresets(initialEngine));
+
+        // 3b. Game Language Section Card
+        var languageCard = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Background = subtleBgBrush,
+            BorderBrush = dividerBrush,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(12, 10, 12, 10),
+            Margin = new Thickness(0, 10, 0, 0),
+        };
+        var languageCardBody = new StackPanel();
+        languageCard.Child = languageCardBody;
+
+        var languageHeaderRow = new Grid();
+        languageHeaderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        languageHeaderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var languageTitle = new TextBlock
+        {
+            Text = "游戏语言",
+            FontSize = TypeScale.Body,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = primaryBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(languageTitle, 0);
+        languageHeaderRow.Children.Add(languageTitle);
+
+        var languageCurrentBadge = new TextBlock
+        {
+            Text = "正在读取语言配置…",
+            FontSize = TypeScale.Caption,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = secondaryBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(languageCurrentBadge, 1);
+        languageHeaderRow.Children.Add(languageCurrentBadge);
+        languageCardBody.Children.Add(languageHeaderRow);
+
+        var languageSourceText = new TextBlock
+        {
+            FontSize = TypeScale.Caption,
+            Foreground = secondaryBrush,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 0),
+            Visibility = Visibility.Collapsed,
+        };
+        languageCardBody.Children.Add(languageSourceText);
+
+        var languageTechnicalHost = new StackPanel { Margin = new Thickness(0, 2, 0, 0) };
+        TechnicalDetail.SetOnly(languageTechnicalHost, true);
+        var languageTechnicalText = new TextBlock
+        {
+            FontFamily = monoFont,
+            FontSize = TypeScale.Meta,
+            Foreground = mutedBrush,
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed,
+        };
+        languageTechnicalHost.Children.Add(languageTechnicalText);
+        languageCardBody.Children.Add(languageTechnicalHost);
+
+        var languageBlockedBanner = new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            Background = infoBgBrush,
+            BorderBrush = infoBorderBrush,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(10, 7, 10, 7),
+            Margin = new Thickness(0, 8, 0, 0),
+            Visibility = Visibility.Collapsed,
+        };
+        var languageBlockedText = new TextBlock
+        {
+            FontSize = TypeScale.Caption,
+            LineHeight = 18,
+            Foreground = primaryBrush,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        languageBlockedBanner.Child = languageBlockedText;
+        languageCardBody.Children.Add(languageBlockedBanner);
+
+        var languageControlsPanel = new StackPanel
+        {
+            Margin = new Thickness(0, 8, 0, 0),
+            Visibility = Visibility.Collapsed,
+        };
+
+        const string CustomLanguageSentinel = "__custom__";
+        var languageComboOptions = new List<NamedOption<string>>();
+        foreach (GameLanguageOption opt in GameLanguageCatalog.StandardLanguages)
+        {
+            languageComboOptions.Add(new NamedOption<string>(opt.Code, opt.DisplayName));
+        }
+
+        languageComboOptions.Add(new NamedOption<string>(CustomLanguageSentinel, "自定义语言代码…"));
+
+        var languagePickerRow = new Grid();
+        languagePickerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        languagePickerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var languagePickerLabel = new TextBlock
+        {
+            Text = "目标语言：",
+            FontSize = TypeScale.Caption,
+            Foreground = secondaryBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0),
+        };
+        Grid.SetColumn(languagePickerLabel, 0);
+        languagePickerRow.Children.Add(languagePickerLabel);
+
+        var languageCombo = new ComboBox
+        {
+            Height = 32,
+            FontSize = TypeScale.Body,
+            ItemsSource = languageComboOptions,
+            DisplayMemberPath = nameof(NamedOption<string>.Label),
+            SelectedValuePath = nameof(NamedOption<string>.Value),
+            SelectedValue = "schinese",
+        };
+        Grid.SetColumn(languageCombo, 1);
+        languagePickerRow.Children.Add(languageCombo);
+        languageControlsPanel.Children.Add(languagePickerRow);
+
+        var customLanguagePanel = new StackPanel
+        {
+            Margin = new Thickness(0, 6, 0, 0),
+            Visibility = Visibility.Collapsed,
+        };
+        var customLanguageBox = CreateInput(string.Empty, mono: true);
+        customLanguageBox.ToolTip = "填写自定义语言代码，例如 italian、brazilian、polish";
+        var customLanguageHint = new TextBlock
+        {
+            Text = "请输入目标语言代码（例如 italian、brazilian、polish）",
+            FontSize = TypeScale.Caption,
+            Foreground = mutedBrush,
+            Margin = new Thickness(0, 3, 0, 0),
+        };
+        customLanguagePanel.Children.Add(customLanguageBox);
+        customLanguagePanel.Children.Add(customLanguageHint);
+        languageControlsPanel.Children.Add(customLanguagePanel);
+
+        languageCombo.SelectionChanged += (_, _) =>
+        {
+            bool isCustom = string.Equals(languageCombo.SelectedValue as string, CustomLanguageSentinel, StringComparison.Ordinal);
+            customLanguagePanel.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
+        };
+
+        var includeCompanionsCheckBox = new CheckBox
+        {
+            Content = "同步修改附属组件语言",
+            IsChecked = false,
+            FontSize = TypeScale.Caption,
+            Margin = new Thickness(0, 8, 0, 0),
+            Visibility = Visibility.Collapsed,
+        };
+        languageControlsPanel.Children.Add(includeCompanionsCheckBox);
+
+        languageCardBody.Children.Add(languageControlsPanel);
+
+        var languageActionsWrap = new WrapPanel
+        {
+            Margin = new Thickness(0, 8, 0, 0),
+            Visibility = Visibility.Collapsed,
+        };
+
+        var applyLanguageBtn = new Button
+        {
+            Content = "应用语言",
+            Height = 30,
+            Padding = new Thickness(14, 0, 14, 0),
+            Margin = new Thickness(0, 0, 8, 4),
+            FontSize = TypeScale.Caption,
+            Style = ResolveStyle("SecondaryCapsuleButtonStyle"),
+            Visibility = Visibility.Collapsed,
+        };
+        var restoreLanguageBtn = new Button
+        {
+            Content = "还原原配置",
+            Height = 30,
+            Padding = new Thickness(14, 0, 14, 0),
+            Margin = new Thickness(0, 0, 8, 4),
+            FontSize = TypeScale.Caption,
+            Style = ResolveStyle("SecondaryCapsuleButtonStyle"),
+            Visibility = Visibility.Collapsed,
+        };
+        var gogLanguageSetupBtn = new Button
+        {
+            Content = "打开游戏自带语言工具",
+            Height = 30,
+            Padding = new Thickness(14, 0, 14, 0),
+            Margin = new Thickness(0, 0, 8, 4),
+            FontSize = TypeScale.Caption,
+            Style = ResolveStyle("SecondaryCapsuleButtonStyle"),
+            Visibility = Visibility.Collapsed,
+        };
+
+        languageActionsWrap.Children.Add(applyLanguageBtn);
+        languageActionsWrap.Children.Add(restoreLanguageBtn);
+        languageActionsWrap.Children.Add(gogLanguageSetupBtn);
+        languageCardBody.Children.Add(languageActionsWrap);
+
+        var languageFeedbackText = new TextBlock
+        {
+            FontSize = TypeScale.Caption,
+            LineHeight = 18,
+            Foreground = runningGreenBrush,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 6, 0, 0),
+            Visibility = Visibility.Collapsed,
+        };
+        languageCardBody.Children.Add(languageFeedbackText);
+
+        var languageFootnoteText = new TextBlock
+        {
+            Text = "说明：切换语言不会改变存档位置。若精简版游戏缺少对应语言包，或游戏仅在存档内保存语言，修改后可能不会生效。",
+            FontSize = TypeScale.Caption,
+            LineHeight = 18,
+            Foreground = mutedBrush,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 6, 0, 0),
+        };
+        languageCardBody.Children.Add(languageFootnoteText);
+        root.Children.Add(languageCard);
+
+        CancellationTokenSource? languageActionCts = null;
+        bool isLanguageBusy = false;
+        GameLanguageInspectionResult? latestLanguageInspection = null;
+
+        void UpdateLanguageButtonsEnabled()
+        {
+            GameLanguageInspectionResult? snap = latestLanguageInspection;
+            bool canModify = !isLanguageBusy && snap is { CanModify: true };
+            bool canRestore = !isLanguageBusy && snap is { CanRestore: true };
+            bool canGogSetup = !isLanguageBusy && snap is { CanLaunchGogLanguageSetup: true };
+
+            languageCombo.IsEnabled = canModify;
+            customLanguageBox.IsEnabled = canModify;
+            includeCompanionsCheckBox.IsEnabled = canModify;
+            applyLanguageBtn.IsEnabled = canModify;
+            restoreLanguageBtn.IsEnabled = canRestore;
+            gogLanguageSetupBtn.IsEnabled = canGogSetup;
+        }
+
+        void ApplyLanguageInspectionToUi(GameLanguageInspectionResult snap)
+        {
+            latestLanguageInspection = snap;
+            RenderQuickArgPresets(snap.DetectedEngine, snap.QuickLaunchPresets);
+
+            if (snap.HasLanguageConfig && snap.PrimaryConfig is { } primary)
+            {
+                languageCurrentBadge.Text = !string.IsNullOrWhiteSpace(primary.CurrentLanguageDisplayName)
+                    ? $"当前：{primary.CurrentLanguageDisplayName}"
+                    : "当前：默认（未指定）";
+                languageCurrentBadge.Foreground = !string.IsNullOrWhiteSpace(primary.CurrentLanguageDisplayName)
+                    ? accentBrush
+                    : secondaryBrush;
+
+                languageSourceText.Text = $"配置来源：{primary.SourceDisplayName}";
+                languageSourceText.Visibility = Visibility.Visible;
+
+                string companionTech = snap.CompanionConfigs.Count > 0
+                    ? $" (+{snap.CompanionConfigs.Count} companion: {string.Join(", ", snap.CompanionConfigs.Select(c => c.RelativePath))})"
+                    : string.Empty;
+                languageTechnicalText.Text = $"{primary.SourceTechnicalName} · {primary.RelativePath}{companionTech}";
+                languageTechnicalText.Visibility = Visibility.Visible;
+
+                if (!snap.IsReadOnlySteamOfficial)
+                {
+                    languageControlsPanel.Visibility = Visibility.Visible;
+                    applyLanguageBtn.Visibility = Visibility.Visible;
+                    restoreLanguageBtn.Visibility = Visibility.Visible;
+
+                    if (!string.IsNullOrWhiteSpace(primary.CurrentLanguageCode))
+                    {
+                        bool inStandard = GameLanguageCatalog.StandardLanguages.Any(
+                            o => string.Equals(o.Code, primary.CurrentLanguageCode, StringComparison.OrdinalIgnoreCase));
+                        if (inStandard)
+                        {
+                            languageCombo.SelectedValue = GameLanguageCatalog.StandardLanguages
+                                .First(o => string.Equals(o.Code, primary.CurrentLanguageCode, StringComparison.OrdinalIgnoreCase))
+                                .Code;
+                            customLanguagePanel.Visibility = Visibility.Collapsed;
+                        }
+                        else
+                        {
+                            languageCombo.SelectedValue = CustomLanguageSentinel;
+                            customLanguageBox.Text = primary.CurrentLanguageCode;
+                            customLanguagePanel.Visibility = Visibility.Visible;
+                        }
+                    }
+
+                    if (snap.HasCompanionConfigs)
+                    {
+                        var companionLabels = snap.CompanionConfigs
+                            .Select(c => c.CompanionLabel)
+                            .Where(l => !string.IsNullOrWhiteSpace(l))
+                            .Distinct(StringComparer.Ordinal)
+                            .ToList();
+                        includeCompanionsCheckBox.Content = companionLabels.Count > 0
+                            ? string.Create(
+                                CultureInfo.InvariantCulture,
+                                $"同步修改附属组件语言（{string.Join("、", companionLabels)}，共 {snap.CompanionConfigs.Count} 处）")
+                            : string.Create(
+                                CultureInfo.InvariantCulture,
+                                $"同步修改附属组件语言（共 {snap.CompanionConfigs.Count} 处）");
+                        includeCompanionsCheckBox.Visibility = Visibility.Visible;
+                    }
+                    else
+                    {
+                        includeCompanionsCheckBox.IsChecked = false;
+                        includeCompanionsCheckBox.Visibility = Visibility.Collapsed;
+                    }
+                }
+                else
+                {
+                    languageControlsPanel.Visibility = Visibility.Collapsed;
+                    applyLanguageBtn.Visibility = Visibility.Collapsed;
+                    restoreLanguageBtn.Visibility = Visibility.Collapsed;
+                }
+            }
+            else
+            {
+                languageCurrentBadge.Text = snap.IsReadOnlySteamOfficial
+                    ? "由 Steam 客户端管理"
+                    : "未找到语言配置";
+                languageCurrentBadge.Foreground = secondaryBrush;
+
+                languageSourceText.Text = snap.HasGogLanguageSetup
+                    ? "检测到游戏自带语言设置工具，可直接打开切换。"
+                    : "当前游戏目录内未找到可自动修改的语言配置，可尝试使用上方启动参数或在游戏内设置中调整。";
+                languageSourceText.Visibility = Visibility.Visible;
+                languageTechnicalText.Visibility = Visibility.Collapsed;
+                languageControlsPanel.Visibility = Visibility.Collapsed;
+                applyLanguageBtn.Visibility = Visibility.Collapsed;
+                restoreLanguageBtn.Visibility = Visibility.Collapsed;
+            }
+
+            gogLanguageSetupBtn.Visibility = snap.HasGogLanguageSetup ? Visibility.Visible : Visibility.Collapsed;
+            languageActionsWrap.Visibility =
+                applyLanguageBtn.Visibility == Visibility.Visible
+                || restoreLanguageBtn.Visibility == Visibility.Visible
+                || gogLanguageSetupBtn.Visibility == Visibility.Visible
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+
+            if (!string.IsNullOrWhiteSpace(snap.ModifyBlockedReason) && (!snap.CanModify || snap.IsReadOnlySteamOfficial))
+            {
+                languageBlockedText.Text = snap.ModifyBlockedReason;
+                if (snap.IsReadOnlySteamOfficial)
+                {
+                    languageBlockedBanner.Background = infoBgBrush;
+                    languageBlockedBanner.BorderBrush = infoBorderBrush;
+                    languageBlockedText.Foreground = primaryBrush;
+                }
+                else if (req.AntiCheatTier != AntiCheatTier.Tier0)
+                {
+                    languageBlockedBanner.Background = dangerBgBrush;
+                    languageBlockedBanner.BorderBrush = dangerBorderBrush;
+                    languageBlockedText.Foreground = dangerBrush;
+                }
+                else
+                {
+                    languageBlockedBanner.Background = warningBgBrush;
+                    languageBlockedBanner.BorderBrush = warningBorderBrush;
+                    languageBlockedText.Foreground = primaryBrush;
+                }
+
+                languageBlockedBanner.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                languageBlockedBanner.Visibility = Visibility.Collapsed;
+            }
+
+            UpdateLanguageButtonsEnabled();
+        }
+
+        async Task RefreshGameLanguageAsync()
+        {
+            languageActionCts?.Cancel();
+            languageActionCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            languageActionCts = cts;
+            CancellationToken ct = cts.Token;
+
+            Func<CancellationToken, Task<GameLanguageInspectionResult>> inspector =
+                req.InspectGameLanguageAsync ?? (token => _viewModel.GameLanguageService.InspectAsync(req.GameId, token));
+
+            try
+            {
+                GameLanguageInspectionResult snap = await Task.Run(() => inspector(ct), ct).ConfigureAwait(false);
+                if (ct.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                await dialog.Dispatcher.InvokeAsync(() =>
+                {
+                    if (!ct.IsCancellationRequested && dialog.IsVisible)
+                    {
+                        ApplyLanguageInspectionToUi(snap);
+                    }
+                });
+            }
+            catch (OperationCanceledException)
+            {
+                // Dialog closed or superseded.
+            }
+            catch (Exception ex)
+            {
+                if (!ct.IsCancellationRequested)
+                {
+                    await dialog.Dispatcher.InvokeAsync(() =>
+                    {
+                        if (!ct.IsCancellationRequested && dialog.IsVisible)
+                        {
+                            languageCurrentBadge.Text = "读取失败";
+                            languageCurrentBadge.Foreground = dangerBrush;
+                            languageFeedbackText.Text = $"读取游戏语言配置失败：{ex.Message}";
+                            languageFeedbackText.Foreground = dangerBrush;
+                            languageFeedbackText.Visibility = Visibility.Visible;
+                        }
+                    });
+                }
+            }
+        }
+
+        applyLanguageBtn.Click += async (_, _) =>
+        {
+            if (isLanguageBusy)
+            {
+                return;
+            }
+
+            string? chosenCode = languageCombo.SelectedValue as string;
+            if (string.Equals(chosenCode, CustomLanguageSentinel, StringComparison.Ordinal))
+            {
+                chosenCode = customLanguageBox.Text.Trim();
+            }
+
+            if (string.IsNullOrWhiteSpace(chosenCode))
+            {
+                languageFeedbackText.Text = "请先选择或输入目标语言代码。";
+                languageFeedbackText.Foreground = dangerBrush;
+                languageFeedbackText.Visibility = Visibility.Visible;
+                return;
+            }
+
+            bool includeCompanions = includeCompanionsCheckBox.Visibility == Visibility.Visible
+                                     && includeCompanionsCheckBox.IsChecked == true;
+            isLanguageBusy = true;
+            UpdateLanguageButtonsEnabled();
+            languageFeedbackText.Visibility = Visibility.Collapsed;
+
+            Func<string, bool, CancellationToken, Task<GameLanguageSwitchResult>> switcher =
+                req.SwitchGameLanguageAsync
+                ?? ((code, comp, token) => _viewModel.GameLanguageService.SwitchLanguageAsync(req.GameId, code, comp, token));
+
+            try
+            {
+                GameLanguageSwitchResult res = await Task.Run(() => switcher(chosenCode, includeCompanions, CancellationToken.None)).ConfigureAwait(true);
+                if (!dialog.IsVisible)
+                {
+                    return;
+                }
+
+                string feedback = res.Message;
+                if (res.Warnings.Count > 0)
+                {
+                    feedback += "\n提示：" + string.Join(" ", res.Warnings);
+                }
+
+                languageFeedbackText.Text = feedback;
+                languageFeedbackText.Foreground = res.Succeeded
+                    ? (res.Warnings.Count > 0 ? warningAmberBrush : runningGreenBrush)
+                    : dangerBrush;
+                languageFeedbackText.Visibility = Visibility.Visible;
+            }
+            catch (Exception ex)
+            {
+                if (dialog.IsVisible)
+                {
+                    languageFeedbackText.Text = $"切换语言失败：{ex.Message}";
+                    languageFeedbackText.Foreground = dangerBrush;
+                    languageFeedbackText.Visibility = Visibility.Visible;
+                }
+            }
+            finally
+            {
+                isLanguageBusy = false;
+                if (dialog.IsVisible)
+                {
+                    await RefreshGameLanguageAsync().ConfigureAwait(true);
+                }
+            }
+        };
+
+        restoreLanguageBtn.Click += async (_, _) =>
+        {
+            if (isLanguageBusy)
+            {
+                return;
+            }
+
+            isLanguageBusy = true;
+            UpdateLanguageButtonsEnabled();
+            languageFeedbackText.Visibility = Visibility.Collapsed;
+
+            Func<bool, CancellationToken, Task<GameLanguageRestoreResult>> restorer =
+                req.RestoreGameLanguageAsync
+                ?? ((comp, token) => _viewModel.GameLanguageService.RestoreOriginalAsync(req.GameId, comp, token));
+
+            try
+            {
+                GameLanguageRestoreResult res = await Task.Run(() => restorer(true, CancellationToken.None)).ConfigureAwait(true);
+                if (!dialog.IsVisible)
+                {
+                    return;
+                }
+
+                languageFeedbackText.Text = res.Message;
+                languageFeedbackText.Foreground = res.Succeeded ? runningGreenBrush : dangerBrush;
+                languageFeedbackText.Visibility = Visibility.Visible;
+            }
+            catch (Exception ex)
+            {
+                if (dialog.IsVisible)
+                {
+                    languageFeedbackText.Text = $"还原原配置失败：{ex.Message}";
+                    languageFeedbackText.Foreground = dangerBrush;
+                    languageFeedbackText.Visibility = Visibility.Visible;
+                }
+            }
+            finally
+            {
+                isLanguageBusy = false;
+                if (dialog.IsVisible)
+                {
+                    await RefreshGameLanguageAsync().ConfigureAwait(true);
+                }
+            }
+        };
+
+        gogLanguageSetupBtn.Click += async (_, _) =>
+        {
+            if (isLanguageBusy)
+            {
+                return;
+            }
+
+            isLanguageBusy = true;
+            UpdateLanguageButtonsEnabled();
+            languageFeedbackText.Visibility = Visibility.Collapsed;
+
+            Func<CancellationToken, Task<GameLanguageSwitchResult>> launcher =
+                req.LaunchGogLanguageSetupAsync
+                ?? (token => _viewModel.GameLanguageService.LaunchGogLanguageSetupAsync(req.GameId, token));
+
+            try
+            {
+                GameLanguageSwitchResult res = await Task.Run(() => launcher(CancellationToken.None)).ConfigureAwait(true);
+                if (!dialog.IsVisible)
+                {
+                    return;
+                }
+
+                languageFeedbackText.Text = res.Message;
+                languageFeedbackText.Foreground = res.Succeeded ? runningGreenBrush : dangerBrush;
+                languageFeedbackText.Visibility = Visibility.Visible;
+            }
+            catch (Exception ex)
+            {
+                if (dialog.IsVisible)
+                {
+                    languageFeedbackText.Text = $"打开游戏自带语言工具失败：{ex.Message}";
+                    languageFeedbackText.Foreground = dangerBrush;
+                    languageFeedbackText.Visibility = Visibility.Visible;
+                }
+            }
+            finally
+            {
+                isLanguageBusy = false;
+                if (dialog.IsVisible)
+                {
+                    UpdateLanguageButtonsEnabled();
+                }
+            }
+        };
 
         // 4. Steam AppID & GOG Game ID
         var idsGrid = new Grid { Margin = new Thickness(0, 12, 0, 0) };
@@ -1835,18 +2497,27 @@ public partial class MainWindow : Window
         };
         argsBox.TextChanged += (_, _) =>
         {
+            UpdateQuickArgChipStates();
             if (GetSelectedLaunchMode() == GameLaunchMode.Steam)
             {
                 RefreshSteamLaunchSection(debounce: true);
             }
         };
 
-        dialog.Loaded += (_, _) => RefreshSteamLaunchSection();
+        dialog.Loaded += (_, _) =>
+        {
+            RefreshSteamLaunchSection();
+            _ = RefreshGameLanguageAsync();
+        };
         dialog.Closed += (_, _) =>
         {
             steamPreviewCts?.Cancel();
             steamPreviewCts?.Dispose();
             steamPreviewCts = null;
+
+            languageActionCts?.Cancel();
+            languageActionCts?.Dispose();
+            languageActionCts = null;
         };
 
         // 5. Custom Cover Image & Icon Image

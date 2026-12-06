@@ -269,9 +269,9 @@
       "kind": "design",
       "status": "active",
       "owner": "维护者",
-      "scope": "SPAWN 桌面主界面导航、Steam 客户端设置与逐游戏 Steam 启动确认流、Profile 一键切换、蓝图单步调试、Alt+Z 锁鼠与夜间无人值守交互工作流",
-      "reviewed": "2026-11-28",
-      "basis": "#75：补充「设置 → 常规与游戏库」Steam 客户端设置、游戏属性「启动方式」、⋯ 快捷启动项与非 Steam 优雅重启确认交互流"
+      "scope": "SPAWN 桌面主界面导航、游戏属性快捷启动参数与通用游戏语言切换卡片、Steam 客户端设置与逐游戏 Steam 启动确认流、Profile 一键切换、蓝图单步调试、Alt+Z 锁鼠与夜间无人值守交互工作流",
+      "reviewed": "2026-12-06",
+      "basis": "#103：补充游戏属性弹窗内引擎感知常用启动参数胶囊与「游戏语言」卡片（含附属组件同步、还原原配置、GOG 语言工具、Steam 只读指引与 D-37 玩家用语）"
     },
     {
       "path": "docs/design/ipc-and-security-contracts.md",
@@ -440,9 +440,9 @@
       "kind": "spec",
       "status": "active",
       "owner": "维护者",
-      "scope": "Spawn 启动环境自愈管线、Steam 客户端探测与 Steam Input 双轨启动、双引擎进程追踪、三态有效时长与三级漏斗离线刮削模块规格书",
-      "reviewed": "2026-11-28",
-      "basis": "#75：增补 §4.6 统一 Steam 探测、正版与非 Steam shortcuts.vdf 双轨启动、优雅重启确认、扩展观察窗口与 Tier 2/3 反作弊边界规格"
+      "scope": "Spawn 启动环境自愈管线、通用游戏语言探测与无损切换、引擎快捷启动参数、Steam 客户端探测与 Steam Input 双轨启动、双引擎进程追踪、三态有效时长与三级漏斗离线刮削模块规格书",
+      "reviewed": "2026-12-06",
+      "basis": "#103：增补 §4.7 通用游戏语言探测/无损原子切换（含 UE4/5 深度 7 gbe_fork、全流派离线模拟器、GOG 与 Steam ACF 只读）与引擎快捷启动参数预设规格及 §7 测试要求"
     },
     {
       "path": "docs/modules/workflow-and-blueprint.md",

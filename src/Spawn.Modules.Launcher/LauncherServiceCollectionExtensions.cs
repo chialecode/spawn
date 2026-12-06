@@ -66,6 +66,14 @@ public static class LauncherServiceCollectionExtensions
         services.TryAddSingleton<GameLaunchService>();
         services.TryAddSingleton<IGameLaunchService>(sp => sp.GetRequiredService<GameLaunchService>());
 
+        services.TryAddSingleton<GameLanguageService>(sp =>
+            new GameLanguageService(
+                sp.GetRequiredService<IGameLibraryService>(),
+                sp.GetRequiredService<IGameLaunchService>(),
+                gogSetupLauncher: null,
+                sp.GetService<Microsoft.Extensions.Logging.ILogger<GameLanguageService>>()));
+        services.TryAddSingleton<IGameLanguageService>(sp => sp.GetRequiredService<GameLanguageService>());
+
         services.TryAddSingleton<GameDataManagementService>(sp =>
         {
             var factory = sp.GetService<IHttpClientFactory>();

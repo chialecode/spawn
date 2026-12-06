@@ -53,6 +53,7 @@ public sealed record GameMetadataUpdate
     public string? SortTitle { get; init; }
     public string? ExecutableRelPath { get; init; }
     public string? LaunchArguments { get; init; }
+    public bool ClearLaunchArguments { get; init; }
     public PlatformSource? PlatformSource { get; init; }
     public AntiCheatTier? AntiCheatTier { get; init; }
     public string? AntiCheatSignature { get; init; }

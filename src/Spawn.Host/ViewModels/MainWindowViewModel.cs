@@ -50,7 +50,11 @@ public sealed record GamePropertiesEditRequest(
     AntiCheatTier AntiCheatTier = AntiCheatTier.Tier0,
     AchievementCaptureMode AchievementCaptureMode = AchievementCaptureMode.None,
     GameSteamLaunchSettings? SteamLaunchSettings = null,
-    Func<GameRecord, GameSteamLaunchSettings, CancellationToken, Task<SteamLaunchPreparationResult>>? PreviewSteamLaunchAsync = null);
+    Func<GameRecord, GameSteamLaunchSettings, CancellationToken, Task<SteamLaunchPreparationResult>>? PreviewSteamLaunchAsync = null,
+    Func<CancellationToken, Task<GameLanguageInspectionResult>>? InspectGameLanguageAsync = null,
+    Func<string, bool, CancellationToken, Task<GameLanguageSwitchResult>>? SwitchGameLanguageAsync = null,
+    Func<bool, CancellationToken, Task<GameLanguageRestoreResult>>? RestoreGameLanguageAsync = null,
+    Func<CancellationToken, Task<GameLanguageSwitchResult>>? LaunchGogLanguageSetupAsync = null);
 
 public sealed record GamePropertiesEditResult(
     string Title,
@@ -175,6 +179,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private readonly ISaveWatcherService? _saveWatcherService;
     private readonly ISteamClientLocator _steamClientLocator;
     private readonly ISteamShortcutService _steamShortcutService;
+    private readonly IGameLanguageService _gameLanguageService;
     private readonly Action<string> _openExternalUrl;
     private readonly Action<string> _copyToClipboard;
     private readonly Dispatcher? _uiDispatcher;
@@ -235,6 +240,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public ISteamClientLocator SteamClientLocator => _steamClientLocator;
     public ISteamShortcutService SteamShortcutService => _steamShortcutService;
+    public IGameLanguageService GameLanguageService => _gameLanguageService;
 
     public SettingsViewModel Settings { get; }
     public TrainerWorkbenchViewModel Trainer { get; }
@@ -1023,7 +1029,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         int achievementSearchDebounceMs = 150,
         ISteamClientLocator? steamClientLocator = null,
         ISteamShortcutService? steamShortcutService = null,
-        Func<ShellSteamBlockedPrompt, bool>? steamBlockedPromptHandler = null)
+        Func<ShellSteamBlockedPrompt, bool>? steamBlockedPromptHandler = null,
+        IGameLanguageService? gameLanguageService = null)
     {
         _paths = paths;
         _db = db;
@@ -1042,6 +1049,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _saveWatcherService = saveWatcherService;
         _steamClientLocator = steamClientLocator ?? Spawn.Core.SteamClientLocator.Default;
         _steamShortcutService = steamShortcutService ?? new SteamShortcutService(_steamClientLocator);
+        _gameLanguageService = gameLanguageService ?? new GameLanguageService(libraryService, launchService);
         _openExternalUrl = openExternalUrl ?? OpenUrlWithShell;
         _copyToClipboard = copyToClipboard ?? Clipboard.SetText;
         _uiDispatcher = uiDispatcher;
@@ -2809,7 +2817,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             AntiCheatTier: game.Record.AntiCheatTier,
             AchievementCaptureMode: game.Record.AchievementCaptureMode,
             SteamLaunchSettings: currentSteamSettings,
-            PreviewSteamLaunchAsync: PreviewSteamLaunchAsync);
+            PreviewSteamLaunchAsync: PreviewSteamLaunchAsync,
+            InspectGameLanguageAsync: ct => _gameLanguageService.InspectAsync(game.GameId, ct),
+            SwitchGameLanguageAsync: (code, includeCompanions, ct) =>
+                _gameLanguageService.SwitchLanguageAsync(game.GameId, code, includeCompanions, ct),
+            RestoreGameLanguageAsync: (includeCompanions, ct) =>
+                _gameLanguageService.RestoreOriginalAsync(game.GameId, includeCompanions, ct),
+            LaunchGogLanguageSetupAsync: ct =>
+                _gameLanguageService.LaunchGogLanguageSetupAsync(game.GameId, ct));
 
         GamePropertiesEditResult? edited = EditGamePropertiesHandler(request);
         if (edited is null)
@@ -2852,12 +2867,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         IsBusyWorking = true;
         try
         {
+            string trimmedLaunchArgs = edited.LaunchArguments.Trim();
             var update = new GameMetadataUpdate
             {
                 Title = trimmedTitle,
                 SortTitle = trimmedTitle,
                 ExecutableRelPath = trimmedExe,
-                LaunchArguments = edited.LaunchArguments.Trim(),
+                LaunchArguments = trimmedLaunchArgs,
+                ClearLaunchArguments = string.IsNullOrEmpty(trimmedLaunchArgs),
                 SteamAppId = edited.SteamAppId,
                 GogGameId = edited.GogGameId?.Trim() ?? string.Empty,
                 CoverImagePath = edited.CoverImagePath?.Trim() ?? string.Empty,

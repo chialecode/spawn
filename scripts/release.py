@@ -775,12 +775,14 @@ def run_isolated_install_drill(
             installed_trainer = install_dir / "Workers" / "Trainer" / "Spawn.TrainerWorker.exe"
             installed_version_txt = install_dir / "VERSION.txt"
             installed_notices = install_dir / "THIRD-PARTY-NOTICES.txt"
+            installed_license = install_dir / "LICENSE"
             for required in (
                 installed_exe,
                 installed_overlay,
                 installed_trainer,
                 installed_version_txt,
                 installed_notices,
+                installed_license,
                 install_dir / "coreclr.dll",
                 install_dir / "Workers" / "Trainer" / "coreclr.dll",
             ):

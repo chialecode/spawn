@@ -1,5 +1,7 @@
 # SPAWN
 
+[![License](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
+
 **面向硬核极客玩家的 100% 纯原生 Windows 全能游戏中枢。**
 
 **S.P.A.W.N.** = **Spawn**（启动与环境管线）+ **Progress**（存档时间机器与修改器管家）+ **Achievement**（全渠道离线/正版成就与高刷 Overlay）+ **Workflow**（二次元外部代肝并发编排与类 UE 蓝图自动化）+ **Nexus**（非侵入式 Mod 与多维快照及极客工具箱）。
@@ -95,4 +97,4 @@ python -B scripts/package.py --install-dev
 
 ## 许可证
 
-本仓库自有源码与文档采用 [Apache License 2.0](LICENSE) 开源许可。第三方开源依赖及外部联动工具保留各自原始许可证与版权声明，选型与许可证兼容性边界见 [开源与架构规则](docs/dev-rules/architecture-and-open-source.md) 与 [技术选型](docs/engineering/technology-selection.md)。
+本仓库自有源码与文档采用 [MIT](LICENSE) 开源许可。第三方开源依赖及外部联动工具保留各自原始许可证与版权声明（见 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)），选型与许可证兼容性边界见 [开源与架构规则](docs/dev-rules/architecture-and-open-source.md) 与 [技术选型](docs/engineering/technology-selection.md)。

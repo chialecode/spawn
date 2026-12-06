@@ -305,9 +305,9 @@
       "kind": "rule",
       "status": "active",
       "owner": "维护者",
-      "scope": "活跃开源先行查证规则、Apache-2.0 许可证兼容矩阵与进程内/外编排边界",
-      "reviewed": "2026-11-24",
-      "basis": "D-34：开发流程统一为 issue 驱动"
+      "scope": "活跃开源先行查证规则、MIT 许可证兼容矩阵与进程内/外编排边界",
+      "reviewed": "2026-12-06",
+      "basis": "D-13：仓库许可证迁移至 MIT，补充随包 Apache-2.0 第三方依赖许可证全文与 NOTICE 合规要求"
     },
     {
       "path": "docs/dev-rules/data-and-security.md",
@@ -387,8 +387,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "SPAWN 全仓自有 Markdown 与受管 JSON 文档唯一权威注册表",
-      "reviewed": "2026-11-29",
-      "basis": "#77 / D-36：同步 release.yml 只读每周构建校验相关全部受管文档的审查日期、范围与基线说明"
+      "reviewed": "2026-12-06",
+      "basis": "D-13：同步仓库许可证迁移至 MIT 后的受管文档范围说明"
     },
     {
       "path": "docs/governance/documentation-policy.md",

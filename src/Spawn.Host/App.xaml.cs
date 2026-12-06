@@ -567,7 +567,8 @@ public partial class App : Application
             busyStateProvider: () => EvaluateUserDataBackupBusyState(
                 sp.GetService<IGameLaunchService>(),
                 sp.GetService<ITrainerRuntimeService>(),
-                sp.GetService<UpdateActivityTracker>()),
+                sp.GetService<UpdateActivityTracker>(),
+                sp.GetService<IUpdateService>()),
             logger: sp.GetService<ILogger<UserDataBackupService>>()));
 
         services.AddSingleton<ThemeManagerService>();
@@ -581,7 +582,8 @@ public partial class App : Application
     private static UserDataBackupBusyState EvaluateUserDataBackupBusyState(
         IGameLaunchService? launchService,
         ITrainerRuntimeService? trainerRuntime,
-        UpdateActivityTracker? activityTracker)
+        UpdateActivityTracker? activityTracker,
+        IUpdateService? updateService)
     {
         if (launchService is { ActiveSessions.Count: > 0 })
         {
@@ -617,6 +619,17 @@ public partial class App : Application
                 IsBusy: true,
                 Reason: "当前正在清理游戏数据，请等待完成后再导入备份包。",
                 TechnicalReason: "Game data cleanup activity in progress.");
+        }
+
+        if (updateService is not null
+            && updateService.CurrentSnapshot.State is UpdateServiceState.Checking
+                or UpdateServiceState.Downloading
+                or UpdateServiceState.Installing)
+        {
+            return new UserDataBackupBusyState(
+                IsBusy: true,
+                Reason: "当前正在检查、下载或安装应用更新，请等待完成后再导入备份包。",
+                TechnicalReason: $"UpdateServiceState={updateService.CurrentSnapshot.State}.");
         }
 
         return new UserDataBackupBusyState(IsBusy: false);

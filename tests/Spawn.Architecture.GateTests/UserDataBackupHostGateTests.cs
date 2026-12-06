@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Spawn.Contracts;
 using Spawn.Core;
 using Spawn.Core.Update;
@@ -172,6 +173,120 @@ public sealed class UserDataBackupHostGateTests
         }
     }
 
+    [Theory]
+    [InlineData(UpdateServiceState.Checking)]
+    [InlineData(UpdateServiceState.Downloading)]
+    [InlineData(UpdateServiceState.Installing)]
+    public async Task HostDiBusyGuard_BlocksBackupImport_WhileUpdateIsActive(UpdateServiceState activeState)
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), $"spawn-backup-upd-busy-{Guid.NewGuid():N}");
+        string dataDir = Path.Combine(tempRoot, "data");
+        string archivePath = Path.Combine(tempRoot, "upd-busy-test.zip");
+        Directory.CreateDirectory(dataDir);
+
+        try
+        {
+            var paths = SpawnPaths.CreateIsolated(dataDir, workspaceRootHint: tempRoot);
+            paths.EnsureDirectoriesExist();
+
+            var stubUpdater = new StubUpdateService(activeState);
+            var services = new ServiceCollection();
+            App.RegisterHostCoreAndModuleServices(services, paths);
+            services.Replace(ServiceDescriptor.Singleton<IUpdateService>(stubUpdater));
+            await using ServiceProvider sp = services.BuildServiceProvider();
+
+            var db = sp.GetRequiredService<SpawnDatabase>();
+            await db.InitializeAsync();
+
+            var backupService = sp.GetRequiredService<IUserDataBackupService>();
+            UserDataExportResult exp = await backupService.ExportBackupAsync(archivePath);
+            Assert.True(exp.Succeeded);
+
+            UserDataImportResult blocked = await backupService.ImportBackupAsync(archivePath);
+            Assert.False(blocked.Succeeded);
+            Assert.Contains("更新", blocked.Message, StringComparison.Ordinal);
+            AssertPlayerFriendlyCopy(blocked.Message);
+
+            // Once updater returns to Idle, import is allowed again.
+            stubUpdater.SetState(UpdateServiceState.Idle);
+            UserDataImportResult allowed = await backupService.ImportBackupAsync(archivePath);
+            Assert.True(allowed.Succeeded, allowed.TechnicalDetails);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try
+            {
+                if (Directory.Exists(tempRoot))
+                {
+                    Directory.Delete(tempRoot, recursive: true);
+                }
+            }
+            catch
+            {
+                // Best-effort temp cleanup.
+            }
+        }
+    }
+
+    [Fact]
+    public async Task SettingsViewModelImport_FailsClosed_WhenConfirmPromptHandlerIsUnset()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), $"spawn-backup-failclosed-{Guid.NewGuid():N}");
+        string dataDir = Path.Combine(tempRoot, "data");
+        string archivePath = Path.Combine(tempRoot, "failclosed.zip");
+        Directory.CreateDirectory(dataDir);
+
+        try
+        {
+            var paths = SpawnPaths.CreateIsolated(dataDir, workspaceRootHint: tempRoot);
+            paths.EnsureDirectoriesExist();
+
+            var services = new ServiceCollection();
+            App.RegisterHostCoreAndModuleServices(services, paths);
+            await using ServiceProvider sp = services.BuildServiceProvider();
+
+            var db = sp.GetRequiredService<SpawnDatabase>();
+            await db.InitializeAsync();
+            await db.UpsertGameAsync(new GameRecord
+            {
+                GameId = "before-export",
+                Title = "Before Export",
+                SortTitle = "Before Export",
+                InstallDir = Path.Combine(tempRoot, "Games", "Before"),
+                ExecutableRelPath = "before.exe",
+            });
+
+            var settingsVm = sp.GetRequiredService<SettingsViewModel>();
+            UserDataExportResult exp = await settingsVm.ExportUserDataBackupToPathAsync(archivePath);
+            Assert.True(exp.Succeeded);
+
+            await db.DeleteGameAsync("before-export");
+            settingsVm.OpenBackupArchiveFilePickerHandler = () => archivePath;
+            settingsVm.ConfirmPromptHandler = null;
+
+            await settingsVm.ImportUserDataBackupCommand.ExecuteAsync(null);
+
+            // Fail-closed: no confirmation handler means import must NOT proceed.
+            Assert.Null(await db.GetGameByIdAsync("before-export"));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try
+            {
+                if (Directory.Exists(tempRoot))
+                {
+                    Directory.Delete(tempRoot, recursive: true);
+                }
+            }
+            catch
+            {
+                // Best-effort temp cleanup.
+            }
+        }
+    }
+
     [Fact]
     public void SettingsBackupCardXaml_BindsCommandsUsesTypeScaleAndPlayerCopy()
     {
@@ -220,5 +335,46 @@ public sealed class UserDataBackupHostGateTests
         }
 
         throw new DirectoryNotFoundException("Could not locate repository root containing Spawn.sln.");
+    }
+
+    private sealed class StubUpdateService : IUpdateService
+    {
+        private UpdateStateSnapshot _snapshot;
+
+        public StubUpdateService(UpdateServiceState initialState)
+        {
+            _snapshot = new UpdateStateSnapshot { State = initialState };
+        }
+
+        public UpdateStateSnapshot CurrentSnapshot => _snapshot;
+
+#pragma warning disable CS0067
+        public event EventHandler<UpdateStateSnapshot>? StateChanged;
+        public event EventHandler<UpdateUserNotificationEvent>? UserNotificationRequested;
+#pragma warning restore CS0067
+
+        public void SetState(UpdateServiceState state) =>
+            _snapshot = _snapshot with { State = state };
+
+        public Task InitializeAsync(
+            bool launchedAfterUpdate = false,
+            bool consumedValidUpdateMarker = false,
+            string? previousVersionFromMarker = null,
+            CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public void StartBackgroundScheduler() { }
+        public Task StopBackgroundSchedulerAsync() => Task.CompletedTask;
+        public Task<UpdateSettingsDto> GetSettingsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new UpdateSettingsDto());
+        public Task SaveSettingsAsync(UpdateSettingsDto settings, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+        public Task<UpdateCheckResult> CheckForUpdatesAsync(UpdateTriggerKind trigger, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new UpdateCheckResult());
+        public Task<UpdateInstallResult> TryAutoInstallIfEligibleAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new UpdateInstallResult());
+        public Task<UpdateInstallResult> InstallReadyUpdateAsync(UpdateTriggerKind trigger = UpdateTriggerKind.Manual, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new UpdateInstallResult());
+        public void Dispose() { }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

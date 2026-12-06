@@ -20,6 +20,7 @@ public sealed partial class UserDataBackupService : IUserDataBackupService
     private const int MaxArchiveEntries = 200_000;
     private const long MaxManifestBytes = 32L * 1024 * 1024;
     private const long MaxTotalUncompressedBytes = 8L * 1024 * 1024 * 1024;
+    private const long MaxCompressedChunkBytes = CasChunkStore.MaxDecompressedChunkBytes + (1024L * 1024L);
     private const int IoCopyBufferSize = 81_920;
 
     private static readonly byte[] SqliteFileHeaderMagic = "SQLite format 3\0"u8.ToArray();
@@ -521,7 +522,14 @@ public sealed partial class UserDataBackupService : IUserDataBackupService
                     }
                     else if (TryValidateChunkArchivePath(normPath!, out string? chunkHash))
                     {
-                        // Verify Zstd decompression bounds and BLAKE3 content digest BEFORE touching live data.
+                        // Enforce compressed chunk ceiling before buffering in memory, then verify Zstd bounds & BLAKE3.
+                        long chunkOnDiskBytes = new FileInfo(stagedTarget).Length;
+                        if (chunkOnDiskBytes > MaxCompressedChunkBytes)
+                        {
+                            throw new InvalidDataException(
+                                $"Save chunk '{normPath}' compressed size ({chunkOnDiskBytes} bytes) exceeds limit ({MaxCompressedChunkBytes} bytes).");
+                        }
+
                         byte[] compressedBytes = await File.ReadAllBytesAsync(stagedTarget, ct).ConfigureAwait(false);
                         byte[] rawBytes = CasChunkStore.DecompressBounded(
                             compressedBytes,
@@ -604,8 +612,8 @@ public sealed partial class UserDataBackupService : IUserDataBackupService
                     actualPreImportBackupPath = preImportBackupDbPath;
                 }
 
-                // Track rollback state for live files touched after DB swap.
-                bool dbSwapped = false;
+                // Track rollback state for live files touched during/after DB swap.
+                bool dbMutated = false;
                 bool customToastTouched = false;
                 bool hadOriginalCustomToast = false;
                 string liveCustomToastPath = Path.Combine(_paths.ConfigDirectory, "custom_toast.wav");
@@ -619,14 +627,17 @@ public sealed partial class UserDataBackupService : IUserDataBackupService
 
                 try
                 {
-                    // Swap live db/spawn.db cleanly after releasing pooled SQLite handles.
-                    SqliteConnection.ClearAllPools();
-                    await ReplaceLiveDatabaseFileWithRetryAsync(stagedDbPath, _paths.DatabaseFilePath, lockCt)
-                        .ConfigureAwait(false);
-                    dbSwapped = true;
+                    // Mark DB uninitialized BEFORE clearing pools and mutating live files so concurrent
+                    // SpawnDatabase reads serialize on _writeLock instead of reopening WAL sidecars mid-swap.
                     _database.MarkUninitializedForReload();
+                    SqliteConnection.ClearAllPools();
+                    await ReplaceLiveDatabaseFileWithRetryAsync(
+                        stagedDbPath,
+                        _paths.DatabaseFilePath,
+                        markDbMutated: () => dbMutated = true,
+                        lockCt).ConfigureAwait(false);
 
-                    // Verify live swapped database opens cleanly in WAL mode.
+                    // Verify live swapped database opens cleanly in WAL mode and passes quick_check.
                     await VerifyLiveDatabaseReadableAsync(_paths.DatabaseFilePath, lockCt).ConfigureAwait(false);
 
                     // Restore/merge CAS save chunks (never deleting unrelated local chunks).
@@ -736,7 +747,7 @@ public sealed partial class UserDataBackupService : IUserDataBackupService
                 {
                     _logger?.LogWarning(swapEx, "Backup import swap failed; executing full rollback.");
                     bool rolledBack = TryRollbackAfterSwapFailure(
-                        dbSwapped,
+                        dbMutated,
                         hadOriginalDb,
                         actualPreImportBackupPath,
                         customToastTouched,
@@ -745,6 +756,11 @@ public sealed partial class UserDataBackupService : IUserDataBackupService
                         customToastRollbackCopy,
                         preTrainerOverwrittenBackups,
                         preTrainerNewlyCreatedFiles);
+
+                    if (swapEx is OperationCanceledException)
+                    {
+                        throw;
+                    }
 
                     lockedOutcome = new UserDataImportResult
                     {
@@ -1134,14 +1150,18 @@ public sealed partial class UserDataBackupService : IUserDataBackupService
                     "Encountered empty zip entry name.");
             }
 
-            // Explicit rejection of directory entries with unsafe names or secrets paths.
+            // Explicit rejection of directory entries with unsafe names, slash-only roots, or secrets paths.
             bool isDirEntry = rawName.EndsWith('/') || rawName.EndsWith('\\');
             if (isDirEntry)
             {
                 string trimmedDir = rawName.TrimEnd('/', '\\');
                 if (string.IsNullOrEmpty(trimmedDir))
                 {
-                    continue;
+                    return InvalidInspection(
+                        fullSourcePath,
+                        archiveSizeBytes,
+                        "备份包包含不安全的目录路径，已拒绝导入。",
+                        $"Unsafe slash-only directory entry '{rawName}'.");
                 }
 
                 if (IsUnsafeRawArchivePath(trimmedDir, out string? dirErr) || IsSecretsPath(NormalizeArchiveSlashes(trimmedDir)))
@@ -1343,14 +1363,25 @@ public sealed partial class UserDataBackupService : IUserDataBackupService
                     $"Invalid sizeBytes or sha256 for '{normPath}'.");
             }
 
-            totalUncompressed += fileEntry.SizeBytes;
-            if (totalUncompressed > MaxTotalUncompressedBytes)
+            if (fileEntry.SizeBytes > MaxTotalUncompressedBytes - totalUncompressed)
             {
                 return InvalidInspection(
                     fullSourcePath,
                     archiveSizeBytes,
                     "备份包解压后体积超出安全上限，已拒绝导入。",
-                    $"Declared uncompressed size {totalUncompressed} exceeds cap {MaxTotalUncompressedBytes}.");
+                    $"Declared uncompressed size for '{normPath}' ({fileEntry.SizeBytes} B, cumulative {totalUncompressed} B) exceeds cap {MaxTotalUncompressedBytes}.");
+            }
+
+            totalUncompressed += fileEntry.SizeBytes;
+
+            if (normPath!.StartsWith(UserDataBackupConstants.ChunksEntryPrefix, StringComparison.Ordinal)
+                && fileEntry.SizeBytes > MaxCompressedChunkBytes)
+            {
+                return InvalidInspection(
+                    fullSourcePath,
+                    archiveSizeBytes,
+                    "备份包内单个存档数据块体积超出安全上限，已拒绝导入。",
+                    $"Declared compressed CAS chunk size for '{normPath}' ({fileEntry.SizeBytes} B) exceeds cap {MaxCompressedChunkBytes}.");
             }
 
             if (!normalizedEntries.TryGetValue(normPath!, out ZipArchiveEntry? zipEntry))
@@ -1533,9 +1564,14 @@ public sealed partial class UserDataBackupService : IUserDataBackupService
         }
 
         string normalizedTail = tail.TrimStart('\\', '/').Replace('/', Path.DirectorySeparatorChar);
+        if (normalizedTail.Contains(':') || Path.IsPathRooted(normalizedTail))
+        {
+            throw new InvalidDataException($"Disallowed rooted or drive-qualified path inside {UserDataBackupConstants.DataRootPlaceholder} token: '{rawValue}'.");
+        }
+
         foreach (string segment in normalizedTail.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
         {
-            if (segment == "..")
+            if (segment == "." || segment == "..")
             {
                 throw new InvalidDataException($"Disallowed path traversal inside {UserDataBackupConstants.DataRootPlaceholder} token: '{rawValue}'.");
             }
@@ -1862,13 +1898,20 @@ public sealed partial class UserDataBackupService : IUserDataBackupService
 
         await using var conn = new SqliteConnection(connStr);
         await conn.OpenAsync(ct).ConfigureAwait(false);
-        await using (var pragmaCmd = conn.CreateCommand())
+        await using (var journalCmd = conn.CreateCommand())
         {
-            pragmaCmd.CommandText = """
-                PRAGMA journal_mode = WAL;
-                PRAGMA quick_check(1);
-                """;
-            await pragmaCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            journalCmd.CommandText = "PRAGMA journal_mode = WAL;";
+            await journalCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        await using (var checkCmd = conn.CreateCommand())
+        {
+            checkCmd.CommandText = "PRAGMA quick_check(1);";
+            string? checkResult = (await checkCmd.ExecuteScalarAsync(ct).ConfigureAwait(false))?.ToString();
+            if (!string.Equals(checkResult, "ok", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException($"Post-swap SQLite quick_check failed: '{checkResult ?? "null"}'.");
+            }
         }
 
         await conn.CloseAsync().ConfigureAwait(false);
@@ -2242,28 +2285,114 @@ public sealed partial class UserDataBackupService : IUserDataBackupService
     private static async Task ReplaceLiveDatabaseFileWithRetryAsync(
         string stagedDbPath,
         string liveDbPath,
+        Action markDbMutated,
         CancellationToken ct)
+    {
+        string parentDir = Path.GetDirectoryName(liveDbPath)
+            ?? throw new InvalidOperationException($"Database file has no parent directory: '{liveDbPath}'.");
+        Directory.CreateDirectory(parentDir);
+
+        // Stage the incoming DB on the destination volume BEFORE touching any live DB or WAL/SHM sidecar.
+        string tempPath = Path.Combine(
+            parentDir,
+            $".{Path.GetFileName(liveDbPath)}.{Guid.NewGuid():N}.tmp");
+
+        try
+        {
+            File.Copy(stagedDbPath, tempPath, overwrite: true);
+
+            Exception? lastEx = null;
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    SqliteConnection.ClearAllPools();
+                    markDbMutated();
+                    DeleteSqliteSidecarsStrict(liveDbPath);
+                    File.Move(tempPath, liveDbPath, overwrite: true);
+                    DeleteSqliteSidecarsSilent(liveDbPath);
+                    return;
+                }
+                catch (IOException ex) when (attempt < 5)
+                {
+                    lastEx = ex;
+                    await Task.Delay(50 * (attempt + 1), ct).ConfigureAwait(false);
+                }
+            }
+
+            throw lastEx ?? new IOException($"Unable to replace database file '{liveDbPath}'.");
+        }
+        finally
+        {
+            TryDeleteFileSilent(tempPath);
+        }
+    }
+
+    private static void RestoreLiveDatabaseFileWithRetry(string backupDbPath, string liveDbPath)
+    {
+        string parentDir = Path.GetDirectoryName(liveDbPath)
+            ?? throw new InvalidOperationException($"Database file has no parent directory: '{liveDbPath}'.");
+        Directory.CreateDirectory(parentDir);
+
+        string tempPath = Path.Combine(
+            parentDir,
+            $".{Path.GetFileName(liveDbPath)}.rollback.{Guid.NewGuid():N}.tmp");
+
+        try
+        {
+            File.Copy(backupDbPath, tempPath, overwrite: true);
+
+            Exception? lastEx = null;
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                try
+                {
+                    SqliteConnection.ClearAllPools();
+                    DeleteSqliteSidecarsStrict(liveDbPath);
+                    File.Move(tempPath, liveDbPath, overwrite: true);
+                    DeleteSqliteSidecarsSilent(liveDbPath);
+                    return;
+                }
+                catch (IOException ex) when (attempt < 5)
+                {
+                    lastEx = ex;
+                    Thread.Sleep(50 * (attempt + 1));
+                }
+            }
+
+            throw lastEx ?? new IOException($"Unable to restore live database file '{liveDbPath}' during rollback.");
+        }
+        finally
+        {
+            TryDeleteFileSilent(tempPath);
+        }
+    }
+
+    private static void DeleteLiveDatabaseFileWithRetry(string liveDbPath)
     {
         Exception? lastEx = null;
         for (int attempt = 0; attempt < 6; attempt++)
         {
-            ct.ThrowIfCancellationRequested();
             try
             {
                 SqliteConnection.ClearAllPools();
                 DeleteSqliteSidecarsStrict(liveDbPath);
-                CopyFileAtomically(stagedDbPath, liveDbPath);
-                DeleteSqliteSidecarsSilent(liveDbPath);
+                if (File.Exists(liveDbPath))
+                {
+                    File.Delete(liveDbPath);
+                }
+
                 return;
             }
             catch (IOException ex) when (attempt < 5)
             {
                 lastEx = ex;
-                await Task.Delay(50 * (attempt + 1), ct).ConfigureAwait(false);
+                Thread.Sleep(50 * (attempt + 1));
             }
         }
 
-        throw lastEx ?? new IOException($"Unable to replace database file '{liveDbPath}'.");
+        throw lastEx ?? new IOException($"Unable to remove new database file '{liveDbPath}' during rollback.");
     }
 
     private static void CopyFileAtomically(string sourceFilePath, string destinationFilePath)
@@ -2289,7 +2418,7 @@ public sealed partial class UserDataBackupService : IUserDataBackupService
     }
 
     private bool TryRollbackAfterSwapFailure(
-        bool dbSwapped,
+        bool dbMutated,
         bool hadOriginalDb,
         string? preImportBackupDbPath,
         bool customToastTouched,
@@ -2303,21 +2432,24 @@ public sealed partial class UserDataBackupService : IUserDataBackupService
 
         try
         {
-            SqliteConnection.ClearAllPools();
-            if (dbSwapped)
+            if (dbMutated)
             {
-                DeleteSqliteSidecarsSilent(_paths.DatabaseFilePath);
-                if (hadOriginalDb && !string.IsNullOrWhiteSpace(preImportBackupDbPath) && File.Exists(preImportBackupDbPath))
-                {
-                    CopyFileAtomically(preImportBackupDbPath, _paths.DatabaseFilePath);
-                    DeleteSqliteSidecarsSilent(_paths.DatabaseFilePath);
-                }
-                else if (!hadOriginalDb && File.Exists(_paths.DatabaseFilePath))
-                {
-                    File.Delete(_paths.DatabaseFilePath);
-                }
-
                 _database.MarkUninitializedForReload();
+                if (hadOriginalDb)
+                {
+                    if (string.IsNullOrWhiteSpace(preImportBackupDbPath) || !File.Exists(preImportBackupDbPath))
+                    {
+                        allRestored = false;
+                    }
+                    else
+                    {
+                        RestoreLiveDatabaseFileWithRetry(preImportBackupDbPath, _paths.DatabaseFilePath);
+                    }
+                }
+                else
+                {
+                    DeleteLiveDatabaseFileWithRetry(_paths.DatabaseFilePath);
+                }
             }
         }
         catch (Exception ex)

@@ -2731,8 +2731,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                 IncludePreTrainerSnapshots = BackupIncludePreTrainerSnapshots,
             };
 
-            UserDataExportResult result = await _userDataBackupService
-                .ExportBackupAsync(destinationZipPath, options, cancellationToken)
+            UserDataExportResult result = await Task.Run(
+                    () => _userDataBackupService.ExportBackupAsync(destinationZipPath, options, cancellationToken),
+                    cancellationToken)
                 .ConfigureAwait(true);
 
             UserDataBackupStatusIsError = !result.Succeeded;
@@ -2795,7 +2796,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         UserDataBackupInspectionResult inspection;
         try
         {
-            inspection = await _userDataBackupService.InspectBackupAsync(sourcePath).ConfigureAwait(true);
+            inspection = await Task.Run(() => _userDataBackupService.InspectBackupAsync(sourcePath))
+                .ConfigureAwait(true);
         }
         catch (Exception ex)
         {
@@ -2819,7 +2821,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
         IsUserDataBackupBusy = false;
         ShellConfirmPrompt confirmPrompt = BuildImportConfirmationPrompt(inspection, BackupRegenerateMachineIdOnImport);
-        bool confirmed = ConfirmPromptHandler?.Invoke(confirmPrompt) ?? true;
+        bool confirmed = ConfirmPromptHandler?.Invoke(confirmPrompt) == true;
         if (!confirmed)
         {
             UserDataBackupStatusIsError = false;
@@ -2852,8 +2854,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                 ImportPreTrainerSnapshots = true,
             };
 
-            UserDataImportResult result = await _userDataBackupService
-                .ImportBackupAsync(sourceZipPath, options, cancellationToken)
+            UserDataImportResult result = await Task.Run(
+                    () => _userDataBackupService.ImportBackupAsync(sourceZipPath, options, cancellationToken),
+                    cancellationToken)
                 .ConfigureAwait(true);
 
             UserDataBackupStatusIsError = !result.Succeeded;

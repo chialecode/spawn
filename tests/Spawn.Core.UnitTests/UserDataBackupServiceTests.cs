@@ -707,6 +707,171 @@ public sealed class UserDataBackupServiceTests
         Assert.Equal(originalWavBytes, await File.ReadAllBytesAsync(targetWavPath));
     }
 
+    [Fact]
+    public async Task InspectAndImport_RejectsManifestIntegerOverflowTotalSize()
+    {
+        using var sandbox = new TempSandbox("int-overflow");
+        var paths = SpawnPaths.CreateIsolated(sandbox.SubDir("data"), workspaceRootHint: sandbox.Root);
+        paths.EnsureDirectoriesExist();
+        await using var db = new SpawnDatabase(paths);
+        await db.InitializeAsync();
+        await File.WriteAllBytesAsync(Path.Combine(paths.ConfigDirectory, "custom_toast.wav"), [1, 2, 3, 4]);
+
+        string zipPath = Path.Combine(sandbox.Root, "overflow.zip");
+        var svc = new UserDataBackupService(paths, db);
+        Assert.True((await svc.ExportBackupAsync(zipPath)).Succeeded);
+
+        // Craft manifest whose entries sum past long.MaxValue (1000 + long.MaxValue wraps negative if unchecked).
+        using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Update))
+        {
+            ZipArchiveEntry manifestEntry = archive.GetEntry(UserDataBackupConstants.ManifestEntryPath)!;
+            UserDataBackupManifest manifest;
+            await using (Stream ms = manifestEntry.Open())
+            {
+                manifest = (await JsonSerializer.DeserializeAsync<UserDataBackupManifest>(ms, ManifestJsonOptions))!;
+            }
+
+            List<UserDataBackupManifestEntry> poisoned = manifest.Files.Select(f =>
+                string.Equals(f.RelativePath, UserDataBackupConstants.CustomToastWavEntryPath, StringComparison.Ordinal)
+                    ? f with { SizeBytes = long.MaxValue }
+                    : f with { SizeBytes = 1000 }).ToList();
+
+            UserDataBackupManifest updated = manifest with { Files = poisoned };
+            manifestEntry.Delete();
+            ZipArchiveEntry replaced = archive.CreateEntry(UserDataBackupConstants.ManifestEntryPath);
+            await using Stream os = replaced.Open();
+            await os.WriteAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(updated, ManifestJsonOptions)));
+        }
+
+        UserDataBackupInspectionResult insp = await svc.InspectBackupAsync(zipPath);
+        Assert.False(insp.IsValid);
+        Assert.Contains("exceeds cap", insp.TechnicalDetails ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        UserDataImportResult imp = await svc.ImportBackupAsync(zipPath);
+        Assert.False(imp.Succeeded);
+    }
+
+    [Fact]
+    public async Task InspectAndImport_RejectsOversizedSingleCasChunkEntry()
+    {
+        using var sandbox = new TempSandbox("oversized-chunk");
+        var paths = SpawnPaths.CreateIsolated(sandbox.SubDir("data"), workspaceRootHint: sandbox.Root);
+        paths.EnsureDirectoriesExist();
+        await using var db = new SpawnDatabase(paths);
+        await db.InitializeAsync();
+
+        string zipPath = Path.Combine(sandbox.Root, "oversized-chunk.zip");
+        var svc = new UserDataBackupService(paths, db);
+        Assert.True((await svc.ExportBackupAsync(zipPath)).Succeeded);
+
+        string fakeHash = new('b', 64);
+        string chunkArchivePath = $"vault/Chunks/bb/bb/{fakeHash}.zst";
+        long oversizedDeclaredBytes = CasChunkStore.MaxDecompressedChunkBytes + (2L * 1024L * 1024L);
+
+        using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Update))
+        {
+            ZipArchiveEntry manifestEntry = archive.GetEntry(UserDataBackupConstants.ManifestEntryPath)!;
+            UserDataBackupManifest manifest;
+            await using (Stream ms = manifestEntry.Open())
+            {
+                manifest = (await JsonSerializer.DeserializeAsync<UserDataBackupManifest>(ms, ManifestJsonOptions))!;
+            }
+
+            ZipArchiveEntry chunkEntry = archive.CreateEntry(chunkArchivePath, CompressionLevel.NoCompression);
+            await using (Stream cs = chunkEntry.Open())
+            {
+                await cs.WriteAsync(new byte[] { 0x28, 0xB5, 0x2F, 0xFD });
+            }
+
+            var files = manifest.Files.ToList();
+            files.Add(new UserDataBackupManifestEntry
+            {
+                RelativePath = chunkArchivePath,
+                SizeBytes = oversizedDeclaredBytes,
+                Sha256 = new string('0', 64),
+            });
+
+            UserDataBackupManifest updated = manifest with { Files = files };
+            manifestEntry.Delete();
+            ZipArchiveEntry replaced = archive.CreateEntry(UserDataBackupConstants.ManifestEntryPath);
+            await using Stream os = replaced.Open();
+            await os.WriteAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(updated, ManifestJsonOptions)));
+        }
+
+        UserDataBackupInspectionResult insp = await svc.InspectBackupAsync(zipPath);
+        Assert.False(insp.IsValid);
+        Assert.Contains("CAS chunk size", insp.TechnicalDetails ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        UserDataImportResult imp = await svc.ImportBackupAsync(zipPath);
+        Assert.False(imp.Succeeded);
+    }
+
+    [Theory]
+    [InlineData("/")]
+    [InlineData("\\")]
+    [InlineData("///")]
+    public async Task InspectAndImport_RejectsSlashOnlyDirectoryEntry(string slashDir)
+    {
+        using var sandbox = new TempSandbox("slash-dir");
+        var paths = SpawnPaths.CreateIsolated(sandbox.SubDir("data"), workspaceRootHint: sandbox.Root);
+        paths.EnsureDirectoriesExist();
+        await using var db = new SpawnDatabase(paths);
+        await db.InitializeAsync();
+
+        string zipPath = Path.Combine(sandbox.Root, "slash-dir.zip");
+        var svc = new UserDataBackupService(paths, db);
+        Assert.True((await svc.ExportBackupAsync(zipPath)).Succeeded);
+
+        using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Update))
+        {
+            _ = archive.CreateEntry(slashDir);
+        }
+
+        UserDataBackupInspectionResult insp = await svc.InspectBackupAsync(zipPath);
+        Assert.False(insp.IsValid);
+        Assert.Contains("slash-only", insp.TechnicalDetails ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        UserDataImportResult imp = await svc.ImportBackupAsync(zipPath);
+        Assert.False(imp.Succeeded);
+    }
+
+    [Fact]
+    public async Task Import_RejectsDriveQualifiedDataRootPlaceholder_BeforeTouchingLiveDatabase()
+    {
+        using var sandbox = new TempSandbox("rooted-token");
+        var srcPaths = SpawnPaths.CreateIsolated(sandbox.SubDir("src"), workspaceRootHint: sandbox.Root);
+        var dstPaths = SpawnPaths.CreateIsolated(sandbox.SubDir("dst"), workspaceRootHint: sandbox.Root);
+        srcPaths.EnsureDirectoriesExist();
+        dstPaths.EnsureDirectoriesExist();
+
+        await using var srcDb = new SpawnDatabase(srcPaths);
+        await srcDb.InitializeAsync();
+        await srcDb.SetSettingAsync(
+            AppSettingKeys.OverlayCustomSoundPath,
+            $@"{UserDataBackupConstants.DataRootPlaceholder}\C:\Windows\evil.wav");
+
+        string zipPath = Path.Combine(sandbox.Root, "rooted-token.zip");
+        var srcSvc = new UserDataBackupService(srcPaths, srcDb);
+        Assert.True((await srcSvc.ExportBackupAsync(zipPath)).Succeeded);
+
+        await using var dstDb = new SpawnDatabase(dstPaths);
+        await dstDb.InitializeAsync();
+        await dstDb.UpsertGameAsync(new GameRecord
+        {
+            GameId = "stay-safe",
+            Title = "Stay Safe",
+            SortTitle = "Stay Safe",
+            InstallDir = Path.Combine(sandbox.Root, "StaySafe"),
+            ExecutableRelPath = "safe.exe",
+        });
+
+        var dstSvc = new UserDataBackupService(dstPaths, dstDb);
+        UserDataImportResult imp = await dstSvc.ImportBackupAsync(zipPath);
+        Assert.False(imp.Succeeded);
+        Assert.Contains("drive-qualified", imp.TechnicalDetails ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.NotNull(await dstDb.GetGameByIdAsync("stay-safe"));
+    }
+
     private sealed class TempSandbox : IDisposable
     {
         public string Root { get; }

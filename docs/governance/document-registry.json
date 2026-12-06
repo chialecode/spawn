@@ -196,9 +196,9 @@
       "kind": "decision",
       "status": "active",
       "owner": "维护者",
-      "scope": "已确认决策总表 D-01～D-37 与可逆工程默认值 A-01～A-06",
-      "reviewed": "2026-12-05",
-      "basis": "#82：登记 D-37（界面面向普通单机玩家、显示技术细节开关、修改器来源说明首次确认）"
+      "scope": "已确认决策总表 D-01～D-38 与可逆工程默认值 A-01～A-06",
+      "reviewed": "2026-12-06",
+      "basis": "#100：登记 D-38（默认 Steam 成就弹窗按 Steam Windows 桌面原版 283×70 视觉与动效规格重绘，与 D-24 音效对齐）"
     },
     {
       "path": "docs/decisions/open-questions.md",
@@ -243,8 +243,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "SPAWN Fluent + DWM Mica 暗色美学、Nodify 引脚色板、144Hz Overlay 与多屏 DPI 视觉规范",
-      "reviewed": "2026-12-05",
-      "basis": "#82：字阶收敛为 22/18/16/14/13/12 六档、次要与弱提示文字对比度 ≥4.5:1、玩家用语与显示技术细节开关（D-37）"
+      "reviewed": "2026-12-06",
+      "basis": "#100 / D-38：更新默认 Steam 成就弹窗卡片规格为 Steam Windows 桌面原版 283×70 直角样式与 <10% 动态金色光环"
     },
     {
       "path": "docs/design-rules/ui-copy-and-glossary.md",

@@ -48,7 +48,9 @@ public sealed record SteamAppManifestMetadata(
     string? Name,
     string? InstallDir,
     string? BuildId,
-    DateTimeOffset? LastUpdatedUtc);
+    DateTimeOffset? LastUpdatedUtc,
+    string? Language = null,
+    string? ManifestFilePath = null);
 
 /// <summary>
 /// Intermediate scan result produced by <see cref="GameDirectoryScanner"/> before persistence.
@@ -2115,12 +2117,99 @@ public sealed partial class GameDirectoryScanner
             }
         }
 
-        if (appId is null && name is null && installDir is null && buildId is null && lastUpdatedUtc is null)
+        string? language = TryExtractAcfUserConfigLanguage(acfText);
+
+        if (appId is null && name is null && installDir is null && buildId is null && lastUpdatedUtc is null && language is null)
         {
             return null;
         }
 
-        return new SteamAppManifestMetadata(appId, name, installDir, buildId, lastUpdatedUtc);
+        return new SteamAppManifestMetadata(appId, name, installDir, buildId, lastUpdatedUtc, language);
+    }
+
+    private static string? TryExtractAcfUserConfigLanguage(string acfText)
+    {
+        return TryExtractAcfSectionKey(acfText, "UserConfig", "language")
+            ?? TryExtractAcfSectionKey(acfText, "MountedConfig", "language");
+    }
+
+    private static string? TryExtractAcfSectionKey(string acfText, string sectionName, string keyName)
+    {
+        // Locate `"SectionName"` followed by `{ ... }` and parse direct `"key" "value"` pairs inside that block.
+        int searchFrom = 0;
+        string quotedSection = $"\"{sectionName}\"";
+        while (searchFrom < acfText.Length)
+        {
+            int idx = acfText.IndexOf(quotedSection, searchFrom, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0)
+            {
+                return null;
+            }
+
+            int pos = idx + quotedSection.Length;
+            while (pos < acfText.Length && char.IsWhiteSpace(acfText[pos]))
+            {
+                pos++;
+            }
+
+            if (pos >= acfText.Length || acfText[pos] != '{')
+            {
+                searchFrom = idx + quotedSection.Length;
+                continue;
+            }
+
+            // Walk matching brace depth starting after '{'.
+            int depth = 1;
+            int blockStart = pos + 1;
+            pos++;
+            int blockEnd = -1;
+            bool inQuotes = false;
+            while (pos < acfText.Length)
+            {
+                char ch = acfText[pos];
+                if (ch == '"' && (pos == 0 || acfText[pos - 1] != '\\'))
+                {
+                    inQuotes = !inQuotes;
+                }
+                else if (!inQuotes)
+                {
+                    if (ch == '{')
+                    {
+                        depth++;
+                    }
+                    else if (ch == '}')
+                    {
+                        depth--;
+                        if (depth == 0)
+                        {
+                            blockEnd = pos;
+                            break;
+                        }
+                    }
+                }
+
+                pos++;
+            }
+
+            if (blockEnd < 0)
+            {
+                return null;
+            }
+
+            string block = acfText[blockStart..blockEnd];
+            var match = Regex.Match(
+                block,
+                $@"""{Regex.Escape(keyName)}""\s+""([^""]+)""",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (match.Success && !string.IsNullOrWhiteSpace(match.Groups[1].Value))
+            {
+                return match.Groups[1].Value.Trim();
+            }
+
+            searchFrom = blockEnd + 1;
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -2174,7 +2263,7 @@ public sealed partial class GameDirectoryScanner
                         && (string.IsNullOrWhiteSpace(directMeta.InstallDir)
                             || string.Equals(directMeta.InstallDir, gameFolderName, StringComparison.OrdinalIgnoreCase)))
                     {
-                        return directMeta;
+                        return directMeta with { ManifestFilePath = directAcf };
                     }
                 }
             }
@@ -2189,7 +2278,7 @@ public sealed partial class GameDirectoryScanner
                     continue;
                 }
 
-                return meta;
+                return meta with { ManifestFilePath = acfPath };
             }
         }
         catch

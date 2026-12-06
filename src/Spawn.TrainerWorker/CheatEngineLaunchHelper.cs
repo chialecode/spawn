@@ -14,6 +14,8 @@ namespace Spawn.TrainerWorker;
 /// <summary>
 /// Temporary pure-ASCII NTFS Directory Junction bridge used strictly as a non-ASCII path fallback when launching
 /// a sandboxed <c>.ct</c>/<c>.cetrainer</c> via Cheat Engine Mode C on volumes where 8.3 short names are disabled.
+/// Keeps a <c>FILE_SHARE_READ</c>-only handle open on the junction reparse point across verification,
+/// <c>CreateProcessW</c>, and the Mode C session to prevent same-user Medium-IL retarget/replace TOCTOU attacks.
 /// Removal strictly verifies both <see cref="FileAttributes.ReparsePoint"/> and <c>IO_REPARSE_TAG_MOUNT_POINT</c>
 /// before invoking non-recursive <c>RemoveDirectoryW</c> (never recursive delete, never touches regular directories).
 /// </summary>
@@ -21,6 +23,7 @@ internal sealed partial class AsciiTablePathBridge : IDisposable
 {
     private const uint FileReadAttributes = 0x00000080u;
     private const uint GenericWrite = 0x40000000u;
+    private const uint FileShareRead = 0x00000001u;
     private const uint FileShareAll = 0x00000007u;
     private const uint OpenExisting = 3u;
     private const uint FileFlagBackupSemantics = 0x02000000u;
@@ -31,6 +34,7 @@ internal sealed partial class AsciiTablePathBridge : IDisposable
     private const int MaximumReparseDataBufferSize = 16384;
 
     private string? _junctionDirectory;
+    private nint _junctionLockHandle;
     private int _disposed;
 
     public string LaunchTablePath { get; }
@@ -38,19 +42,22 @@ internal sealed partial class AsciiTablePathBridge : IDisposable
     public bool UsedShortPath { get; }
     public bool UsedTemporaryJunction { get; }
     internal string? TemporaryJunctionDirectory => _junctionDirectory;
+    internal bool IsJunctionLocked => Volatile.Read(ref _junctionLockHandle) != nint.Zero;
 
     private AsciiTablePathBridge(
         string launchTablePath,
         string launchWorkingDirectory,
         bool usedShortPath,
         bool usedTemporaryJunction,
-        string? junctionDirectory)
+        string? junctionDirectory,
+        nint junctionLockHandle)
     {
         LaunchTablePath = launchTablePath;
         LaunchWorkingDirectory = launchWorkingDirectory;
         UsedShortPath = usedShortPath;
         UsedTemporaryJunction = usedTemporaryJunction;
         _junctionDirectory = junctionDirectory;
+        _junctionLockHandle = junctionLockHandle;
     }
 
     public static AsciiTablePathBridge Prepare(
@@ -72,7 +79,8 @@ internal sealed partial class AsciiTablePathBridge : IDisposable
                 normalizedWorkDir,
                 usedShortPath: false,
                 usedTemporaryJunction: false,
-                junctionDirectory: null);
+                junctionDirectory: null,
+                junctionLockHandle: nint.Zero);
         }
 
         // 1. Prefer NTFS 8.3 short path via GetShortPathNameW (zero filesystem side effects).
@@ -87,11 +95,12 @@ internal sealed partial class AsciiTablePathBridge : IDisposable
                     SpawnPaths.IsPureAsciiPath(shortWorkDir) ? shortWorkDir : normalizedWorkDir,
                     usedShortPath: !string.Equals(shortTable, normalizedTable, StringComparison.OrdinalIgnoreCase),
                     usedTemporaryJunction: false,
-                    junctionDirectory: null);
+                    junctionDirectory: null,
+                    junctionLockHandle: nint.Zero);
             }
         }
 
-        // 2. Fallback: create a temporary pure-ASCII NTFS Directory Junction pointing to the table's parent folder.
+        // 2. Fallback: create a locked temporary pure-ASCII NTFS Directory Junction pointing to the table's parent folder.
         string? tableDir = Path.GetDirectoryName(normalizedTable);
         string tableFileName = Path.GetFileName(normalizedTable);
         if (!string.IsNullOrWhiteSpace(tableDir)
@@ -102,7 +111,7 @@ internal sealed partial class AsciiTablePathBridge : IDisposable
             if (!string.IsNullOrWhiteSpace(asciiRoot))
             {
                 string junctionDir = Path.Combine(asciiRoot, $"ce-{Guid.NewGuid():N}");
-                if (TryCreateNtfsDirectoryJunction(junctionDir, tableDir))
+                if (TryCreateLockedNtfsDirectoryJunction(junctionDir, tableDir, asciiRoot, out nint lockHandle))
                 {
                     string aliasedTable = Path.Combine(junctionDir, tableFileName);
                     if (SpawnPaths.IsPureAsciiPath(aliasedTable) && File.Exists(aliasedTable))
@@ -119,10 +128,12 @@ internal sealed partial class AsciiTablePathBridge : IDisposable
                             workDir,
                             usedShortPath: false,
                             usedTemporaryJunction: true,
-                            junctionDirectory: junctionDir);
+                            junctionDirectory: junctionDir,
+                            junctionLockHandle: lockHandle);
                     }
 
-                    TryDeleteMountPointOnly(junctionDir);
+                    CloseLockHandleSafe(lockHandle);
+                    _ = TryDeleteMountPointOnly(junctionDir);
                 }
             }
         }
@@ -133,7 +144,8 @@ internal sealed partial class AsciiTablePathBridge : IDisposable
             normalizedWorkDir,
             usedShortPath: false,
             usedTemporaryJunction: false,
-            junctionDirectory: null);
+            junctionDirectory: null,
+            junctionLockHandle: nint.Zero);
     }
 
     public void Dispose()
@@ -142,6 +154,10 @@ internal sealed partial class AsciiTablePathBridge : IDisposable
         {
             return;
         }
+
+        // Release the FILE_SHARE_READ-only junction lock handle strictly before non-recursive mount-point removal.
+        nint lockHandle = Interlocked.Exchange(ref _junctionLockHandle, nint.Zero);
+        CloseLockHandleSafe(lockHandle);
 
         string? junction = Interlocked.Exchange(ref _junctionDirectory, null);
         if (!string.IsNullOrWhiteSpace(junction))
@@ -152,45 +168,89 @@ internal sealed partial class AsciiTablePathBridge : IDisposable
 
     private static string? ResolvePureAsciiBridgeRoot(string? explicitRoot)
     {
-        string[] candidates =
+        // Strict D-17 test isolation: when an explicit override root is supplied, evaluate ONLY that root
+        // and fail closed (return null) if unusable — NEVER silently fall back to global host directories.
+        if (explicitRoot is not null)
+        {
+            return TryPreparePureAsciiRoot(explicitRoot);
+        }
+
+        string[] defaultCandidates =
         [
-            explicitRoot ?? string.Empty,
             Path.Combine(Path.GetTempPath(), "spawn-ce-bridge"),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "spawn-ce-bridge"),
         ];
 
-        foreach (string raw in candidates)
+        foreach (string raw in defaultCandidates)
         {
-            if (string.IsNullOrWhiteSpace(raw))
+            string? prepared = TryPreparePureAsciiRoot(raw);
+            if (!string.IsNullOrWhiteSpace(prepared))
             {
-                continue;
-            }
-
-            try
-            {
-                string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(raw));
-                if (!SpawnPaths.IsPureAsciiPath(full))
-                {
-                    continue;
-                }
-
-                Directory.CreateDirectory(full);
-                if (Directory.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReparsePoint) == 0)
-                {
-                    return full;
-                }
-            }
-            catch
-            {
-                // Try next writable pure-ASCII location.
+                return prepared;
             }
         }
 
         return null;
     }
 
-    private static unsafe bool TryCreateNtfsDirectoryJunction(string junctionDirectory, string targetDirectory)
+    private static string? TryPreparePureAsciiRoot(string raw)
     {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        try
+        {
+            string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(raw));
+            if (!SpawnPaths.IsPureAsciiPath(full))
+            {
+                return null;
+            }
+
+            Directory.CreateDirectory(full);
+            if (Directory.Exists(full) && !IsReparsePointDirectory(full))
+            {
+                return full;
+            }
+        }
+        catch
+        {
+            // Unusable bridge root.
+        }
+
+        return null;
+    }
+
+    private static bool IsReparsePointDirectory(string path)
+    {
+        try
+        {
+            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private static void CloseLockHandleSafe(nint handle)
+    {
+        if (handle != nint.Zero && handle != new nint(-1))
+        {
+            _ = CloseHandleNative(handle);
+        }
+    }
+
+    private static unsafe bool TryCreateLockedNtfsDirectoryJunction(
+        string junctionDirectory,
+        string targetDirectory,
+        string expectedParentRoot,
+        out nint lockHandle)
+    {
+        lockHandle = nint.Zero;
+        nint handle = nint.Zero;
+        bool reparsePointSet = false;
         try
         {
             string fullTarget = Path.TrimEndingDirectorySeparator(Path.GetFullPath(targetDirectory));
@@ -201,10 +261,12 @@ internal sealed partial class AsciiTablePathBridge : IDisposable
 
             Directory.CreateDirectory(junctionDirectory);
 
-            nint handle = CreateFileW(
+            // Hold GENERIC_WRITE | FILE_READ_ATTRIBUTES with FILE_SHARE_READ ONLY (denying concurrent write/delete/retarget)
+            // so same-user Medium-IL processes receive ERROR_SHARING_VIOLATION (32) if they attempt to retarget or replace the junction.
+            handle = CreateFileW(
                 junctionDirectory,
-                GenericWrite,
-                FileShareAll,
+                GenericWrite | FileReadAttributes,
+                FileShareRead,
                 nint.Zero,
                 OpenExisting,
                 FileFlagBackupSemantics | FileFlagOpenReparsePoint,
@@ -212,66 +274,79 @@ internal sealed partial class AsciiTablePathBridge : IDisposable
 
             if (handle == nint.Zero || handle == new nint(-1))
             {
+                handle = nint.Zero;
                 TryRemoveEmptyDirectory(junctionDirectory);
                 return false;
             }
 
-            try
+            string substituteName = @"\??\" + fullTarget;
+            string printName = fullTarget;
+
+            byte[] subBytes = Encoding.Unicode.GetBytes(substituteName);
+            byte[] printBytes = Encoding.Unicode.GetBytes(printName);
+
+            int reparseDataLength = 8 + subBytes.Length + 2 + printBytes.Length + 2;
+            if (8 + reparseDataLength > MaximumReparseDataBufferSize)
             {
-                string substituteName = @"\??\" + fullTarget;
-                string printName = fullTarget;
+                CloseLockHandleSafe(handle);
+                handle = nint.Zero;
+                TryRemoveEmptyDirectory(junctionDirectory);
+                return false;
+            }
 
-                byte[] subBytes = Encoding.Unicode.GetBytes(substituteName);
-                byte[] printBytes = Encoding.Unicode.GetBytes(printName);
+            byte[] buffer = new byte[8 + reparseDataLength];
 
-                int reparseDataLength = 8 + subBytes.Length + 2 + printBytes.Length + 2;
-                if (8 + reparseDataLength > MaximumReparseDataBufferSize)
+            BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(0, 4), IoReparseTagMountPoint);
+            BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(4, 2), checked((ushort)reparseDataLength));
+            BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(6, 2), 0);
+            BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(8, 2), 0);
+            BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(10, 2), checked((ushort)subBytes.Length));
+            BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(12, 2), checked((ushort)(subBytes.Length + 2)));
+            BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(14, 2), checked((ushort)printBytes.Length));
+
+            subBytes.CopyTo(buffer, 16);
+            printBytes.CopyTo(buffer, 16 + subBytes.Length + 2);
+
+            fixed (byte* pBuf = buffer)
+            {
+                bool ok = DeviceIoControl(
+                    handle,
+                    FsctlSetReparsePoint,
+                    (nint)pBuf,
+                    checked((uint)buffer.Length),
+                    nint.Zero,
+                    0,
+                    out _,
+                    nint.Zero);
+                if (!ok)
                 {
+                    CloseLockHandleSafe(handle);
+                    handle = nint.Zero;
                     TryRemoveEmptyDirectory(junctionDirectory);
                     return false;
                 }
-
-                byte[] buffer = new byte[8 + reparseDataLength];
-
-                BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(0, 4), IoReparseTagMountPoint);
-                BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(4, 2), checked((ushort)reparseDataLength));
-                BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(6, 2), 0);
-                BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(8, 2), 0);
-                BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(10, 2), checked((ushort)subBytes.Length));
-                BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(12, 2), checked((ushort)(subBytes.Length + 2)));
-                BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(14, 2), checked((ushort)printBytes.Length));
-
-                subBytes.CopyTo(buffer, 16);
-                printBytes.CopyTo(buffer, 16 + subBytes.Length + 2);
-
-                fixed (byte* pBuf = buffer)
-                {
-                    bool ok = DeviceIoControl(
-                        handle,
-                        FsctlSetReparsePoint,
-                        (nint)pBuf,
-                        checked((uint)buffer.Length),
-                        nint.Zero,
-                        0,
-                        out _,
-                        nint.Zero);
-                    if (!ok)
-                    {
-                        TryRemoveEmptyDirectory(junctionDirectory);
-                        return false;
-                    }
-                }
-
-                return true;
             }
-            finally
+
+            reparsePointSet = true;
+
+            // Post-creation TOCTOU check: ensure parent root did not become a reparse point while creating the junction.
+            if (IsReparsePointDirectory(expectedParentRoot))
             {
-                _ = CloseHandleNative(handle);
+                CloseLockHandleSafe(handle);
+                handle = nint.Zero;
+                _ = TryDeleteMountPointOnly(junctionDirectory);
+                return false;
             }
+
+            // Ownership of the lock handle transfers to AsciiTablePathBridge until Dispose().
+            lockHandle = handle;
+            handle = nint.Zero;
+            return true;
         }
         catch
         {
-            if (!TryDeleteMountPointOnly(junctionDirectory))
+            CloseLockHandleSafe(handle);
+            if (!reparsePointSet || !TryDeleteMountPointOnly(junctionDirectory))
             {
                 TryRemoveEmptyDirectory(junctionDirectory);
             }
@@ -379,6 +454,33 @@ internal sealed partial class AsciiTablePathBridge : IDisposable
         }
     }
 
+    internal static (bool Opened, int Win32Error) ProbeExternalReparseWriteOpenForTest(string junctionDirectory)
+    {
+        nint handle = CreateFileW(
+            junctionDirectory,
+            GenericWrite,
+            FileShareAll,
+            nint.Zero,
+            OpenExisting,
+            FileFlagBackupSemantics | FileFlagOpenReparsePoint,
+            nint.Zero);
+        int err = Marshal.GetLastPInvokeError();
+        if (handle != nint.Zero && handle != new nint(-1))
+        {
+            _ = CloseHandleNative(handle);
+            return (true, 0);
+        }
+
+        return (false, err);
+    }
+
+    internal static (bool Removed, int Win32Error) ProbeExternalRemoveDirectoryForTest(string junctionDirectory)
+    {
+        bool ok = RemoveDirectoryW(junctionDirectory);
+        int err = ok ? 0 : Marshal.GetLastPInvokeError();
+        return (ok, err);
+    }
+
     [LibraryImport("kernel32.dll", EntryPoint = "RemoveDirectoryW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool RemoveDirectoryW(string lpPathName);
@@ -447,6 +549,16 @@ internal sealed class CheatEngineSandboxJob : IDisposable
     public int RootProcessId { get; private set; }
     public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
     public Task<int?> ActiveProcessZeroTask => _activeProcessZeroTcs.Task;
+    internal string? ActiveTemporaryJunctionDirectory
+    {
+        get
+        {
+            lock (_stateGate)
+            {
+                return _asciiBridge?.TemporaryJunctionDirectory;
+            }
+        }
+    }
 
     public event Action<int, string?>? ProcessCreated;
     public event Action<int?>? ActiveProcessZero;
@@ -599,7 +711,9 @@ internal sealed class CheatEngineSandboxJob : IDisposable
         string pinnedTableFullPath,
         string workingDirectory,
         bool hideOriginalWindow = false,
-        string? expectedTableSha256 = null)
+        string? expectedTableSha256 = null,
+        string? junctionParentRootOverride = null,
+        bool skipShortPathLookupForTest = false)
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(ceExecutableFullPath);
@@ -611,10 +725,17 @@ internal sealed class CheatEngineSandboxJob : IDisposable
             return new SandboxLaunchResult(false, ErrorMessage: "CheatEngineSandboxJob already launched a root process.");
         }
 
-        AsciiTablePathBridge bridge = AsciiTablePathBridge.Prepare(pinnedTableFullPath, workingDirectory);
+        AsciiTablePathBridge bridge = AsciiTablePathBridge.Prepare(
+            pinnedTableFullPath,
+            workingDirectory,
+            junctionParentRootOverride,
+            skipShortPathLookupForTest);
+
+        // Hold verifiedViaJunction (FileShare.Read) across CreateProcessW alongside the locked junction handle.
+        FileStream? verifiedViaJunction = null;
         if (bridge.UsedTemporaryJunction && !string.IsNullOrWhiteSpace(expectedTableSha256))
         {
-            using FileStream? verifiedViaJunction = TrainerLaunchValidator.OpenVerifiedImageLock(bridge.LaunchTablePath, expectedTableSha256);
+            verifiedViaJunction = TrainerLaunchValidator.OpenVerifiedImageLock(bridge.LaunchTablePath, expectedTableSha256);
             if (verifiedViaJunction is null)
             {
                 bridge.Dispose();
@@ -633,6 +754,7 @@ internal sealed class CheatEngineSandboxJob : IDisposable
         }
         catch (Exception ex)
         {
+            verifiedViaJunction?.Dispose();
             bridge.Dispose();
             return new SandboxLaunchResult(false, ErrorMessage: $"构建 Cheat Engine 安全启动命令失败：{ex.Message}");
         }
@@ -641,6 +763,7 @@ internal sealed class CheatEngineSandboxJob : IDisposable
         _ = PInvoke.InitializeProcThreadAttributeList(default, 1, 0, &attrListSize);
         if (attrListSize == 0)
         {
+            verifiedViaJunction?.Dispose();
             bridge.Dispose();
             int err = Marshal.GetLastPInvokeError();
             return new SandboxLaunchResult(false, Win32ErrorCode: err, ErrorMessage: $"InitializeProcThreadAttributeList size query failed ({err}).");
@@ -732,6 +855,7 @@ internal sealed class CheatEngineSandboxJob : IDisposable
         }
         finally
         {
+            verifiedViaJunction?.Dispose();
             if (!committedBridge)
             {
                 bridge.Dispose();

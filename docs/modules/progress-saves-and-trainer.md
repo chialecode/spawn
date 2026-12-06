@@ -398,8 +398,8 @@ stateDiagram-v2
    - 保留同包内伴随纯文本说明文件（`.txt`/`.md`/`.nfo`，单文件预览上限 `64 KiB`，拒绝重解析点，只读纯文本展示、绝不执行）及 `.ct` 内置 `<Comments>`，在修改器工作台提供折叠式「随包说明」只读预览；目录卡片载体类型由 `SandboxRelativePath` 扩展名推导为 `TrainerArtifactKind`（`Executable` / `CheatTable` / `CheatEngineTrainer`），来源标示为「本地导入 · Cheat Engine 表格」。
 3. **全链路反作弊围栏、TOCTOU 与 Worker 模式 C 启动**：
    - 启动 `.ct`/`.cetrainer` 完整经过 `ITrainerSafetyGate`（`Tier 0` / `VerifiedOfflineBypass` 硬验票、15 秒余温冷却锁、运行期 2 秒急停看门狗、`ISensitiveWorkerShutdownHook` 清场）、启动前轻量存档快照与 `StopWithGameExit` 退出联动，并跳过 FLiNG `A0` INI/MIDI 预写；
-   - `Spawn.TrainerWorker` 的 `TrainerLaunchValidator` 独立复核沙箱内 `.ct`/`.cetrainer` 边界、无重解析点与钉扎 `SHA-256`（并持 `FileShare.Read` 锁防 TOCTOU），同时独立校验本机官方 CE `.exe` 的合法 PE 结构；
-   - `CheatEngineSandboxJob` 在 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = ON`、`BREAKAWAY_OK = OFF`、`SILENT_BREAKAWAY_OK = OFF` 作业对象内原子拉起 CE，仅以严格边界转义传递单个已钉扎表格路径（非 ASCII 路径优先 `GetShortPathNameW`，8.3 不可用时通过临时纯 ASCII NTFS Directory Junction 桥接并在结束时严格非递归摘除）；`Spawn.Host`、`Spawn.OverlayHost` 与 `Spawn.TrainerWorker` 继续保持既有零敏感 API 导入表门禁。
+   - `Spawn.TrainerWorker` 的 `TrainerLaunchValidator` 独立复核沙箱内 `.ct`/`.cetrainer` 边界、无重解析点与钉扎 `SHA-256`（持 `FileShare.Read` 锁防 TOCTOU），同时独立校验本机官方 CE `.exe` 全祖先路径无重解析点与合法 PE 结构（并持 `FileShare.Read` 锁贯穿 `CreateProcessW`）；
+   - `CheatEngineSandboxJob` 在 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = ON`、`BREAKAWAY_OK = OFF`、`SILENT_BREAKAWAY_OK = OFF` 作业对象内原子拉起 CE（默认保持 CE 主窗口可见供玩家操作修改表），仅以严格边界转义传递单个已钉扎表格路径（非 ASCII 路径优先 `GetShortPathNameW`，8.3 不可用时通过持有 `FILE_SHARE_READ` 排他写删锁的临时纯 ASCII NTFS Directory Junction 桥接并经联接复验 `SHA-256`，结束时释放锁并校验 `FileAttributes.ReparsePoint` + `IO_REPARSE_TAG_MOUNT_POINT` 后严格经非递归 `RemoveDirectoryW` 摘除）；`Spawn.Host`、`Spawn.OverlayHost` 与 `Spawn.TrainerWorker` 继续保持既有零敏感 API 导入表门禁。
 
 ### 4.10 `M6` 收窄原生修改后端（`REQ-PRG-07`、`D-29`，预留）
 

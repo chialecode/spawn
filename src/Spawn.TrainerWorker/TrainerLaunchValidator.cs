@@ -282,17 +282,9 @@ internal static class TrainerLaunchValidator
                 return Fail("CHEAT_ENGINE_EXECUTABLE_INVALID", "Cheat Engine path points to a directory.");
             }
 
-            if ((attrs & FileAttributes.ReparsePoint) != 0)
+            if (HasReparsePointToDriveRoot(fullCePath))
             {
-                return Fail("CHEAT_ENGINE_REPARSE_REJECTED", "Cheat Engine executable cannot be a symlink or reparse point.");
-            }
-
-            string? parentDir = Path.GetDirectoryName(fullCePath);
-            if (!string.IsNullOrWhiteSpace(parentDir)
-                && Directory.Exists(parentDir)
-                && IsReparsePoint(parentDir))
-            {
-                return Fail("CHEAT_ENGINE_REPARSE_REJECTED", "Cheat Engine parent directory cannot be a reparse point.");
+                return Fail("CHEAT_ENGINE_REPARSE_REJECTED", "Cheat Engine executable or an ancestor directory cannot be a symlink or reparse point.");
             }
         }
         catch (Exception ex)
@@ -358,6 +350,11 @@ internal static class TrainerLaunchValidator
         FileStream? stream = null;
         try
         {
+            if (HasReparsePointToDriveRoot(ceExecutableFullPath))
+            {
+                return null;
+            }
+
             stream = new FileStream(ceExecutableFullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
             if (stream.Length < 64)
             {
@@ -410,6 +407,39 @@ internal static class TrainerLaunchValidator
             }
 
             current = Path.GetDirectoryName(current);
+        }
+
+        return false;
+    }
+
+    private static bool HasReparsePointToDriveRoot(string fullTargetPath)
+    {
+        string normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(fullTargetPath));
+        string? rootAnchor = Path.GetPathRoot(normalized);
+        string? trimmedRoot = string.IsNullOrWhiteSpace(rootAnchor)
+            ? null
+            : Path.TrimEndingDirectorySeparator(rootAnchor);
+
+        string? current = normalized;
+        while (!string.IsNullOrWhiteSpace(current))
+        {
+            if (trimmedRoot is not null && string.Equals(current, trimmedRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                break;
+            }
+
+            if (IsReparsePoint(current))
+            {
+                return true;
+            }
+
+            string? parent = Path.GetDirectoryName(current);
+            if (string.IsNullOrWhiteSpace(parent) || string.Equals(parent, current, StringComparison.OrdinalIgnoreCase))
+            {
+                break;
+            }
+
+            current = Path.TrimEndingDirectorySeparator(parent);
         }
 
         return false;

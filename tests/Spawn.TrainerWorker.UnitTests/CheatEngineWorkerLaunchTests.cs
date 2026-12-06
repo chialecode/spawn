@@ -11,7 +11,7 @@ namespace Spawn.TrainerWorker.UnitTests;
 /// <summary>
 /// Offline unit &amp; JobObject tests for Issue #120 Cheat Engine Mode C launch inside <c>Spawn.TrainerWorker</c>:
 /// <see cref="TrainerLaunchValidator"/> dual validation (official CE PE + pinned sandbox <c>.ct</c>/<c>.cetrainer</c>),
-/// strict command-line quoting, pure-ASCII temporary NTFS junction fallback with non-recursive removal,
+/// strict command-line quoting, locked pure-ASCII temporary NTFS junction fallback with non-recursive removal,
 /// <c>KILL_ON_JOB_CLOSE</c> JobObject isolation, and persisted guard-lock rejection.
 /// </summary>
 public sealed class CheatEngineWorkerLaunchTests
@@ -19,6 +19,7 @@ public sealed class CheatEngineWorkerLaunchTests
     private const uint JobObjectLimitKillOnJobClose = 0x00002000;
     private const uint JobObjectLimitBreakawayOk = 0x00000800;
     private const uint JobObjectLimitSilentBreakawayOk = 0x00001000;
+    private const int ErrorSharingViolation = 32;
 
     [Fact]
     public void TrainerLaunchValidator_ModeC_ValidatesCeExeAndPinnedTable_AndRejectsTamperTraversalNonPeUnc()
@@ -193,6 +194,132 @@ public sealed class CheatEngineWorkerLaunchTests
     }
 
     [Fact]
+    public async Task AsciiTablePathBridge_LockedJunction_BlocksExternalRetargetAndRemoveWithSharingViolation_AllowsLaunchAndCleansUp()
+    {
+        using var temp = new TrainerSandboxJobAndWorkerTests.TempWorkerSandbox();
+        string stubExe = temp.StageTestStubWithConfig(new { depth = 0, maxLifetimeMs = 15000 });
+        string ceDir = Path.Combine(temp.RootDir, "MockCELockedJunction");
+        Directory.CreateDirectory(ceDir);
+        string mockCeExe = Path.Combine(ceDir, "cheatengine-x86_64.exe");
+        foreach (string f in Directory.EnumerateFiles(Path.GetDirectoryName(stubExe)!))
+        {
+            string destName = string.Equals(Path.GetFileName(f), Path.GetFileName(stubExe), StringComparison.OrdinalIgnoreCase)
+                ? "cheatengine-x86_64.exe"
+                : Path.GetFileName(f);
+            File.Copy(f, Path.Combine(ceDir, destName), overwrite: true);
+        }
+
+        string nonAsciiDir = Path.Combine(temp.SandboxRoot, "中文沙箱路径", "修改表隔离目录");
+        Directory.CreateDirectory(nonAsciiDir);
+        string ctPath = Path.Combine(nonAsciiDir, "locked_demo.ct");
+        const string ctXml = "<CheatTable CheatEngineTableVersion=\"45\"/>";
+        File.WriteAllText(ctPath, ctXml, Encoding.UTF8);
+        string ctSha = TrainerLaunchValidator.ComputeFileSha256Hex(ctPath);
+
+        string bridgeBase = Path.Combine(temp.RootDir, "isolated-ascii-bridge");
+        Directory.CreateDirectory(bridgeBase);
+        Assert.True(SpawnPaths.IsPureAsciiPath(bridgeBase), "Test temp root must be pure ASCII to test isolated junction.");
+
+        // 1. Direct bridge lock check: external GENERIC_WRITE (retarget) and RemoveDirectoryW MUST fail with ERROR_SHARING_VIOLATION (32).
+        string? directJunction;
+        using (AsciiTablePathBridge bridge = AsciiTablePathBridge.Prepare(
+            ctPath,
+            nonAsciiDir,
+            junctionParentRootOverride: bridgeBase,
+            skipShortPathLookupForTest: true))
+        {
+            Assert.True(bridge.UsedTemporaryJunction);
+            Assert.True(bridge.IsJunctionLocked);
+            directJunction = bridge.TemporaryJunctionDirectory;
+            Assert.False(string.IsNullOrWhiteSpace(directJunction));
+            Assert.StartsWith(bridgeBase, directJunction!, StringComparison.OrdinalIgnoreCase);
+
+            AssertJunctionLockedAgainstExternalWriteAndRemove(directJunction!);
+        }
+
+        Assert.False(Directory.Exists(directJunction!));
+        Assert.True(File.Exists(ctPath));
+
+        // 2. End-to-end CheatEngineSandboxJob.LaunchAtomically through locked junction:
+        //    succeeds, keeps junction locked across launch & session, and cleans up non-recursively on StopAsync.
+        string? activeJunction;
+        using (var job = new CheatEngineSandboxJob())
+        {
+            SandboxLaunchResult launch = job.LaunchAtomically(
+                mockCeExe,
+                ctPath,
+                nonAsciiDir,
+                hideOriginalWindow: true,
+                expectedTableSha256: ctSha,
+                junctionParentRootOverride: bridgeBase,
+                skipShortPathLookupForTest: true);
+            Assert.True(launch.Succeeded, launch.ErrorMessage);
+            Assert.True(launch.RootProcessId > 4);
+
+            activeJunction = job.ActiveTemporaryJunctionDirectory;
+            Assert.False(string.IsNullOrWhiteSpace(activeJunction));
+            Assert.StartsWith(bridgeBase, activeJunction!, StringComparison.OrdinalIgnoreCase);
+            Assert.True(AsciiTablePathBridge.IsMountPointReparseTag(activeJunction!));
+
+            AssertJunctionLockedAgainstExternalWriteAndRemove(activeJunction!);
+
+            SandboxStopResult stop = await job.StopAsync(gracefulTimeoutMs: 200);
+            Assert.True(stop.Succeeded);
+        }
+
+        Assert.False(Directory.Exists(activeJunction!));
+        Assert.True(File.Exists(ctPath));
+        Assert.Equal(ctXml, File.ReadAllText(ctPath, Encoding.UTF8));
+    }
+
+    [Fact]
+    public void AsciiTablePathBridge_ExplicitOverrideRoot_FailsClosedWithoutFallingBackToGlobalDirectories()
+    {
+        using var temp = new TrainerSandboxJobAndWorkerTests.TempWorkerSandbox();
+        string nonAsciiDir = Path.Combine(temp.SandboxRoot, "中文路径隔离测试");
+        Directory.CreateDirectory(nonAsciiDir);
+        string ctPath = Path.Combine(nonAsciiDir, "isolated.ct");
+        File.WriteAllText(ctPath, "<CheatTable CheatEngineTableVersion=\"45\"/>", Encoding.UTF8);
+
+        string globalTempBridge = Path.Combine(Path.GetTempPath(), "spawn-ce-bridge");
+        string globalProgramDataBridge = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "spawn-ce-bridge");
+
+        HashSet<string> tempBefore = SnapshotExistingSubdirs(globalTempBridge);
+        HashSet<string> progDataBefore = SnapshotExistingSubdirs(globalProgramDataBridge);
+
+        // 1. Non-ASCII explicit override root MUST fail closed (no fallback to global host directories).
+        string nonAsciiOverride = Path.Combine(temp.RootDir, "非ASCII隔离根");
+        using (AsciiTablePathBridge bridge1 = AsciiTablePathBridge.Prepare(
+            ctPath,
+            nonAsciiDir,
+            junctionParentRootOverride: nonAsciiOverride,
+            skipShortPathLookupForTest: true))
+        {
+            Assert.False(bridge1.UsedTemporaryJunction);
+            Assert.False(bridge1.IsJunctionLocked);
+            Assert.Null(bridge1.TemporaryJunctionDirectory);
+            Assert.Equal(Path.GetFullPath(ctPath), bridge1.LaunchTablePath);
+        }
+
+        // 2. Empty explicit override root MUST also fail closed.
+        using (AsciiTablePathBridge bridge2 = AsciiTablePathBridge.Prepare(
+            ctPath,
+            nonAsciiDir,
+            junctionParentRootOverride: string.Empty,
+            skipShortPathLookupForTest: true))
+        {
+            Assert.False(bridge2.UsedTemporaryJunction);
+            Assert.False(bridge2.IsJunctionLocked);
+            Assert.Null(bridge2.TemporaryJunctionDirectory);
+        }
+
+        Assert.Equal(tempBefore, SnapshotExistingSubdirs(globalTempBridge));
+        Assert.Equal(progDataBefore, SnapshotExistingSubdirs(globalProgramDataBridge));
+    }
+
+    [Fact]
     public async Task CheatEngineSandboxJob_LimitFlagsAndAtomicLaunch_EnforcesKillOnJobCloseAndStopsCleanly()
     {
         using var temp = new TrainerSandboxJobAndWorkerTests.TempWorkerSandbox();
@@ -348,6 +475,37 @@ public sealed class CheatEngineWorkerLaunchTests
 
         int exitCode = await workerTask.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal(0, exitCode);
+    }
+
+    private static void AssertJunctionLockedAgainstExternalWriteAndRemove(string junctionPath)
+    {
+        // External attempt to open junction for GENERIC_WRITE (required by FSCTL_SET_REPARSE_POINT retarget)
+        // MUST fail with ERROR_SHARING_VIOLATION (32).
+        (bool writeOpened, int writeErr) = AsciiTablePathBridge.ProbeExternalReparseWriteOpenForTest(junctionPath);
+        Assert.False(writeOpened);
+        Assert.Equal(ErrorSharingViolation, writeErr);
+
+        // External RemoveDirectoryW on locked junction MUST also fail with ERROR_SHARING_VIOLATION (32).
+        (bool removed, int removeErr) = AsciiTablePathBridge.ProbeExternalRemoveDirectoryForTest(junctionPath);
+        Assert.False(removed);
+        Assert.Equal(ErrorSharingViolation, removeErr);
+    }
+
+    private static HashSet<string> SnapshotExistingSubdirs(string dir)
+    {
+        if (!Directory.Exists(dir))
+        {
+            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        try
+        {
+            return Directory.EnumerateDirectories(dir).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        }
     }
 
     private sealed class ClearAntiCheatProbe : IAntiCheatSystemProbe

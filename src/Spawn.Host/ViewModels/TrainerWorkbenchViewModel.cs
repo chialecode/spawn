@@ -1434,7 +1434,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
                 return;
             }
 
-            IsOriginalWindowVisible = !options.HideOriginalWindow;
+            IsOriginalWindowVisible = ActiveTrainer.IsCheatEngineArtifact || !options.HideOriginalWindow;
             ExternalGameLaunchNotice = outcome.ExternalLaunchNotice ?? string.Empty;
             OtherRunningTrainerGameTitle = string.Empty;
             RuntimeState = TrainerRuntimeState.Running;

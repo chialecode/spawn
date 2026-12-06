@@ -934,8 +934,12 @@ internal sealed class TrainerWorkerApplication
                     ? "ANTIVIRUS_QUARANTINED"
                     : launchResult.Win32ErrorCode == 4551
                         ? "SMART_APP_CONTROL_BLOCKED"
-                        : "CREATE_PROCESS_FAILED",
-                ErrorMessage = launchResult.ErrorMessage,
+                        : launchResult.Win32ErrorCode == 740
+                            ? "ELEVATION_REQUIRED"
+                            : "CREATE_PROCESS_FAILED",
+                ErrorMessage = launchResult.Win32ErrorCode == 740
+                    ? "官方 Cheat Engine 需要管理员权限启动（Win32 错误 740），请在「设置 → 修改器」中开启「以管理员身份启动 Cheat Engine」后重试。"
+                    : launchResult.ErrorMessage,
             };
         }
 

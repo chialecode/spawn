@@ -142,17 +142,9 @@ public sealed partial class CheatEngineLocator : ICheatEngineLocator
                 return InvalidPath("指定路径是文件夹而不是 .exe 可执行文件。");
             }
 
-            if ((fileAttrs & FileAttributes.ReparsePoint) != 0)
+            if (HasReparsePointToDriveRoot(fullPath))
             {
-                return InvalidPath("拒绝使用符号链接或重解析点作为 Cheat Engine 可执行文件。");
-            }
-
-            string? parentDir = Path.GetDirectoryName(fullPath);
-            if (!string.IsNullOrWhiteSpace(parentDir)
-                && Directory.Exists(parentDir)
-                && (File.GetAttributes(parentDir) & FileAttributes.ReparsePoint) != 0)
-            {
-                return InvalidPath("Cheat Engine 所在目录为重解析点或目录联接，已拒绝。");
+                return InvalidPath("拒绝使用符号链接或含重解析点祖先目录的路径作为 Cheat Engine 可执行文件。");
             }
         }
         catch (Exception ex)
@@ -568,6 +560,39 @@ public sealed partial class CheatEngineLocator : ICheatEngineLocator
             OfficialDownloadGuidanceUrl = OfficialWebsiteUrl,
         };
 
+    private static bool HasReparsePointToDriveRoot(string fullTargetPath)
+    {
+        string normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(fullTargetPath));
+        string? rootAnchor = Path.GetPathRoot(normalized);
+        string? trimmedRoot = string.IsNullOrWhiteSpace(rootAnchor)
+            ? null
+            : Path.TrimEndingDirectorySeparator(rootAnchor);
+
+        string? current = normalized;
+        while (!string.IsNullOrWhiteSpace(current))
+        {
+            if (trimmedRoot is not null && string.Equals(current, trimmedRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                break;
+            }
+
+            if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+            {
+                return true;
+            }
+
+            string? parent = Path.GetDirectoryName(current);
+            if (string.IsNullOrWhiteSpace(parent) || string.Equals(parent, current, StringComparison.OrdinalIgnoreCase))
+            {
+                break;
+            }
+
+            current = Path.TrimEndingDirectorySeparator(parent);
+        }
+
+        return false;
+    }
+
     private static CheatEngineDetectionResult InvalidPath(string error) =>
         new()
         {
@@ -837,7 +862,7 @@ public static class TrainerCompanionReadmeReader
 {
     public const int MaxBytesPerFile = 64 * 1024;
     public const int MaxFileCount = 8;
-    public const int MaxCharsPerPreview = 32 * 1024;
+    public const int MaxCharsPerPreview = MaxBytesPerFile;
 
     private static readonly HashSet<string> SupportedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {

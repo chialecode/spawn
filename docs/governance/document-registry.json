@@ -260,9 +260,9 @@
       "kind": "design",
       "status": "active",
       "owner": "维护者",
-      "scope": "spawn.db SQLite WAL Schema、ER 图、SPAWN_Vault 布局、FastCDC 块存储与 32MB SPPK 格式契约",
-      "reviewed": "2026-11-21",
-      "basis": "M3-W02：同步 SQLite Schema v4 修改器/快照四表、games 扩展列与 vault\\Sandbox\\Trainers / Snapshots\\PreTrainer 布局"
+      "scope": "spawn.db SQLite WAL Schema、ER 图、SPAWN_Vault 布局、FastCDC 块存储、32MB SPPK 云同步与整库在线备份包格式契约",
+      "reviewed": "2026-12-06",
+      "basis": "#108：增补 §7 整库用户数据在线导出与安全导入备份包（formatVersion 1、<SPAWN_DATA_ROOT> 令牌、白名单与预备份回滚）契约"
     },
     {
       "path": "docs/design/interaction-and-workflows.md",
@@ -314,9 +314,9 @@
       "kind": "rule",
       "status": "active",
       "owner": "维护者",
-      "scope": "spawn vs spawn-dev 通道隔离、SQLite WAL 禁放网盘、非递归卸载 Junction 与 DPAPI 凭据规则",
-      "reviewed": "2026-11-25",
-      "basis": "#39：同步游戏数据清理围栏的系列缩写词元等价匹配、续作/重制标记严格隔离与跨游戏共享容器禁删规则"
+      "scope": "spawn vs spawn-dev 通道隔离、SQLite WAL 禁放网盘、整库在线备份包安全红线、非递归卸载 Junction 与 DPAPI 凭据规则",
+      "reviewed": "2026-12-06",
+      "basis": "#108：增补整库用户数据在线导出与安全导入备份包（Online Backup API、强制剥离与保留本地 secrets/*.sec、SHA-256/BLAKE3 校验与预备份回滚）安全红线"
     },
     {
       "path": "docs/dev-rules/development-workflow.md",
@@ -388,7 +388,7 @@
       "owner": "维护者",
       "scope": "SPAWN 全仓自有 Markdown 与受管 JSON 文档唯一权威注册表",
       "reviewed": "2026-12-06",
-      "basis": "#109：同步升级至 .NET 11 与解除固定依赖版本锁定后的受管文档范围与评审记录"
+      "basis": "#108：同步整库用户数据在线导出与安全导入备份包相关存储与安全文档评审记录"
     },
     {
       "path": "docs/governance/documentation-policy.md",

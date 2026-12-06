@@ -83,6 +83,10 @@ public partial class MainWindow : Window
         _viewModel.EditGamePropertiesHandler = ShowGamePropertiesDialog;
         _viewModel.SteamBlockedPromptHandler = ShowSteamBlockedDialog;
         _viewModel.FolderPickerHandler = ShowFolderPicker;
+        _viewModel.Settings.SaveBackupArchiveFilePickerHandler = ShowSaveBackupArchivePicker;
+        _viewModel.Settings.OpenBackupArchiveFilePickerHandler = ShowOpenBackupArchivePicker;
+        _viewModel.Settings.ConfirmPromptHandler = ShowNativeConfirmDialog;
+        _viewModel.Settings.ImportCompletedNoticeHandler = ShowBackupImportCompletedDialog;
 
         // Coming back to the window after plugging a drive in or moving a folder in Explorer refreshes the
         // "找不到文件" state without a restart (#96).
@@ -1082,6 +1086,65 @@ public partial class MainWindow : Window
         };
 
         return dialog;
+    }
+
+    private string? ShowSaveBackupArchivePicker(string suggestedFileName)
+    {
+        var dialog = new SaveFileDialog
+        {
+            Title = "导出 SPAWN 数据备份包",
+            Filter = "SPAWN 备份包 (*.zip)|*.zip|所有文件 (*.*)|*.*",
+            DefaultExt = ".zip",
+            AddExtension = true,
+            OverwritePrompt = true,
+            FileName = string.IsNullOrWhiteSpace(suggestedFileName)
+                ? SettingsViewModel.BuildDefaultBackupFileName(DateTimeOffset.Now)
+                : suggestedFileName,
+        };
+
+        return dialog.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dialog.FileName)
+            ? dialog.FileName
+            : null;
+    }
+
+    private string? ShowOpenBackupArchivePicker()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "选择要导入的 SPAWN 备份包",
+            Filter = "SPAWN 备份包 (*.zip)|*.zip|所有文件 (*.*)|*.*",
+            CheckFileExists = true,
+            Multiselect = false,
+        };
+
+        return dialog.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dialog.FileName)
+            ? dialog.FileName
+            : null;
+    }
+
+    private void ShowBackupImportCompletedDialog(UserDataImportResult result)
+    {
+        string credentialNote = result.HasLocalSecrets
+            ? "本机已保存的密钥已完整保留；如果换到新电脑，请在设置中重新填写 API 密钥与云同步密码。"
+            : "备份包不包含 API 密钥与云同步密码；如需使用相关功能，请在重启后前往设置页面重新填写。";
+
+        string message = string.Join(
+            Environment.NewLine + Environment.NewLine,
+            "备份包已成功导入，原有数据已在导入前自动备份。",
+            credentialNote,
+            "建议现在关闭并重新打开 SPAWN，以让所有页面与后台记录完整加载新数据。");
+
+        bool exitNow = ShowNativeConfirmDialog(new ShellConfirmPrompt(
+            Title: "数据导入完成，建议重启 SPAWN",
+            Message: message,
+            ConfirmLabel: "立即退出 SPAWN",
+            CancelLabel: "稍后手动重启",
+            IsDanger: false));
+
+        if (exitNow)
+        {
+            _requestApplicationShutdown();
+        }
     }
 
     private string? ShowFolderPicker(ShellFolderPickerRequest request)

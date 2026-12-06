@@ -295,7 +295,7 @@ public static class UiFormatters
     {
         OverlayThemeKind.Ps5Trophy => "PS5 奖杯（全成就时追加白金）",
         OverlayThemeKind.XboxRare => "Xbox 稀有紫钻",
-        _ => "Steam 经典",
+        _ => "Steam 原版样式",
     };
 
     public static string FormatOverlayPositionLabel(OverlayPositionKind pos) => pos switch

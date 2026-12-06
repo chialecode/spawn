@@ -19,6 +19,19 @@ namespace Spawn.OverlayHost.Views;
 /// </summary>
 public partial class OverlayToastWindow : Window
 {
+    public const double SteamWindowWidthDip = 283.0;
+    public const double SteamWindowHeightDip = 70.0;
+    public const double ClassicWindowWidthDip = 424.0;
+    public const double ClassicWindowHeightDip = 132.0;
+    public const double ClassicStageMarginDip = 10.0;
+    public const double ClassicScreenMarginDip = 18.0;
+    public const int SteamDefaultHoldDurationMs = 5000;
+    public const int SteamSlideDurationMs = 300;
+
+    private const int LegacyDefaultHoldDurationMs = 4500;
+    private const double SteamTextAvailableWidthDip = 203.0;
+    private const double SteamLineHeightDip = 16.0;
+
     private readonly SynthesizedUnlockSoundPlayer _soundPlayer;
     private nint _hwnd;
 
@@ -34,7 +47,75 @@ public partial class OverlayToastWindow : Window
         ArgumentNullException.ThrowIfNull(soundPlayer);
         _soundPlayer = soundPlayer;
         InitializeComponent();
+        SteamTitleText.SizeChanged += OnSteamTitleSizeChanged;
         SourceInitialized += OnSourceInitialized;
+    }
+
+    public static (double WidthDip, double HeightDip) GetWindowDipSize(OverlayThemeKind theme) =>
+        theme == OverlayThemeKind.Steam
+            ? (SteamWindowWidthDip, SteamWindowHeightDip)
+            : (ClassicWindowWidthDip, ClassicWindowHeightDip);
+
+    public static double GetScreenMarginDip(OverlayThemeKind theme) =>
+        theme == OverlayThemeKind.Steam ? 0.0 : ClassicScreenMarginDip;
+
+    public static bool IsRareAchievement(OverlayToastRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return request.IsRare || request.GlobalPercent is < 10.0;
+    }
+
+    public static int ResolveHoldDurationMs(OverlayToastRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        int requestedMs = request.DisplayDurationMs
+            ?? (request.Theme == OverlayThemeKind.Steam && request.DurationMs == LegacyDefaultHoldDurationMs
+                ? SteamDefaultHoldDurationMs
+                : request.DurationMs);
+        return Math.Clamp(requestedMs, 1000, 12000);
+    }
+
+    public static double ComputeSlideOffsetY(OverlayThemeKind theme, OverlayPositionKind position)
+    {
+        bool isTopAnchor = position is OverlayPositionKind.TopLeft or OverlayPositionKind.TopRight or OverlayPositionKind.TopCenter;
+        double magnitude = theme == OverlayThemeKind.Steam ? SteamWindowHeightDip : 22.0;
+        return isTopAnchor ? -magnitude : magnitude;
+    }
+
+    public static (int TargetXPx, int TargetYPx) ComputeTargetPhysicalPosition(
+        OverlayMonitorPlacement.MonitorPlacementBounds workArea,
+        int winWidthPx,
+        int winHeightPx,
+        OverlayPositionKind position,
+        OverlayThemeKind theme)
+    {
+        bool isSteam = theme == OverlayThemeKind.Steam;
+        double monitorScaleX = workArea.DpiX >= 72 ? workArea.DpiX / 96.0 : 1.0;
+        double monitorScaleY = workArea.DpiY >= 72 ? workArea.DpiY / 96.0 : 1.0;
+
+        int marginXPx = isSteam ? 0 : (int)Math.Round(ClassicScreenMarginDip * monitorScaleX);
+        int marginYPx = isSteam ? 0 : (int)Math.Round(ClassicScreenMarginDip * monitorScaleY);
+        int edgeClampInsetPx = isSteam ? 0 : 4;
+
+        int rawX = position switch
+        {
+            OverlayPositionKind.BottomLeft or OverlayPositionKind.TopLeft => workArea.LeftPx + marginXPx,
+            OverlayPositionKind.TopCenter or OverlayPositionKind.BottomCenter => workArea.LeftPx + (workArea.WidthPx - winWidthPx) / 2,
+            _ => workArea.LeftPx + workArea.WidthPx - winWidthPx - marginXPx,
+        };
+
+        int rawY = position switch
+        {
+            OverlayPositionKind.TopRight or OverlayPositionKind.TopLeft or OverlayPositionKind.TopCenter => workArea.TopPx + marginYPx,
+            _ => workArea.TopPx + workArea.HeightPx - winHeightPx - marginYPx,
+        };
+
+        int minX = workArea.LeftPx + edgeClampInsetPx;
+        int maxX = Math.Max(minX, workArea.LeftPx + workArea.WidthPx - winWidthPx - edgeClampInsetPx);
+        int minY = workArea.TopPx + edgeClampInsetPx;
+        int maxY = Math.Max(minY, workArea.TopPx + workArea.HeightPx - winHeightPx - edgeClampInsetPx);
+
+        return (Math.Clamp(rawX, minX, maxX), Math.Clamp(rawY, minY, maxY));
     }
 
     public void EnsureHandleCreatedHidden()
@@ -88,11 +169,10 @@ public partial class OverlayToastWindow : Window
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        int requestedMs = request.DisplayDurationMs ?? request.DurationMs;
-        int holdMs = Math.Clamp(requestedMs, 1000, 12000);
-        double slideStartOffsetY = request.Position is OverlayPositionKind.TopLeft or OverlayPositionKind.TopRight or OverlayPositionKind.TopCenter
-            ? -22.0
-            : 22.0;
+        int holdMs = ResolveHoldDurationMs(request);
+        double slideStartOffsetY = ComputeSlideOffsetY(request.Theme, request.Position);
+        bool isRare = IsRareAchievement(request);
+        int exitWaitMs = request.Theme == OverlayThemeKind.Steam ? SteamSlideDurationMs + 20 : 270;
 
         // Decode bitmap off the UI thread so large PNG/WebP icons never stall WPF composition or trigger extra PNG re-encodes.
         BitmapSource? preloadedIcon = await Task.Run(
@@ -102,7 +182,7 @@ public partial class OverlayToastWindow : Window
         cancellationToken.ThrowIfCancellationRequested();
 
         // Start audio playback immediately so the 160ms DisplayPort/DAC sub-audible wake primer runs concurrently
-        // with window Show() and the 240ms slide-in animation for zero-latency audio-visual sync.
+        // with window Show() and the slide-in animation for zero-latency audio-visual sync.
         _soundPlayer.PlayForToast(request);
 
         await Dispatcher.InvokeAsync(() =>
@@ -111,7 +191,7 @@ public partial class OverlayToastWindow : Window
             BindToastVisualsCore(request, preloadedIcon, keepHiddenForEntrance: true, slideStartOffsetY);
 
             // Prime initial DIP position before Show() so the window enters on the target monitor.
-            var (initialXPx, initialYPx) = ComputeTargetPhysicalPosition(request.Position);
+            var (initialXPx, initialYPx) = ComputeTargetPhysicalPosition(request.Position, request.Theme);
             ApplyDipFallbackCoordinates(initialXPx, initialYPx);
 
             // CRITICAL: Must call WPF Window.Show() (with ShowActivated="False") so WPF runs Measure/Arrange/Render
@@ -132,25 +212,25 @@ public partial class OverlayToastWindow : Window
 
             // Recompute physical coordinates using actual post-DPI window pixel bounds so 125%/150%/200% 4K monitors
             // never clip or push the toast outside the visible work area (or fullscreen monitor bounds).
-            var (finalXPx, finalYPx) = ComputeTargetPhysicalPosition(request.Position);
+            var (finalXPx, finalYPx) = ComputeTargetPhysicalPosition(request.Position, request.Theme);
             OverlayNativeMethods.PositionAndBringTopmostNoActivate(_hwnd, finalXPx, finalYPx);
 
             // Second pass in case moving across mixed-DPI monitors triggered a PerMonitorV2 WM_DPICHANGED resize.
-            var (verifiedXPx, verifiedYPx) = ComputeTargetPhysicalPosition(request.Position);
+            var (verifiedXPx, verifiedYPx) = ComputeTargetPhysicalPosition(request.Position, request.Theme);
             if (verifiedXPx != finalXPx || verifiedYPx != finalYPx)
             {
                 OverlayNativeMethods.PositionAndBringTopmostNoActivate(_hwnd, verifiedXPx, verifiedYPx);
             }
 
-            RunEntranceAndShimmerAnimations(slideStartOffsetY, holdMs);
+            RunEntranceAndShimmerAnimations(request.Theme, isRare, slideStartOffsetY);
         });
 
         try
         {
             await Task.Delay(holdMs, cancellationToken).ConfigureAwait(false);
 
-            await Dispatcher.InvokeAsync(() => RunExitAnimation(slideStartOffsetY));
-            await Task.Delay(270, cancellationToken).ConfigureAwait(false);
+            await Dispatcher.InvokeAsync(() => RunExitAnimation(request.Theme, slideStartOffsetY));
+            await Task.Delay(exitWaitMs, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -175,9 +255,7 @@ public partial class OverlayToastWindow : Window
     public void PrepareForEntranceBeforeAnimation(OverlayToastRequest req, BitmapSource? preloadedIcon = null)
     {
         ArgumentNullException.ThrowIfNull(req);
-        double slideStartOffsetY = req.Position is OverlayPositionKind.TopLeft or OverlayPositionKind.TopRight or OverlayPositionKind.TopCenter
-            ? -22.0
-            : 22.0;
+        double slideStartOffsetY = ComputeSlideOffsetY(req.Theme, req.Position);
         BindToastVisualsCore(req, preloadedIcon ?? LoadBitmapOffUiThread(req.IconPath), keepHiddenForEntrance: true, slideStartOffsetY);
     }
 
@@ -187,40 +265,45 @@ public partial class OverlayToastWindow : Window
         bool keepHiddenForEntrance,
         double slideStartOffsetY)
     {
-        SteamCard.Visibility = req.Theme == OverlayThemeKind.Steam ? Visibility.Visible : Visibility.Collapsed;
+        bool isSteam = req.Theme == OverlayThemeKind.Steam;
+        var (dipWidth, dipHeight) = GetWindowDipSize(req.Theme);
+        Width = dipWidth;
+        Height = dipHeight;
+        RootStage.Margin = isSteam ? new Thickness(0) : new Thickness(ClassicStageMarginDip);
+        RootStage.ClipToBounds = isSteam;
+        ShimmerCanvas.Visibility = isSteam ? Visibility.Collapsed : Visibility.Visible;
+
+        SteamCard.Visibility = isSteam ? Visibility.Visible : Visibility.Collapsed;
         Ps5Card.Visibility = req.Theme == OverlayThemeKind.Ps5Trophy ? Visibility.Visible : Visibility.Collapsed;
         XboxCard.Visibility = req.Theme == OverlayThemeKind.XboxRare ? Visibility.Visible : Visibility.Collapsed;
 
-        string desc = string.IsNullOrWhiteSpace(req.Description)
+        StopAllAnimations();
+
+        string fallbackDesc = string.IsNullOrWhiteSpace(req.Description)
             ? $"来自《{req.GameTitle}》"
             : req.Description;
 
         switch (req.Theme)
         {
             case OverlayThemeKind.Ps5Trophy:
-                ConfigurePs5Visuals(req, icon, desc);
+                ConfigurePs5Visuals(req, icon, fallbackDesc);
                 break;
 
             case OverlayThemeKind.XboxRare:
-                ConfigureXboxVisuals(req, icon, desc);
+                ConfigureXboxVisuals(req, icon, fallbackDesc);
                 break;
 
             default:
-                ConfigureSteamVisuals(req, icon, desc);
+                ConfigureSteamVisuals(req, icon);
                 break;
         }
-
-        RootStage.BeginAnimation(OpacityProperty, null);
-        StageTranslate.BeginAnimation(TranslateTransform.YProperty, null);
-        StageScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-        StageScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
 
         if (keepHiddenForEntrance)
         {
             RootStage.Opacity = 0.0;
             StageTranslate.Y = slideStartOffsetY;
-            StageScale.ScaleX = 0.96;
-            StageScale.ScaleY = 0.96;
+            StageScale.ScaleX = isSteam ? 1.0 : 0.96;
+            StageScale.ScaleY = isSteam ? 1.0 : 0.96;
         }
         else
         {
@@ -232,7 +315,7 @@ public partial class OverlayToastWindow : Window
         }
     }
 
-    private void HideStageImmediately()
+    private void StopAllAnimations()
     {
         RootStage.BeginAnimation(OpacityProperty, null);
         StageTranslate.BeginAnimation(TranslateTransform.YProperty, null);
@@ -240,7 +323,16 @@ public partial class OverlayToastWindow : Window
         StageScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
         ShimmerBand.BeginAnimation(OpacityProperty, null);
         ShimmerTranslate.BeginAnimation(TranslateTransform.XProperty, null);
-        SteamProgressScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        ShimmerBand.Opacity = 0.0;
+        SteamRareRayRotate.BeginAnimation(RotateTransform.AngleProperty, null);
+        SteamRareSparkleRotate.BeginAnimation(RotateTransform.AngleProperty, null);
+        SteamRareRayRotate.Angle = 0.0;
+        SteamRareSparkleRotate.Angle = 0.0;
+    }
+
+    private void HideStageImmediately()
+    {
+        StopAllAnimations();
         RootStage.Opacity = 0.0;
         if (IsVisible)
         {
@@ -248,26 +340,98 @@ public partial class OverlayToastWindow : Window
         }
     }
 
-    private void ConfigureSteamVisuals(OverlayToastRequest req, BitmapSource? icon, string desc)
+    private void ConfigureSteamVisuals(OverlayToastRequest req, BitmapSource? icon)
     {
-        SteamHeaderText.Text = string.IsNullOrWhiteSpace(req.GameTitle)
+        string title = string.IsNullOrWhiteSpace(req.DisplayName)
             ? "成就已解锁"
-            : $"成就已解锁 · {req.GameTitle}";
-        SteamTitleText.Text = req.DisplayName;
-        SteamDescText.Text = desc;
+            : req.DisplayName.Trim();
+        string desc = string.IsNullOrWhiteSpace(req.Description)
+            ? string.Empty
+            : req.Description.Trim();
 
-        bool isRare = req.IsRare || req.GlobalPercent is < 10.0;
-        SteamRareBadge.Visibility = isRare ? Visibility.Visible : Visibility.Collapsed;
-        if (isRare)
-        {
-            SteamRareText.Text = req.GlobalPercent.HasValue
-                ? $"稀有 {req.GlobalPercent.Value.ToString("0.0", CultureInfo.InvariantCulture)}%"
-                : "稀有成就";
-        }
+        SteamTitleText.Text = title;
+        int titleLines = MeasureSteamTitleLineCount(title);
+        ApplySteamDescriptionLineBudget(desc, titleLines);
+
+        bool isRare = IsRareAchievement(req);
+        SteamRareGlowLayer.Visibility = isRare ? Visibility.Visible : Visibility.Collapsed;
 
         SteamIconImage.Source = icon;
         SteamIconImage.Visibility = icon is not null ? Visibility.Visible : Visibility.Collapsed;
         SteamFallbackGlyph.Visibility = icon is null ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private int MeasureSteamTitleLineCount(string title)
+    {
+        if (string.IsNullOrEmpty(title))
+        {
+            return 1;
+        }
+
+        double pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        if (pixelsPerDip <= 0.0)
+        {
+            pixelsPerDip = 1.0;
+        }
+
+        var typeface = new Typeface(
+            SteamTitleText.FontFamily ?? FontFamily,
+            SteamTitleText.FontStyle,
+            SteamTitleText.FontWeight,
+            SteamTitleText.FontStretch);
+
+        var formatted = new FormattedText(
+            title,
+            CultureInfo.CurrentUICulture,
+            SteamTitleText.FlowDirection,
+            typeface,
+            SteamTitleText.FontSize,
+            Brushes.White,
+            numberSubstitution: null,
+            TextOptions.GetTextFormattingMode(SteamTitleText),
+            pixelsPerDip)
+        {
+            MaxTextWidth = SteamTextAvailableWidthDip,
+            LineHeight = SteamLineHeightDip,
+            Trimming = TextTrimming.None,
+        };
+
+        return formatted.Height > SteamLineHeightDip + 2.0 ? 2 : 1;
+    }
+
+    private void ApplySteamDescriptionLineBudget(string desc, int titleLines)
+    {
+        if (string.IsNullOrEmpty(desc))
+        {
+            SteamDescText.Text = string.Empty;
+            SteamDescText.Visibility = Visibility.Collapsed;
+            SteamDescText.MaxHeight = SteamLineHeightDip * 2.0;
+            SteamDescText.TextWrapping = TextWrapping.Wrap;
+            return;
+        }
+
+        int descMaxLines = Math.Max(1, 3 - Math.Clamp(titleLines, 1, 2));
+        SteamDescText.Text = desc;
+        SteamDescText.Visibility = Visibility.Visible;
+        SteamDescText.MaxHeight = descMaxLines * SteamLineHeightDip;
+        SteamDescText.TextWrapping = descMaxLines <= 1 ? TextWrapping.NoWrap : TextWrapping.Wrap;
+    }
+
+    private void OnSteamTitleSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (SteamCard.Visibility != Visibility.Visible || SteamDescText.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        int actualTitleLines = SteamTitleText.ActualHeight > SteamLineHeightDip + 2.0 ? 2 : 1;
+        int descMaxLines = Math.Max(1, 3 - actualTitleLines);
+        double targetMaxHeight = descMaxLines * SteamLineHeightDip;
+        if (Math.Abs(SteamDescText.MaxHeight - targetMaxHeight) > 0.5)
+        {
+            SteamDescText.MaxHeight = targetMaxHeight;
+            SteamDescText.TextWrapping = descMaxLines <= 1 ? TextWrapping.NoWrap : TextWrapping.Wrap;
+        }
     }
 
     private void ConfigurePs5Visuals(OverlayToastRequest req, BitmapSource? icon, string desc)
@@ -379,51 +543,30 @@ public partial class OverlayToastWindow : Window
         XboxFallbackGlyph.Visibility = icon is null ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private (int TargetXPx, int TargetYPx) ComputeTargetPhysicalPosition(OverlayPositionKind position)
+    private (int TargetXPx, int TargetYPx) ComputeTargetPhysicalPosition(OverlayPositionKind position, OverlayThemeKind theme)
     {
         var workArea = OverlayNativeMethods.GetActiveMonitorWorkArea(_hwnd);
         double monitorScaleX = workArea.DpiX >= 72 ? workArea.DpiX / 96.0 : 1.0;
         double monitorScaleY = workArea.DpiY >= 72 ? workArea.DpiY / 96.0 : 1.0;
 
-        int winWidthPx;
-        int winHeightPx;
+        var (targetDipW, targetDipH) = GetWindowDipSize(theme);
+        int expectedWidthPx = (int)Math.Round(targetDipW * monitorScaleX);
+        int expectedHeightPx = (int)Math.Round(targetDipH * monitorScaleY);
+        int winWidthPx = expectedWidthPx;
+        int winHeightPx = expectedHeightPx;
 
+        // Only reuse Win32 GetWindowRect when it matches the active theme's expected DPI dimensions,
+        // avoiding stale bounds from a previous theme (e.g., 424x132 PS5 -> 283x70 Steam) before Show().
         var actualRect = OverlayNativeMethods.TryGetPhysicalWindowRect(_hwnd);
-        if (actualRect is { WidthPx: >= 100, HeightPx: >= 40 } rect)
+        if (actualRect is { WidthPx: >= 100, HeightPx: >= 40 } rect
+            && Math.Abs(rect.WidthPx - expectedWidthPx) <= 8
+            && Math.Abs(rect.HeightPx - expectedHeightPx) <= 8)
         {
             winWidthPx = rect.WidthPx;
             winHeightPx = rect.HeightPx;
         }
-        else
-        {
-            double dipW = ActualWidth > 10 ? ActualWidth : Width;
-            double dipH = ActualHeight > 10 ? ActualHeight : Height;
-            winWidthPx = (int)Math.Round(dipW * monitorScaleX);
-            winHeightPx = (int)Math.Round(dipH * monitorScaleY);
-        }
 
-        int marginXPx = (int)Math.Round(18.0 * monitorScaleX);
-        int marginYPx = (int)Math.Round(18.0 * monitorScaleY);
-
-        int rawX = position switch
-        {
-            OverlayPositionKind.BottomLeft or OverlayPositionKind.TopLeft => workArea.LeftPx + marginXPx,
-            OverlayPositionKind.TopCenter or OverlayPositionKind.BottomCenter => workArea.LeftPx + (workArea.WidthPx - winWidthPx) / 2,
-            _ => workArea.LeftPx + workArea.WidthPx - winWidthPx - marginXPx,
-        };
-
-        int rawY = position switch
-        {
-            OverlayPositionKind.TopRight or OverlayPositionKind.TopLeft or OverlayPositionKind.TopCenter => workArea.TopPx + marginYPx,
-            _ => workArea.TopPx + workArea.HeightPx - winHeightPx - marginYPx,
-        };
-
-        int minX = workArea.LeftPx + 4;
-        int maxX = Math.Max(minX, workArea.LeftPx + workArea.WidthPx - winWidthPx - 4);
-        int minY = workArea.TopPx + 4;
-        int maxY = Math.Max(minY, workArea.TopPx + workArea.HeightPx - winHeightPx - 4);
-
-        return (Math.Clamp(rawX, minX, maxX), Math.Clamp(rawY, minY, maxY));
+        return ComputeTargetPhysicalPosition(workArea, winWidthPx, winHeightPx, position, theme);
     }
 
     private void ApplyDipFallbackCoordinates(int physicalX, int physicalY)
@@ -437,8 +580,40 @@ public partial class OverlayToastWindow : Window
         Top = physicalY / scaleY;
     }
 
-    private void RunEntranceAndShimmerAnimations(double slideStartOffsetY, int holdMs)
+    private void RunEntranceAndShimmerAnimations(OverlayThemeKind theme, bool isRare, double slideStartOffsetY)
     {
+        if (theme == OverlayThemeKind.Steam)
+        {
+            // Steam Desktop: 300ms linear edge-clipped vertical slide (±70 -> 0), no opacity fade, no scale, no shimmer.
+            // At t = 0 StageTranslate.Y == ±70 is 100% outside RootStage's 283x70 ClipToBounds rect, so flipping
+            // Opacity to 1.0 here produces zero pre-slide flash.
+            RootStage.BeginAnimation(OpacityProperty, null);
+            RootStage.Opacity = 1.0;
+            StageScale.ScaleX = 1.0;
+            StageScale.ScaleY = 1.0;
+            StageTranslate.BeginAnimation(
+                TranslateTransform.YProperty,
+                new DoubleAnimation(slideStartOffsetY, 0.0, TimeSpan.FromMilliseconds(SteamSlideDurationMs)));
+
+            if (isRare)
+            {
+                SteamRareRayRotate.BeginAnimation(
+                    RotateTransform.AngleProperty,
+                    new DoubleAnimation(0.0, 360.0, TimeSpan.FromSeconds(6))
+                    {
+                        RepeatBehavior = RepeatBehavior.Forever,
+                    });
+                SteamRareSparkleRotate.BeginAnimation(
+                    RotateTransform.AngleProperty,
+                    new DoubleAnimation(360.0, 0.0, TimeSpan.FromSeconds(18))
+                    {
+                        RepeatBehavior = RepeatBehavior.Forever,
+                    });
+            }
+
+            return;
+        }
+
         var easeOut = new CubicEase { EasingMode = EasingMode.EaseOut };
 
         RootStage.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(240))
@@ -460,8 +635,6 @@ public partial class OverlayToastWindow : Window
             EasingFunction = easeOut,
         });
 
-        SteamProgressScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(holdMs)));
-
         ShimmerBand.BeginAnimation(OpacityProperty, new DoubleAnimationUsingKeyFrames
         {
             KeyFrames =
@@ -477,8 +650,19 @@ public partial class OverlayToastWindow : Window
         });
     }
 
-    private void RunExitAnimation(double slideEndOffsetY)
+    private void RunExitAnimation(OverlayThemeKind theme, double slideEndOffsetY)
     {
+        if (theme == OverlayThemeKind.Steam)
+        {
+            // Steam Desktop: 300ms linear vertical slide back outside the clipped screen edge, no opacity fade.
+            RootStage.BeginAnimation(OpacityProperty, null);
+            RootStage.Opacity = 1.0;
+            StageTranslate.BeginAnimation(
+                TranslateTransform.YProperty,
+                new DoubleAnimation(0.0, slideEndOffsetY, TimeSpan.FromMilliseconds(SteamSlideDurationMs)));
+            return;
+        }
+
         var easeIn = new CubicEase { EasingMode = EasingMode.EaseIn };
 
         RootStage.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(240))

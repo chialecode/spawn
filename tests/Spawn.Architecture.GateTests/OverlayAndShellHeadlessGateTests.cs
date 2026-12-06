@@ -117,18 +117,16 @@ public sealed class OverlayAndShellHeadlessGateTests
                 {
                     Assert.False(window.IsVisible);
 
-                    (OverlayThemeKind Theme, bool IsPlatinum, bool IsRare)[] variants =
+                    (OverlayThemeKind Theme, bool IsPlatinum, bool IsRare, int RenderW, int RenderH, double MinWidth, double MaxWidth, double MinHeight)[] variants =
                     [
-                        (OverlayThemeKind.Steam, false, true),
-                        (OverlayThemeKind.Ps5Trophy, false, false),
-                        (OverlayThemeKind.Ps5Trophy, true, true),
-                        (OverlayThemeKind.XboxRare, false, true),
+                        (OverlayThemeKind.Steam, false, false, 283, 70, 282, 284, 69),
+                        (OverlayThemeKind.Steam, false, true, 283, 70, 282, 284, 69),
+                        (OverlayThemeKind.Ps5Trophy, false, false, 388, 96, 320, 424, 70),
+                        (OverlayThemeKind.Ps5Trophy, true, true, 388, 96, 320, 424, 70),
+                        (OverlayThemeKind.XboxRare, false, true, 388, 96, 320, 424, 70),
                     ];
 
-                    const int renderW = 388;
-                    const int renderH = 96;
-
-                    foreach (var (theme, isPlatinum, isRare) in variants)
+                    foreach (var (theme, isPlatinum, isRare, renderW, renderH, minWidth, maxWidth, minHeight) in variants)
                     {
                         window.PrepareForHeadlessRender(new OverlayToastRequest
                         {
@@ -146,13 +144,19 @@ public sealed class OverlayAndShellHeadlessGateTests
                             SoundVolume = 0.0,
                         });
 
+                        var (expectedDipW, expectedDipH) = OverlayToastWindow.GetWindowDipSize(theme);
+                        Assert.Equal(expectedDipW, window.Width);
+                        Assert.Equal(expectedDipH, window.Height);
+
                         FrameworkElement stage = window.VisualStage;
                         stage.Measure(new Size(renderW, renderH));
                         stage.Arrange(new Rect(0, 0, renderW, renderH));
                         stage.UpdateLayout();
 
-                        Assert.True(stage.ActualWidth >= 320, $"[{theme}] Expected ActualWidth >= 320, got {stage.ActualWidth}");
-                        Assert.True(stage.ActualHeight >= 70, $"[{theme}] Expected ActualHeight >= 70, got {stage.ActualHeight}");
+                        Assert.True(
+                            stage.ActualWidth >= minWidth && stage.ActualWidth <= maxWidth,
+                            $"[{theme}] Expected ActualWidth in [{minWidth}, {maxWidth}], got {stage.ActualWidth}");
+                        Assert.True(stage.ActualHeight >= minHeight, $"[{theme}] Expected ActualHeight >= {minHeight}, got {stage.ActualHeight}");
 
                         var rtb = new RenderTargetBitmap(renderW, renderH, 96.0, 96.0, PixelFormats.Pbgra32);
                         rtb.Render(stage);
@@ -171,7 +175,7 @@ public sealed class OverlayAndShellHeadlessGateTests
 
                         Assert.True(
                             nonTransparentPixels > 1000,
-                            $"[{theme}/Platinum={isPlatinum}] Expected > 1000 non-transparent pixels (Alpha > 0), actual: {nonTransparentPixels}");
+                            $"[{theme}/Platinum={isPlatinum}/Rare={isRare}] Expected > 1000 non-transparent pixels (Alpha > 0), actual: {nonTransparentPixels}");
                     }
                 }
                 finally

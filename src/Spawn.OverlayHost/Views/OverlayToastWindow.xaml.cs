@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Windows;
+using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -27,6 +28,7 @@ public partial class OverlayToastWindow : Window
     public const double ClassicScreenMarginDip = 18.0;
     public const int SteamDefaultHoldDurationMs = 5000;
     public const int SteamSlideDurationMs = 300;
+    public const string SteamDesktopFontStack = "Motiva Sans, Inter, Segoe UI, Microsoft YaHei";
 
     private const int LegacyDefaultHoldDurationMs = 4500;
     private const double SteamTextAvailableWidthDip = 203.0;
@@ -361,21 +363,28 @@ public partial class OverlayToastWindow : Window
         SteamFallbackGlyph.Visibility = icon is null ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private int MeasureSteamTitleLineCount(string title)
+    public FontFamily ResolveSteamFontFamily() =>
+        SteamTitleText.FontFamily
+        ?? TextElement.GetFontFamily(SteamCard)
+        ?? new FontFamily(SteamDesktopFontStack);
+
+    public int MeasureSteamTitleLineCount(string title, double? pixelsPerDipOverride = null)
     {
         if (string.IsNullOrEmpty(title))
         {
             return 1;
         }
 
-        double pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        double pixelsPerDip = pixelsPerDipOverride is > 0.0
+            ? pixelsPerDipOverride.Value
+            : VisualTreeHelper.GetDpi(SteamTitleText).PixelsPerDip;
         if (pixelsPerDip <= 0.0)
         {
             pixelsPerDip = 1.0;
         }
 
         var typeface = new Typeface(
-            SteamTitleText.FontFamily ?? FontFamily,
+            ResolveSteamFontFamily(),
             SteamTitleText.FontStyle,
             SteamTitleText.FontWeight,
             SteamTitleText.FontStretch);

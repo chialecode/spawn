@@ -12,6 +12,7 @@ using SkiaSharp;
 using Spawn.Contracts;
 using Spawn.Core;
 using Spawn.Host.Services;
+using Spawn.Host.ViewModels;
 using Spawn.OverlayHost.Audio;
 using Spawn.OverlayHost.Interop;
 using Spawn.OverlayHost.Services;
@@ -448,7 +449,7 @@ public sealed class OverlayAndSoundUxTests
     [Fact]
     public async Task SynthesizedUnlockSoundPlayer_RarePlatinumEnhancement_WavValidation_AndSteamReprobe()
     {
-        // 1. SteamAuthentic rare/platinum enhancement switch (default ON)
+        // 1. SteamAuthentic rare/platinum enhancement switch (default OFF per D-24; explicit opt-in ON)
         var commonSteam = MakeToast("COMMON", 4500) with
         {
             SoundPreset = OverlaySoundPreset.SteamAuthentic,
@@ -458,25 +459,30 @@ public sealed class OverlayAndSoundUxTests
         };
         var rareSteam = commonSteam with { GlobalPercent = 4.5 };
         var platinumSteam = commonSteam with { IsPlatinumCompletion = true };
-        var rareEnhancementOff = rareSteam with { EnhanceRareAndPlatinumSound = false };
+        var rareSteamOptIn = rareSteam with { EnhanceRareAndPlatinumSound = true };
+        var platinumSteamOptIn = platinumSteam with { EnhanceRareAndPlatinumSound = true };
 
         var commonPlan = SynthesizedUnlockSoundPlayer.ResolvePlaybackPlan(commonSteam, hasExternalClip: true);
         Assert.True(commonPlan.UseExternalClip);
         Assert.False(commonPlan.IsEnhancedRareOrPlatinum);
 
-        var rarePlan = SynthesizedUnlockSoundPlayer.ResolvePlaybackPlan(rareSteam, hasExternalClip: true);
-        Assert.False(rarePlan.UseExternalClip);
-        Assert.True(rarePlan.IsEnhancedRareOrPlatinum);
-        Assert.Equal(SynthesizedUnlockSoundPlayer.ChimePreset.RareDiamond, rarePlan.SynthesizedPreset);
+        var rareDefaultPlan = SynthesizedUnlockSoundPlayer.ResolvePlaybackPlan(rareSteam, hasExternalClip: true);
+        Assert.True(rareDefaultPlan.UseExternalClip);
+        Assert.False(rareDefaultPlan.IsEnhancedRareOrPlatinum);
 
-        var platPlan = SynthesizedUnlockSoundPlayer.ResolvePlaybackPlan(platinumSteam, hasExternalClip: true);
-        Assert.False(platPlan.UseExternalClip);
-        Assert.True(platPlan.IsEnhancedRareOrPlatinum);
-        Assert.Equal(SynthesizedUnlockSoundPlayer.ChimePreset.PlatinumCelebration, platPlan.SynthesizedPreset);
+        var platDefaultPlan = SynthesizedUnlockSoundPlayer.ResolvePlaybackPlan(platinumSteam, hasExternalClip: true);
+        Assert.True(platDefaultPlan.UseExternalClip);
+        Assert.False(platDefaultPlan.IsEnhancedRareOrPlatinum);
 
-        var disabledEnhancementPlan = SynthesizedUnlockSoundPlayer.ResolvePlaybackPlan(rareEnhancementOff, hasExternalClip: true);
-        Assert.True(disabledEnhancementPlan.UseExternalClip);
-        Assert.False(disabledEnhancementPlan.IsEnhancedRareOrPlatinum);
+        var rareOptInPlan = SynthesizedUnlockSoundPlayer.ResolvePlaybackPlan(rareSteamOptIn, hasExternalClip: true);
+        Assert.False(rareOptInPlan.UseExternalClip);
+        Assert.True(rareOptInPlan.IsEnhancedRareOrPlatinum);
+        Assert.Equal(SynthesizedUnlockSoundPlayer.ChimePreset.RareDiamond, rareOptInPlan.SynthesizedPreset);
+
+        var platOptInPlan = SynthesizedUnlockSoundPlayer.ResolvePlaybackPlan(platinumSteamOptIn, hasExternalClip: true);
+        Assert.False(platOptInPlan.UseExternalClip);
+        Assert.True(platOptInPlan.IsEnhancedRareOrPlatinum);
+        Assert.Equal(SynthesizedUnlockSoundPlayer.ChimePreset.PlatinumCelebration, platOptInPlan.SynthesizedPreset);
 
         // 2. ValidateCustomWavFile: accepts PCM & IEEE Float, rejects ADPCM / non-WAV / missing with clear Chinese reason
         string tempDir = Path.Combine(Path.GetTempPath(), $"spawn-wav-val-{Guid.NewGuid():N}");
@@ -708,4 +714,347 @@ public sealed class OverlayAndSoundUxTests
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
+
+    #region Issue #99 Steam Authentic Sound Regression Tests
+
+    [Fact]
+    public async Task SynthesizedUnlockSoundPlayer_SteamAuthenticDefault_PlaysAuthenticWavForNormalRareAndPlatinum_AndLabelsClipSource()
+    {
+        // 1. Contract DTOs default EnhanceRareAndPlatinumSound to false (D-24).
+        Assert.False(new OverlaySettingsDto().EnhanceRareAndPlatinumSound);
+        var defaultRequest = new OverlayToastRequest
+        {
+            GameTitle = "LIMBO",
+            AchievementApiName = "ACH_DEFAULT",
+            DisplayName = "默认音效",
+        };
+        Assert.False(defaultRequest.EnhanceRareAndPlatinumSound);
+
+        string tempDir = Path.Combine(Path.GetTempPath(), $"spawn-sound-99-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            byte[] validWav = SynthesizedUnlockSoundPlayer.SynthesizeWavBytes(
+                SynthesizedUnlockSoundPlayer.ChimePreset.SteamCrystal,
+                0.7f);
+            string desktopWav = Path.Combine(tempDir, "desktop_toast_default.wav");
+            string deckWav = Path.Combine(tempDir, "deck_ui_achievement_toast.wav");
+            string customWav = Path.Combine(tempDir, "my_custom_chime.wav");
+            await File.WriteAllBytesAsync(desktopWav, validWav);
+            await File.WriteAllBytesAsync(deckWav, validWav);
+            await File.WriteAllBytesAsync(customWav, validWav);
+
+            string activeSteamPath = desktopWav;
+            using var player = new SynthesizedUnlockSoundPlayer(
+                forceSilent: true,
+                steamProbe: () => new SteamClientSoundProbeResult(true, tempDir, activeSteamPath, null, "OK"));
+
+            // 2. Normal, rare (IsRare=true, GlobalPercent=4.2), percent-only rare (8.6), and 100% Platinum
+            //    MUST all resolve Steam's desktop_toast_default.wav under default EnhanceRareAndPlatinumSound=false.
+            var cases = new[]
+            {
+                MakeToast("NORMAL", isRare: false, isPlatinum: false) with { SoundPreset = OverlaySoundPreset.SteamAuthentic, GlobalPercent = 42.5 },
+                MakeToast("RARE_FLAG", isRare: true, isPlatinum: false) with { SoundPreset = OverlaySoundPreset.SteamAuthentic, GlobalPercent = 4.2 },
+                MakeToast("RARE_PCT", isRare: false, isPlatinum: false) with { SoundPreset = OverlaySoundPreset.SteamAuthentic, GlobalPercent = 8.6 },
+                MakeToast("PLATINUM", isRare: true, isPlatinum: true) with { SoundPreset = OverlaySoundPreset.SteamAuthentic, GlobalPercent = 1.2 },
+            };
+
+            foreach (OverlayToastRequest req in cases)
+            {
+                Assert.False(req.EnhanceRareAndPlatinumSound);
+                Assert.False(SynthesizedUnlockSoundPlayer.ShouldUseEnhancedRareOrPlatinumSound(req));
+
+                SynthesizedUnlockSoundPlayer.DecodedStereoWav? clip = player.TryResolveDecodedExternalClip(req, out string? clipLabel);
+                Assert.NotNull(clip);
+                Assert.True(clip!.Value.FrameCount > 0);
+                Assert.Equal("Steam:desktop_toast_default.wav", clipLabel);
+                Assert.Equal(
+                    "Steam:desktop_toast_default.wav",
+                    SynthesizedUnlockSoundPlayer.FormatResolvedClipLabel(clipLabel, SynthesizedUnlockSoundPlayer.ResolveChimePreset(req)));
+            }
+
+            // 3. Secondary Deck fallback WAV reports Steam:deck_ui_achievement_toast.wav (filename only, no directory).
+            activeSteamPath = deckWav;
+            player.InvalidateSteamSoundCache();
+            SynthesizedUnlockSoundPlayer.DecodedStereoWav? deckClip = player.TryResolveDecodedExternalClip(cases[1], out string? deckLabel);
+            Assert.NotNull(deckClip);
+            Assert.Equal("Steam:deck_ui_achievement_toast.wav", deckLabel);
+
+            // 4. Custom WAV reports Custom:<filename> with zero directory leakage.
+            var customReq = cases[0] with
+            {
+                SoundPreset = OverlaySoundPreset.CustomWav,
+                CustomSoundPath = customWav,
+            };
+            SynthesizedUnlockSoundPlayer.DecodedStereoWav? customClip = player.TryResolveDecodedExternalClip(customReq, out string? customLabel);
+            Assert.NotNull(customClip);
+            Assert.Equal("Custom:my_custom_chime.wav", customLabel);
+            Assert.DoesNotContain(tempDir, customLabel!, StringComparison.OrdinalIgnoreCase);
+
+            // 5. Explicit opt-in (EnhanceRareAndPlatinumSound=true) still routes rare/platinum to synthesized chimes.
+            var optInRare = cases[1] with { EnhanceRareAndPlatinumSound = true };
+            Assert.True(SynthesizedUnlockSoundPlayer.ShouldUseEnhancedRareOrPlatinumSound(optInRare));
+            Assert.Null(player.TryResolveDecodedExternalClip(optInRare, out string? optInRareLabel));
+            Assert.Null(optInRareLabel);
+            Assert.Equal(
+                "Synth:RareDiamond",
+                SynthesizedUnlockSoundPlayer.FormatResolvedClipLabel(optInRareLabel, SynthesizedUnlockSoundPlayer.ResolveChimePreset(optInRare)));
+
+            var optInPlat = cases[3] with { EnhanceRareAndPlatinumSound = true };
+            Assert.True(SynthesizedUnlockSoundPlayer.ShouldUseEnhancedRareOrPlatinumSound(optInPlat));
+            Assert.Null(player.TryResolveDecodedExternalClip(optInPlat, out string? optInPlatLabel));
+            Assert.Equal(
+                "Synth:PlatinumCelebration",
+                SynthesizedUnlockSoundPlayer.FormatResolvedClipLabel(optInPlatLabel, SynthesizedUnlockSoundPlayer.ResolveChimePreset(optInPlat)));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void SynthesizedUnlockSoundPlayer_FormatOverlayAudioDiagnosticLogLine_IncludesResolvedClipSource()
+    {
+        var ts = new DateTimeOffset(2026, 12, 6, 8, 0, 0, TimeSpan.Zero);
+
+        string steamLine = SynthesizedUnlockSoundPlayer.FormatOverlayAudioDiagnosticLogLine(
+            ts,
+            OverlaySoundPreset.SteamAuthentic,
+            "Steam:desktop_toast_default.wav",
+            1.0f,
+            OverlayAudioOutputModes.SystemDefault,
+            "Speakers",
+            "Extensible/48000Hz/2ch/32bit",
+            0.199f,
+            1045,
+            "WASAPI-OK");
+        Assert.Contains("| preset=SteamAuthentic | clip=Steam:desktop_toast_default.wav |", steamLine, StringComparison.Ordinal);
+        Assert.Contains("| peak=0.199 | ms=1045 | result=WASAPI-OK", steamLine, StringComparison.Ordinal);
+
+        string synthLine = SynthesizedUnlockSoundPlayer.FormatOverlayAudioDiagnosticLogLine(
+            ts,
+            OverlaySoundPreset.ThemeSynthesized,
+            SynthesizedUnlockSoundPlayer.FormatResolvedClipLabel(null, SynthesizedUnlockSoundPlayer.ChimePreset.SteamCrystal),
+            0.85f,
+            OverlayAudioOutputModes.SystemDefault,
+            "Speakers",
+            "Extensible/48000Hz/2ch/32bit",
+            0.250f,
+            950,
+            "WASAPI-OK");
+        Assert.Contains("| preset=ThemeSynthesized | clip=Synth:SteamCrystal |", synthLine, StringComparison.Ordinal);
+
+        string customLine = SynthesizedUnlockSoundPlayer.FormatOverlayAudioDiagnosticLogLine(
+            ts,
+            OverlaySoundPreset.CustomWav,
+            "Custom:custom_toast.wav",
+            1.0f,
+            OverlayAudioOutputModes.SystemDefault,
+            "Speakers",
+            "Extensible/48000Hz/2ch/32bit",
+            0.850f,
+            880,
+            "WASAPI-OK");
+        Assert.Contains("| preset=CustomWav | clip=Custom:custom_toast.wav |", customLine, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SettingsViewModel_TriggerTestToast_UsesNonRareSteamPercentReplaceActivePreviewAndPersistsOptInSwitch()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"spawn-settings-sound-99-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var paths = SpawnPaths.CreateIsolated(tempDir, workspaceRootHint: tempDir);
+            await using var db = new SpawnDatabase(paths);
+            await db.InitializeAsync();
+            var keyProvider = new SteamApiKeyProvider(paths, allowLocalDevFallback: false);
+            var recordingIpc = new RecordingOverlayIpcClient(paths.OverlayPipeName);
+            using var guard = new AntiCheatGuardService(
+                residualProcessProbe: static () => [],
+                highRiskEnvironmentProbe: static () => new HighRiskEnvironmentReport([], []));
+
+            using (var vm = new SettingsViewModel(
+                       paths,
+                       db,
+                       keyProvider,
+                       recordingIpc,
+                       guard,
+                       new ThemeManagerService(),
+                       detectSystemTheme: static () => SpawnUiThemeKind.Light,
+                       applyAutoStart: static _ => { },
+                       volumeDebounceMs: 0))
+            {
+                await vm.InitializeAsync();
+                Assert.False(vm.OverlayEnhanceRareAndPlatinumSound);
+
+                // 1. Steam theme test toast: non-rare (>=10%), ReplaceActivePreview=true, EnhanceRareAndPlatinumSound=false.
+                vm.SelectedOverlayTheme = OverlayThemeKind.Steam;
+                await vm.TriggerTestToastCommand.ExecuteAsync(null);
+                OverlayToastRequest steamToast = Assert.Single(recordingIpc.SentToasts);
+                Assert.True(steamToast.ReplaceActivePreview);
+                Assert.False(steamToast.IsRare);
+                Assert.Equal(42.5, steamToast.GlobalPercent);
+                Assert.False(steamToast.EnhanceRareAndPlatinumSound);
+                Assert.False(SynthesizedUnlockSoundPlayer.ShouldUseEnhancedRareOrPlatinumSound(steamToast));
+
+                // 2. PS5 theme test toast: non-rare (24.0%), ReplaceActivePreview=true.
+                vm.SelectedOverlayTheme = OverlayThemeKind.Ps5Trophy;
+                await vm.TriggerTestToastCommand.ExecuteAsync(null);
+                OverlayToastRequest ps5Toast = recordingIpc.SentToasts[^1];
+                Assert.True(ps5Toast.ReplaceActivePreview);
+                Assert.False(ps5Toast.IsRare);
+                Assert.Equal(24.0, ps5Toast.GlobalPercent);
+                Assert.False(ps5Toast.EnhanceRareAndPlatinumSound);
+
+                // 3. XboxRare theme test toast: keeps rare 3.8% + IsRare=true, ReplaceActivePreview=true.
+                vm.SelectedOverlayTheme = OverlayThemeKind.XboxRare;
+                await vm.TriggerTestToastCommand.ExecuteAsync(null);
+                OverlayToastRequest xboxToast = recordingIpc.SentToasts[^1];
+                Assert.True(xboxToast.ReplaceActivePreview);
+                Assert.True(xboxToast.IsRare);
+                Assert.Equal(3.8, xboxToast.GlobalPercent);
+                Assert.False(xboxToast.EnhanceRareAndPlatinumSound);
+
+                // 4. Platinum chain preview respects EnhanceRareAndPlatinumSound=false and keeps ReplaceActivePreview=false for dual-toast chaining.
+                await vm.TriggerPlatinumChainTestCommand.ExecuteAsync(null);
+                OverlayToastRequest platToast = recordingIpc.SentToasts[^1];
+                Assert.False(platToast.ReplaceActivePreview);
+                Assert.True(platToast.IsPlatinumCompletion);
+                Assert.False(platToast.EnhanceRareAndPlatinumSound);
+
+                // 5. Saving another overlay setting never flips overlay.enhance_rare_platinum_sound back to 'true'.
+                vm.SelectedOverlayPosition = OverlayPositionKind.TopRight;
+                DateTime deadline1 = DateTime.UtcNow.AddSeconds(5);
+                while (await db.GetSettingAsync(AppSettingKeys.OverlayPosition) != nameof(OverlayPositionKind.TopRight))
+                {
+                    Assert.True(DateTime.UtcNow < deadline1, "OverlayPosition was not persisted");
+                    await Task.Delay(20);
+                }
+
+                Assert.Equal("false", await db.GetSettingAsync(AppSettingKeys.OverlayEnhanceRareAndPlatinumSound));
+
+                // 6. Explicit opt-in switch persists 'true' and propagates into test toast payloads.
+                vm.OverlayEnhanceRareAndPlatinumSound = true;
+                DateTime deadline2 = DateTime.UtcNow.AddSeconds(5);
+                while (await db.GetSettingAsync(AppSettingKeys.OverlayEnhanceRareAndPlatinumSound) != "true")
+                {
+                    Assert.True(DateTime.UtcNow < deadline2, "OverlayEnhanceRareAndPlatinumSound=true was not persisted");
+                    await Task.Delay(20);
+                }
+
+                await vm.TriggerTestToastCommand.ExecuteAsync(null);
+                Assert.True(recordingIpc.SentToasts[^1].EnhanceRareAndPlatinumSound);
+            }
+
+            // 7. Reloading a fresh SettingsViewModel preserves the user's explicit opt-in and can turn it back off.
+            using (var reloaded = new SettingsViewModel(
+                       paths,
+                       db,
+                       keyProvider,
+                       recordingIpc,
+                       guard,
+                       new ThemeManagerService(),
+                       detectSystemTheme: static () => SpawnUiThemeKind.Light,
+                       applyAutoStart: static _ => { },
+                       volumeDebounceMs: 0))
+            {
+                await reloaded.InitializeAsync();
+                Assert.True(reloaded.OverlayEnhanceRareAndPlatinumSound);
+
+                reloaded.OverlayEnhanceRareAndPlatinumSound = false;
+                DateTime deadline3 = DateTime.UtcNow.AddSeconds(5);
+                while (await db.GetSettingAsync(AppSettingKeys.OverlayEnhanceRareAndPlatinumSound) != "false")
+                {
+                    Assert.True(DateTime.UtcNow < deadline3, "OverlayEnhanceRareAndPlatinumSound=false was not persisted");
+                    await Task.Delay(20);
+                }
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, recursive: true);
+                }
+            }
+            catch
+            {
+                // Best-effort cleanup.
+            }
+        }
+    }
+
+    [Fact]
+    public void MainWindowViewModel_BuildSingleAchievementPreviewToastRequest_SetsReplaceActivePreviewAndRespectsOptInEnhancement()
+    {
+        var rareItem = new GameAchievementItemDto
+        {
+            Definition = new AchievementDefinitionDto
+            {
+                ApiName = "ACH_RARE_SINGLE",
+                DisplayName = "叮！隐藏彩蛋",
+                Description = "在漆黑边境找到隐藏彩蛋",
+                GlobalPercent = 3.4,
+            },
+        };
+        var row = new AchievementRowViewModel(
+            gameId: "game-1",
+            gameTitle: "LIMBO",
+            item: rareItem,
+            globalRevealSpoilers: false,
+            onSetUnlockedAsync: static (_, _) => Task.CompletedTask,
+            onPreviewToastAsync: static _ => Task.CompletedTask,
+            channelCaptureMode: AchievementCaptureMode.GogNativeSave);
+
+        // Default overlay settings (EnhanceRareAndPlatinumSound=false): ReplaceActivePreview=true, no silent override.
+        var defaultSettings = new OverlaySettingsDto();
+        OverlayToastRequest defaultReq = MainWindowViewModel.BuildSingleAchievementPreviewToastRequest(row, defaultSettings);
+        Assert.True(defaultReq.ReplaceActivePreview);
+        Assert.True(defaultReq.IsRare);
+        Assert.Equal(3.4, defaultReq.GlobalPercent);
+        Assert.False(defaultReq.EnhanceRareAndPlatinumSound);
+        Assert.False(SynthesizedUnlockSoundPlayer.ShouldUseEnhancedRareOrPlatinumSound(defaultReq));
+
+        // Explicit opt-in overlay settings propagate EnhanceRareAndPlatinumSound=true cleanly.
+        var optInSettings = defaultSettings with { EnhanceRareAndPlatinumSound = true };
+        OverlayToastRequest optInReq = MainWindowViewModel.BuildSingleAchievementPreviewToastRequest(row, optInSettings);
+        Assert.True(optInReq.ReplaceActivePreview);
+        Assert.True(optInReq.EnhanceRareAndPlatinumSound);
+        Assert.True(SynthesizedUnlockSoundPlayer.ShouldUseEnhancedRareOrPlatinumSound(optInReq));
+    }
+
+    private sealed class RecordingOverlayIpcClient(string pipeName) : IOverlayIpcClient
+    {
+        public List<OverlayToastRequest> SentToasts { get; } = [];
+        public string PipeName { get; } = pipeName;
+
+        public Task<bool> SendToastAsync(OverlayToastRequest request, CancellationToken cancellationToken = default)
+        {
+            SentToasts.Add(request);
+            return Task.FromResult(true);
+        }
+
+        public Task<int> SendToastBatchAsync(IReadOnlyList<OverlayToastRequest> requests, CancellationToken cancellationToken = default)
+        {
+            SentToasts.AddRange(requests);
+            return Task.FromResult(requests.Count);
+        }
+
+        public Task<OverlayHeartbeatReply?> PingAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<OverlayHeartbeatReply?>(new OverlayHeartbeatReply { ProcessId = 1, WindowHandle = 1 });
+
+        public Task<bool> RequestShutdownAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    #endregion
 }

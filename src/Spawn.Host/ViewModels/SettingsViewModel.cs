@@ -217,6 +217,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private bool _overlayMuteSound;
 
     [ObservableProperty]
+    private bool _overlayEnhanceRareAndPlatinumSound;
+
+    [ObservableProperty]
     private UiThemePreferenceMode _selectedUiThemeMode = UiThemePreferenceMode.Light;
 
     [ObservableProperty]
@@ -744,6 +747,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                 : overlaySettings.AudioOutputDeviceId;
             OverlayVolumePercent = Math.Round(overlaySettings.SoundVolume * 100.0);
             OverlayMuteSound = overlaySettings.MuteSound;
+            OverlayEnhanceRareAndPlatinumSound = overlaySettings.EnhanceRareAndPlatinumSound;
             RefreshSteamClientSoundStatus();
             RefreshAudioOutputDevicesCore(notifyFeedback: false);
 
@@ -1105,6 +1109,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(OverlayVolumeSliderOpacity));
         PersistOverlaySettingsIfReady();
     }
+
+    partial void OnOverlayEnhanceRareAndPlatinumSoundChanged(bool value) => PersistOverlaySettingsIfReady();
 
     partial void OnSelectedUiThemeModeChanged(UiThemePreferenceMode value)
     {
@@ -1839,7 +1845,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             },
             Description = $"当前样式：{UiFormatters.FormatOverlayThemeLabel(SelectedOverlayTheme)} · {UiFormatters.FormatOverlaySoundPresetLabel(SelectedOverlaySoundPreset)}",
             IsRare = SelectedOverlayTheme == OverlayThemeKind.XboxRare,
-            GlobalPercent = SelectedOverlayTheme == OverlayThemeKind.XboxRare ? 3.8 : 8.6,
+            GlobalPercent = SelectedOverlayTheme switch
+            {
+                OverlayThemeKind.XboxRare => 3.8,
+                OverlayThemeKind.Ps5Trophy => 24.0,
+                _ => 42.5,
+            },
             IsPlatinumCompletion = false,
             Theme = SelectedOverlayTheme,
             Position = SelectedOverlayPosition,
@@ -1849,6 +1860,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             SoundVolume = Math.Clamp(OverlayVolumePercent / 100.0, 0.0, 1.0),
             MuteSound = OverlayMuteSound,
             DurationMs = 4200,
+            ReplaceActivePreview = true,
+            EnhanceRareAndPlatinumSound = OverlayEnhanceRareAndPlatinumSound,
+            SteamInstallDirectoryOverride = AppliedSteamInstallDirectoryOverride,
         };
 
         bool ok = await _overlayIpcClient.SendToastAsync(req).ConfigureAwait(true);
@@ -1880,6 +1894,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             SoundVolume = Math.Clamp(OverlayVolumePercent / 100.0, 0.0, 1.0),
             MuteSound = OverlayMuteSound,
             DurationMs = 3800,
+            EnhanceRareAndPlatinumSound = OverlayEnhanceRareAndPlatinumSound,
+            SteamInstallDirectoryOverride = AppliedSteamInstallDirectoryOverride,
         };
 
         bool ok = await _overlayIpcClient.SendToastAsync(req).ConfigureAwait(true);
@@ -2002,6 +2018,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             AudioOutputDeviceId = SelectedAudioOutputDeviceId,
             SoundVolume = Math.Clamp(OverlayVolumePercent / 100.0, 0.0, 1.0),
             MuteSound = OverlayMuteSound,
+            EnhanceRareAndPlatinumSound = OverlayEnhanceRareAndPlatinumSound,
         };
 
         _ = _db.SaveOverlaySettingsAsync(dto);

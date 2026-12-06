@@ -10,9 +10,13 @@ SPAWN. Each component remains subject to its upstream copyright and license.
 ---------------------------------------
 - All NuGet packages across the SPAWN solution transitive dependency graph
   (audited via every project's obj/project.assets.json) are under permissive
-  licenses (MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, or Microsoft
-  Win32Metadata build-time SDK metadata). Zero GPL, AGPL, or LGPL NuGet
-  packages are referenced.
+  licenses (MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, Public Domain, or
+  Microsoft Win32Metadata build-time SDK metadata). Zero GPL, AGPL, or LGPL
+  NuGet packages are referenced.
+- Exact resolved NuGet package versions are tracked centrally in
+  Directory.Packages.props and each build's dependency metadata rather than
+  hardcoded patch numbers in this file, so routine compatible upgrades retain
+  accurate attribution without drifting.
 - Prohibited packages (including Reloaded.Memory*, SevenZipExtractor,
   Squid-Box.SevenZipSharp, Keystone, Memory.dll, MinHook, EasyHook, Squalr) are
   enforced as hard build/test failures by Spawn.Architecture.GateTests.
@@ -22,17 +26,17 @@ SPAWN. Each component remains subject to its upstream copyright and license.
 
 2. M3 Progress Module & Trainer Worker Components (Permissive / MIT)
 --------------------------------------------------------------------
-- SharpCompress 0.50.11
+- SharpCompress
   License: MIT License
   Project: https://github.com/adamhathcock/sharpcompress
   Scope:   Referenced exclusively by Spawn.Modules.Progress (archive extraction).
 
-- AngleSharp 1.10.5
+- AngleSharp
   License: MIT License
   Project: https://github.com/AngleSharp/AngleSharp
   Scope:   Referenced exclusively by Spawn.Modules.Progress (HTML DOM parsing).
 
-- Microsoft.Windows.CsWin32 0.3.371
+- Microsoft.Windows.CsWin32
   License: MIT License
   Project: https://github.com/microsoft/CsWin32
   Scope:   Build-time source generator (PrivateAssets="all") for Win32 P/Invoke
@@ -49,45 +53,41 @@ SPAWN. Each component remains subject to its upstream copyright and license.
 
 3. Core Desktop, Graphics, Audio & Storage Components
 -----------------------------------------------------
-- NAudio.Wasapi 2.4.0 (and transitive NAudio.Core 2.4.0)
+- NAudio.Wasapi (and transitive NAudio.Core)
   License: MIT License
   Project: https://github.com/naudio/NAudio
   Scope:   WASAPI audio session volume control and achievement unlock playback.
 
-- WPF-UI 4.2.1
-  License: MIT License
-  Project: https://github.com/lepoco/wpfui
-  Scope:   Fluent WPF UI component family pinned in Directory.Packages.props.
-
-- SkiaSharp 3.119.4 (with SkiaSharp.NativeAssets.Win32 3.119.4 & SkiaSharp.Views.WPF 3.119.4)
+- SkiaSharp (with SkiaSharp.NativeAssets.Win32)
   License: MIT License
   Project: https://github.com/mono/SkiaSharp
   Scope:   Hardware/software 2D graphics rendering and grayscale icon synthesis.
 
-- CommunityToolkit.Mvvm 8.4.2
+- CommunityToolkit.Mvvm
   License: MIT License
   Project: https://github.com/CommunityToolkit/dotnet
   Scope:   Source-generated MVVM observables and commands in Spawn.Host.
 
-- Google.Protobuf 3.36.2
+- Google.Protobuf
   License: BSD-3-Clause License
   Project: https://github.com/protocolbuffers/protobuf
   Scope:   Protocol Buffers wire format decoding for GOG Comet local telemetry.
 
-- Microsoft.Data.Sqlite 10.0.15 (with SQLitePCLRaw.* 2.1.13)
+- Microsoft.Data.Sqlite (with SQLitePCLRaw.* 3.x & native SQLite)
   License: MIT License (Microsoft.Data.Sqlite), Apache-2.0 (SQLitePCLRaw.*),
            Public Domain (SQLite)
-  Notice:  Copyright 2014-2024 SourceGear, LLC (SQLitePCLRaw.*). No upstream NOTICE file.
-  Project: https://github.com/dotnet/efcore | https://github.com/ericsink/SQLitePCL.raw
+  Notice:  Copyright 2014-2026 SourceGear, LLC (SQLitePCLRaw.*). No upstream NOTICE file.
+           Native SQLite is Public Domain (https://sqlite.org/copyright.html).
+  Project: https://github.com/dotnet/efcore | https://github.com/ericsink/SQLitePCL.raw | https://sqlite.org/
   Scope:   Local SQLite WAL metadata storage (spawn.db).
 
-- Blake3 3.0.2
+- Blake3
   License: BSD-2-Clause License
   Project: https://github.com/xoofx/blake3.net
   Scope:   Pure managed BLAKE3 hashing in Spawn.Core for FastCDC save chunking,
            CAS integrity verification, and 32MB SPPK packfile checksums.
 
-- ZstdSharp.Port 0.8.8
+- ZstdSharp.Port
   License: MIT License
   Project: https://github.com/oleg-st/ZstdSharp
   Scope:   Pure managed Zstandard compression/decompression in Spawn.Core for
@@ -99,24 +99,27 @@ SPAWN. Each component remains subject to its upstream copyright and license.
   Scope:   Curated MIT-licensed game save/config path rule format and seed rules
            for Spawn.Modules.Progress save path resolution.
 
-- .NET 10 Runtime Extensions & System Packages 10.0.15
+- .NET Runtime Extensions & System Packages
   Packages: Microsoft.Extensions.DependencyInjection,
-            Microsoft.Extensions.DependencyInjection.Abstractions,
             Microsoft.Extensions.Http, Microsoft.Extensions.Logging,
-            Microsoft.Extensions.Logging.Abstractions,
-            Microsoft.Extensions.Configuration, Microsoft.Extensions.Diagnostics,
-            Microsoft.Extensions.Options, Microsoft.Extensions.Primitives,
+            Microsoft.Extensions.Configuration,
+            Microsoft.Extensions.Configuration.Binder,
+            Microsoft.Extensions.Diagnostics,
+            Microsoft.Extensions.Options.ConfigurationExtensions,
             Microsoft.Win32.SystemEvents, System.Drawing.Common,
             System.IO.Hashing, System.Security.Cryptography.ProtectedData
+            (plus in-box .NET shared-runtime abstractions such as
+            Microsoft.Extensions.DependencyInjection.Abstractions and
+            Microsoft.Extensions.Logging.Abstractions)
   License: MIT License
   Project: https://github.com/dotnet/runtime
 
 4. Test-Only Dependencies (Not Distributed in Installers)
 ---------------------------------------------------------
-- xUnit 2.9.3 & xunit.runner.visualstudio 3.1.5 — Apache-2.0
+- xUnit & xunit.runner.visualstudio — Apache-2.0
   Project: https://github.com/xunit/xunit
-- Microsoft.NET.Test.Sdk 17.14.2 (with Microsoft.CodeCoverage / TestPlatform &
-  Newtonsoft.Json 13.0.3) — MIT License
+- Microsoft.NET.Test.Sdk (with Microsoft.CodeCoverage / Microsoft.TestPlatform.*) — MIT License
+  Project: https://github.com/microsoft/vstest
 
 5. Optional On-Demand Dynamically Linked LGPL-3.0 Components
 ------------------------------------------------------------
@@ -165,7 +168,7 @@ BSD-2-Clause License (Blake3):
   license (copyright notice retention and binary notice retention) are met.
   See https://github.com/xoofx/blake3.net/blob/master/license.txt.
 
-Apache License, Version 2.0 (SQLitePCLRaw.* 2.1.13, Copyright 2014-2024 SourceGear, LLC; test-only xUnit):
+Apache License, Version 2.0 (SQLitePCLRaw.*, Copyright 2014-2026 SourceGear, LLC; test-only xUnit):
 
                                  Apache License
                            Version 2.0, January 2004

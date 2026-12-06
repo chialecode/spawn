@@ -3,7 +3,7 @@
 | 元数据项 | 规格定义 |
 | :--- | :--- |
 | **模块代号** | `spawn.launcher` |
-| **承载子工程** | `Spawn.Core`（契约与反作弊分级）、`Spawn.Modules.Launcher`（启动管线与元数据刮削）、`Spawn.Host`（状态呈现，统一基于 `.NET 10 LTS` `net10.0-windows`） |
+| **承载子工程** | `Spawn.Core`（契约与反作弊分级）、`Spawn.Modules.Launcher`（启动管线与元数据刮削）、`Spawn.Host`（状态呈现，统一基于 `.NET 11` `net11.0-windows`） |
 | **所属进程域与权限** | `Spawn.Host.exe`（`Medium IL 0x2000`，严守 Clean Host 零敏感导入表铁律） |
 | **覆盖需求与决策** | `REQ-SPW-01` ~ `REQ-SPW-06`、`REQ-SEC-01` ~ `REQ-SEC-05`、`D-01` ~ `D-03`、`D-17`、`A-04` |
 | **目标交付里程碑** | `M2`（首发核心闭环：纯净 WPF-UI 游戏库添加/识别/编辑、Steamrip 与 GOG 三级漏斗封面元数据刮削、双通道进程追踪、三态游玩计时、基础 `Anti-Cheat Guard` 及与 `spawn.achievement` 的单机成就联动） · `M4`（Pre/Post-Launch HDR/分辨率/区域转码/CPU Sets/伴生超分断电自愈高阶环境管线） |

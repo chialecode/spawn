@@ -1,7 +1,7 @@
 # SPAWN 跨进程通信与安全隔离契约（IPC & Security Contracts）
 
 > **文档状态**：Active（M1 基线锁定；M3 v1.0 规划对齐零依赖 `NamedPipeJsonRpc`、倒置跨 IL 角色与分级按需提权，见 [ADR-0006](../decisions/0006-m3-external-trainer-manager-elevation-and-ipc.md)）
-> **适用范围**：`.NET 10` `NamedPipeJsonRpc` 协议、跨完整性级别 ACL 访问控制与倒置角色鉴权、`MemoryMappedFile` 环形共享帧缓冲、CI `PEReader` 红线门禁、Explorer 血缘脱钩、15 秒反作弊退出冷却状态机、修改器会话急停看门狗与分级按需提权契约
+> **适用范围**：`.NET` `NamedPipeJsonRpc` 协议、跨完整性级别 ACL 访问控制与倒置角色鉴权、`MemoryMappedFile` 环形共享帧缓冲、CI `PEReader` 红线门禁、Explorer 血缘脱钩、15 秒反作弊退出冷却状态机、修改器会话急停看门狗与分级按需提权契约
 > **关联文档**：[ADR-0003 反作弊与进程隔离](../decisions/0003-anti-cheat-guard-and-process-isolation.md) · [ADR-0006 修改器提权与 IPC](../decisions/0006-m3-external-trainer-manager-elevation-and-ipc.md) · [系统顶层架构](system-architecture.md) · [安全与数据规范](../dev-rules/data-and-security.md) · [Progress 模块规格](../modules/progress-saves-and-trainer.md)
 
 ---

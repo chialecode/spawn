@@ -3,7 +3,7 @@
 | 元数据项 | 规格定义 |
 | :--- | :--- |
 | **模块代号** | `spawn.workflow` |
-| **承载子工程** | `Spawn.Modules.Workflow`（DAG 图拓扑模型、蓝图节点校验与配置管理）、`Spawn.Host`（`Nodify` 蓝图画布与 DAG 编排面板）、`Spawn.WorkflowWorker`（二次元外部生态调度、`MaaFramework` 宿主、`BBChannel` 桥接与电源/幕布管理）、`Spawn.BlueprintWorker`（Kismet 虚拟机、`WGC`+`OpenCV`+`PaddleOCR` 感知与 L1~L4 输入驱动），统一基于 `.NET 10 LTS`（`net10.0-windows`） |
+| **承载子工程** | `Spawn.Modules.Workflow`（DAG 图拓扑模型、蓝图节点校验与配置管理）、`Spawn.Host`（`Nodify` 蓝图画布与 DAG 编排面板）、`Spawn.WorkflowWorker`（二次元外部生态调度、`MaaFramework` 宿主、`BBChannel` 桥接与电源/幕布管理）、`Spawn.BlueprintWorker`（Kismet 虚拟机、`WGC`+`OpenCV`+`PaddleOCR` 感知与 L1~L4 输入驱动），统一基于 `.NET 11`（`net11.0-windows`） |
 | **所属进程域与权限** | 编辑器 UI 与模型校验驻留于 `Spawn.Host.exe`（`Medium IL 0x2000`，零敏感导入表）；外部编排运行于 `Spawn.WorkflowWorker.exe`（按 `D-11` 分级按需提权，免 UAC 仅限 `LOOP-07`）；蓝图执行与输入模拟物理隔离于 `Spawn.BlueprintWorker.exe`（按 `D-11` 分级按需提权，默认 `Medium IL`，遇管理员游戏按需拉起 `High IL 0x3000`，免 UAC 仅限 `LOOP-07`） |
 | **覆盖需求与决策** | `REQ-WFL-01` ~ `REQ-WFL-07`、`REQ-SEC-01` ~ `REQ-SEC-06`、`D-01`、`D-05`、`D-06`、`D-11`、`NFR-01` |
 | **目标交付里程碑** | `M5`（二次元外部代肝生态并发 DAG 顶层编排器：`REQ-WFL-01` ~ `06`） / `M6`（`Nodify` 类 UE 蓝图可视化按键/识图脚本虚拟机与发光单步调试：`REQ-WFL-07`） |

@@ -109,7 +109,7 @@ python -B scripts/package.py --install-dev
 
 每周（或开始一批较大改动前）做一次，结果写在维护 PR 里：
 
-1. **Dependabot**：NuGet 兼容更新（同主版本）在 CI 通过后按低风险合并；含主版本变化的，或 GitHub Actions 的更新（改的是 `.github/workflows/`），按[高风险](#high-risk)加 `risk:high` 等用户合并；不采用的写明原因关闭。**安全修复随时尽快处理**，不等每周，风险分级不变。
-2. **盘点**：核查 `Directory.Packages.props` 直接依赖已发布满 **7 天**（与 [`.github/dependabot.yml`](../../.github/dependabot.yml) 冷却期一致）的新稳定版，兼容的升级后跑通 `Spawn.Architecture.GateTests` 与全量测试；升级失败就回退，在 PR 写明尝试的版本、失败命令与复查条件。
+1. **Dependabot**：[`.github/dependabot.yml`](../../.github/dependabot.yml) 将 `.NET` 生态包（`Microsoft.Data.Sqlite`、`Microsoft.Extensions.*`、`System.*`）归入 `dotnet` 组同步升级，其余兼容小版本/补丁归入 `compatible` 组；`THIRD-PARTY-NOTICES.txt` 与对应门禁校验组件与许可证覆盖完整性而非硬编码补丁号，常规依赖升级不会因版本号字面量漂移而被误拦。NuGet 兼容更新（同主版本）在 CI 通过后按低风险合并；含主版本变化、目标框架演进或 GitHub Actions 的更新（改的是 `.github/workflows/`），按[高风险](#high-risk)加 `risk:high` 等用户合并；不采用的写明原因关闭。**安全修复随时尽快处理**，不等每周，风险分级不变。
+2. **盘点**：核查 `Directory.Packages.props` 直接依赖已发布满 **7 天**（与 [`.github/dependabot.yml`](../../.github/dependabot.yml) 冷却期一致）的新稳定版（不再锁定旧主版本或固定补丁号），兼容的升级后跑通 `Spawn.Architecture.GateTests` 与全量测试；升级失败就回退，在 PR 写明尝试的版本、失败命令与复查条件。
 3. **漏洞**：`dotnet list Spawn.sln package --vulnerable --include-transitive`；有修复版本的先升级，无法修复的在 PR 与[上游事项台账](../decisions/open-questions.md)写明原因与复查日期。全仓传递依赖保持零 `GPL`/`AGPL`。
 4. **无用文件**：按[文档治理政策](../governance/documentation-policy.md#stage-cleanup)四分类整理工作区与生成物；仍有效的结论先写进正本或 issue。Git 历史就是归档，需要回看时用固定提交链接。

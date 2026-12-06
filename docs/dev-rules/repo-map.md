@@ -15,7 +15,7 @@
 | `docs/modules/`、`docs/research/` | `M1` 已建立 | S.P.A.W.N. 五大领域模块正式实现规格书（`active`）及前期源码级深度调研档案（`reference`） |
 | `assets/`、`installer/` | `M2` 已建立 | 双通道应用图标（矢量正本 `icon.svg` / `icon-dev.svg` 与栅格产物 `icon.ico|png`、带琥珀色 `DEV` 角标的 `icon-dev.ico|png`，规格见 [DESIGN.md](../design-rules/DESIGN.md)）及 NSIS 3.13 按用户免提权安装脚本（`installer/spawn.nsi`，[D-35](../decisions/confirmed-decisions.md#d-35)） |
 | `scripts/` | `M1`~`M2` 已建立 | 零外部依赖 Python 3.12+ 门禁与打包脚本（`check_docs.py`、`quick_gate.py`、`generate_icons.py`、`package.py --install-dev`） |
-| `src/`、`tests/`、`Directory.Build.props`、`Directory.Packages.props`、`global.json`、`Spawn.sln` | `M2` 已建立并按阶段扩充 | 纯原生 `.NET 10`（LTS）多进程物理隔离源码树、中央包版本管理（CPM）与 `PEReader` 架构门禁测试 |
+| `src/`、`tests/`、`Directory.Build.props`、`Directory.Packages.props`、`global.json`、`Spawn.sln` | `M2` 已建立并按阶段扩充 | 纯原生 `.NET 11` 多进程物理隔离源码树、中央包版本管理（CPM）与 `PEReader` 架构门禁测试 |
 | `.local/`、`SPAWN_Vault/`、`bin/`、`obj/`、`dist/` | `.gitignore` 忽略 | 本地隔离开发数据、门禁测试原始日志、构建中间产物与安装包暂存目录（严禁提交入库） |
 
 ---
@@ -26,7 +26,7 @@
 
 ```text
 Spawn.sln
-├── Directory.Build.props                # 统一 net10.0 / net10.0-windows10.0.26100.0、Nullable=enable、ImplicitUsings、TreatWarningsAsErrors
+├── Directory.Build.props                # 统一 C# 随 TFM 自动匹配 (net11.0 / net11.0-windows)、Nullable=enable、ImplicitUsings、Deterministic
 ├── Directory.Packages.props             # NuGet 中央包版本管理（Central Package Management），全解决方案锁定唯一兼容版本
 ├── src/
 │   ├── Spawn.Contracts/                 # 零业务/零 Win32 纯契约层：DTO、枚举、Protobuf (.proto) IPC 定义、System.Text.Json SourceGen

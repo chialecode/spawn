@@ -36,7 +36,7 @@ SPAWN 的存在价值不在于将五个互不相干的小工具拼进同一个�
 
 作为与大型 3A 游戏及多开模拟器同台运行的常驻中枢，SPAWN 必须对宿主机 CPU、内存、VRAM 与高刷帧率保持极致克制：
 
-- **零 WebView2 / 前端套壳**：全栈采用 `.NET 10`（LTS）原生 WPF + `DirectComposition` + `SkiaSharp`，主进程空闲内存与后台 CPU 占用压至最低，冷启动迅捷干脆。
+- **零 WebView2 / 前端套壳**：全栈采用 `.NET 11` 原生 WPF + `DirectComposition` + `SkiaSharp`，主进程空闲内存与后台 CPU 占用压至最低，冷启动迅捷干脆。
 - **零轮询风暴与零高刷掉帧**：游戏进程监控优先采用内核级 Job Object IOCP 事件通知（0% CPU 轮询）；全局触发优先采用 `RegisterRawInputDevices` / `RegisterHotKey`（拒绝拖慢全局鼠标的 `WH_KEYBOARD_LL` 低级钩子）；成就弹窗采用无重定向表面 Flip-Model 交换链，确保 144Hz/240Hz 游戏 MPO 硬件独立翻转 **0.0 FPS 掉帧**。
 
 ---

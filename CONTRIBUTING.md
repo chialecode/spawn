@@ -11,8 +11,8 @@ SPAWN 面向 **Windows 10 (21H1, Build 19043+) / Windows 11 x64** 开发与运�
 | 组件类别 | 版本要求 | 用途说明 | 快速安装命令（`winget`） |
 | :--- | :--- | :--- | :--- |
 | **Python 3** | `3.12+`（仅标准库） | 运行 `scripts/check_docs.py`、`scripts/quick_gate.py` 等自动化工程门禁脚本 | `winget install --id Python.Python.3.12 --source winget` |
-| **.NET 10 SDK (LTS)** | `10.0.x`（本机实测 `10.0.404` 已就绪） | 编译 `Spawn.sln`（`net10.0-windows`、WPF、`NamedPipeJsonRpc`、CsWin32 Source Generator、xUnit 门禁） | `winget install --id Microsoft.DotNet.SDK.10 --source winget` |
-| **Windows SDK & C++ Build Tools** | `10.0.26100.0+` / VS 2022 `17.12+`（或 VS Build Tools） | Win32 / DirectComposition / WASAPI 元数据、原生互操作调试与打包支持 | 通过 Visual Studio Installer 勾选“.NET 桌面开发”或安装 Build Tools |
+| **.NET 11 SDK** | `11.0.100+`（`global.json` 启用 `latestMajor` 向前滚动，内置 Windows Desktop Runtime） | 编译 `Spawn.sln`（`net11.0-windows`、WPF、`NamedPipeJsonRpc`、CsWin32 Source Generator、xUnit 门禁） | `winget install --id Microsoft.DotNet.SDK.11 --exact --source winget` |
+| **Windows SDK & IDE / Build Tools** | `10.0.26100.0+` / VS Code + C# Dev Kit（或 VS 2026 `18.12+` / Build Tools `18`） | Win32 / DirectComposition / WASAPI 元数据、原生互操作调试与打包支持（Visual Studio 2022 不支持 `.NET 11`） | 通过 Visual Studio Installer 勾选“.NET 桌面开发”或使用 VS Code + C# Dev Kit |
 | **Git & GitHub CLI** | Git `2.45+` / `gh 2.60+` | 提交与 DCO 签名、push、PR 与 issue 管理 | `winget install --id Git.Git` / `winget install --id GitHub.cli` |
 
 > [!NOTE]

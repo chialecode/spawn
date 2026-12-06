@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net11.0-windows</TargetFramework>
     <RootNamespace>Spawn.Modules.Progress.UnitTests</RootNamespace>
     <AssemblyName>Spawn.Modules.Progress.UnitTests</AssemblyName>
     <IsPackable>false</IsPackable>

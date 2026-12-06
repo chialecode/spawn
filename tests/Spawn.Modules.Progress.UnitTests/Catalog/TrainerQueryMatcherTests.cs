@@ -266,6 +266,116 @@ public sealed class TrainerQueryMatcherTests
     }
 
     [Fact]
+    public void GetPinyinReadings_GbkLevel4CharactersOutsideGb2312Level1_ReturnEmptyWithoutFabricatedSyllables()
+    {
+        // Unmapped GBK Level-4 characters (lead 0xB0..0xD7, trail 0x40..0xA0) must NEVER leak into
+        // the GB 2312-80 Level-1 binary search table and fabricate neighboring syllables.
+        char[] unmappedGbk4Chars = ['諸', '臨', '義', '諜', '詛', '識', '盡', '監', '盤'];
+        foreach (char ch in unmappedGbk4Chars)
+        {
+            Assert.Empty(TrainerQueryMatcher.GetPinyinReadings(ch));
+        }
+
+        // Exact GB2312 Level-1 bounds still resolve accurately.
+        Assert.Equal(["a"], TrainerQueryMatcher.GetPinyinReadings('啊'));
+        Assert.Equal(["zuo"], TrainerQueryMatcher.GetPinyinReadings('座'));
+        Assert.Contains("nv", TrainerQueryMatcher.GetPinyinReadings('女'));
+
+        // Regression assertions against fabricated syllable false positives.
+        Assert.False(TrainerQueryMatcher.Match("zheng", "戰神：諸神黃昏").IsMatch);
+        Assert.False(TrainerQueryMatcher.Match("ning", "天國降臨：救贖").IsMatch);
+        Assert.False(TrainerQueryMatcher.Match("bao", "血盡之盤").IsMatch);
+    }
+
+    [Fact]
+    public void RawRomanAcronyms_PreserveFullRomanTokensAndBlockCrossSequelFalsePositives()
+    {
+        // Positive exact raw-Roman acronyms across discovery scoring and sidebar matching.
+        (string Query, string Candidate)[] validRomanAcronyms =
+        [
+            ("GTAIV", "Grand Theft Auto IV Trainer"),
+            ("GTAIII", "Grand Theft Auto III Trainer"),
+            ("GTAV", "Grand Theft Auto V Trainer"),
+            ("FFV", "Final Fantasy V Trainer"),
+            ("FFVII", "Final Fantasy VII Trainer"),
+            ("FFVII", "Final Fantasy VII Remake Trainer"),
+            ("FFX", "Final Fantasy X Trainer"),
+            ("FFXVI", "Final Fantasy XVI Trainer"),
+            ("DSII", "Dark Souls II Trainer"),
+            ("DSIII", "Dark Souls III Trainer"),
+            ("MGSV", "Metal Gear Solid V Trainer"),
+            ("DMCV", "Devil May Cry V Trainer"),
+        ];
+
+        foreach (var (query, candidate) in validRomanAcronyms)
+        {
+            double discoveryScore = FlingCleanRoomDiscoveryClient.ComputeTitleMatchScore(query, candidate);
+            Assert.True(discoveryScore >= 0.70, $"Expected '{query}' to match '{candidate}' in discovery, got {discoveryScore:F3}.");
+
+            TrainerQueryMatchResult sidebarMatch = TrainerQueryMatcher.Match(query, candidate, stripTrainerNoise: true);
+            Assert.True(sidebarMatch.IsMatch, $"Expected '{query}' to match '{candidate}' in sidebar matcher.");
+        }
+
+        // Negative cross-sequel pairs must be rejected in BOTH discovery (< 0.48) and sidebar Match (IsMatch == false).
+        (string Query, string Candidate)[] crossSequelNonMatches =
+        [
+            ("FFV", "Final Fantasy VII Trainer"),
+            ("FFV", "Final Fantasy VIII Trainer"),
+            ("FF V", "Final Fantasy VII Trainer"),
+            ("FF V", "Final Fantasy VIII Trainer"),
+            ("FFX", "Final Fantasy XII Trainer"),
+            ("FFX", "Final Fantasy XVI Trainer"),
+            ("FF X", "Final Fantasy XII Trainer"),
+            ("FF X", "Final Fantasy XVI Trainer"),
+            ("GTAI", "Grand Theft Auto III Trainer"),
+            ("GTAI", "Grand Theft Auto IV Trainer"),
+            ("DSI", "Dark Souls II Trainer"),
+            ("DSI", "Dark Souls III Trainer"),
+            ("DS I", "Dark Souls II Trainer"),
+            ("DS I", "Dark Souls III Trainer"),
+            ("FF1", "Final Fantasy X Trainer"),
+            ("FF1", "Final Fantasy XII Trainer"),
+            ("FF1", "Final Fantasy XVI Trainer"),
+            ("FF 1", "Final Fantasy XVI Trainer"),
+        ];
+
+        foreach (var (query, candidate) in crossSequelNonMatches)
+        {
+            double discoveryScore = FlingCleanRoomDiscoveryClient.ComputeTitleMatchScore(query, candidate);
+            Assert.True(discoveryScore < 0.48, $"Cross-sequel '{query}' must NOT match '{candidate}' in discovery, got {discoveryScore:F3}.");
+
+            string bareTitle = candidate.Replace(" Trainer", string.Empty, StringComparison.Ordinal);
+            TrainerQueryMatchResult sidebarMatch = TrainerQueryMatcher.Match(query, bareTitle);
+            Assert.False(sidebarMatch.IsMatch, $"Cross-sequel '{query}' must NOT match '{bareTitle}' in sidebar matcher (got {sidebarMatch.MatchKind} {sidebarMatch.Score:F3}).");
+        }
+    }
+
+    [Fact]
+    public void TwoLetterCjkHeadSegmentInitials_MatchColonSeparatedTitlesWhileBlockingMidWordNoise()
+    {
+        (string Query, string Title)[] headSegmentMatches =
+        [
+            ("zl", "只狼：影逝二度"),
+            ("zs", "战神：诸神黄昏"),
+            ("zs", "戰神：諸神黃昏"),
+            ("rl", "如龙：维新"),
+            ("rw", "仁王：完全版"),
+            ("fs", "辐射：新维加斯"),
+        ];
+
+        foreach (var (query, title) in headSegmentMatches)
+        {
+            TrainerQueryMatchResult res = TrainerQueryMatcher.Match(query, title);
+            Assert.True(res.IsMatch, $"Expected 2-letter head-segment initials '{query}' to match '{title}'.");
+            Assert.Equal(TrainerQueryMatchKind.PinyinInitials, res.MatchKind);
+        }
+
+        // Mid-word 2-letter prefixes inside a longer unseparated CJK word remain blocked.
+        Assert.False(TrainerQueryMatcher.Match("zz", "战争机器").IsMatch);
+        Assert.False(TrainerQueryMatcher.Match("hs", "黑神话：悟空").IsMatch);
+    }
+
+    [Fact]
     public void FlingDiscoveryScoring_NumeralAcronymPunctuationAndSequelPenalty_RankAccurately()
     {
         // Exact > numeral-normalized > acronym; sequel mismatches stay below threshold.

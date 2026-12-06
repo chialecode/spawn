@@ -794,6 +794,7 @@ public static partial class TrainerQueryMatcher
             SearchUnit[] numeralUnits,
             HashSet<string> primaryAcronyms,
             HashSet<string> secondaryAcronyms,
+            HashSet<string> exactOnlyAcronyms,
             bool hasCjkUnits,
             bool hasLatinTokens)
         {
@@ -802,6 +803,7 @@ public static partial class TrainerQueryMatcher
             NumeralUnits = numeralUnits;
             PrimaryAcronyms = primaryAcronyms;
             SecondaryAcronyms = secondaryAcronyms;
+            ExactOnlyAcronyms = exactOnlyAcronyms;
             HasCjkUnits = hasCjkUnits;
             HasLatinTokens = hasLatinTokens;
         }
@@ -812,6 +814,7 @@ public static partial class TrainerQueryMatcher
         internal SearchUnit[] NumeralUnits { get; }
         internal HashSet<string> PrimaryAcronyms { get; }
         internal HashSet<string> SecondaryAcronyms { get; }
+        internal HashSet<string> ExactOnlyAcronyms { get; }
         internal bool HasCjkUnits { get; }
         internal bool HasLatinTokens { get; }
     }
@@ -835,6 +838,7 @@ public static partial class TrainerQueryMatcher
     internal sealed class TokenizedText
     {
         public required string[] RawTokens { get; init; }
+        public required string[] RawPrimarySegmentTokens { get; init; }
         public required string[] NumeralTokens { get; init; }
         public required string[] PrimarySegmentTokens { get; init; }
         public required string[] CamelSplitTokens { get; init; }
@@ -848,6 +852,7 @@ public static partial class TrainerQueryMatcher
     internal readonly record struct SearchUnit(
         bool IsCjk,
         bool IsDigit,
+        bool StartsNewToken,
         string Text,
         string[] Readings,
         string[] FuzzyReadings);
@@ -869,9 +874,11 @@ public static partial class TrainerQueryMatcher
             : trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
 
         var segments = new List<TokenizedText>(rawWsParts.Length);
-        foreach (string part in rawWsParts)
+        for (int i = 0; i < rawWsParts.Length; i++)
         {
-            TokenizedText seg = Tokenize(part, stripTrainerNoise, stripLeadingThe: false);
+            string part = rawWsParts[i];
+            string? prevPart = i > 0 ? rawWsParts[i - 1].ToLowerInvariant() : null;
+            TokenizedText seg = Tokenize(part, stripTrainerNoise, stripLeadingThe: false, initialTokenIndex: i, initialPrevRawToken: prevPart);
             if (seg.RawCompact.Length > 0)
             {
                 segments.Add(seg);
@@ -917,11 +924,11 @@ public static partial class TrainerQueryMatcher
             }
         }
 
-        (HashSet<string> primary, HashSet<string> secondary) = hasLatin
+        (HashSet<string> primary, HashSet<string> secondary, HashSet<string> exactOnly) = hasLatin
             ? BuildAcronyms(tokenized)
-            : (new HashSet<string>(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal));
+            : (new HashSet<string>(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal));
 
-        return new IndexedText(tokenized, rawUnits, numeralUnits, primary, secondary, hasCjkRaw, hasLatin);
+        return new IndexedText(tokenized, rawUnits, numeralUnits, primary, secondary, exactOnly, hasCjkRaw, hasLatin);
     }
 
     /// <summary>
@@ -991,8 +998,18 @@ public static partial class TrainerQueryMatcher
             return [];
         }
 
-        ushort code = (ushort)((bytes[0] << 8) | bytes[1]);
-        if (code is < 0xB0A1 or > 0xD7F9)
+        // Code page 936 is GBK (superset of GB 2312-80): GBK Level-4 characters share lead bytes 0xB0..0xD7
+        // with trail bytes 0x40..0xA0. Enforce the exact GB 2312-80 Level-1 byte grid (lead 0xB0..0xD7,
+        // trail 0xA1..0xFE, code <= 0xD7F9) so non-GB2312 characters never leak into the Level-1 table.
+        byte lead = bytes[0];
+        byte trail = bytes[1];
+        if (lead is < 0xB0 or > 0xD7 || trail is < 0xA1 or > 0xFE)
+        {
+            return [];
+        }
+
+        ushort code = (ushort)((lead << 8) | trail);
+        if (code > 0xD7F9)
         {
             return [];
         }
@@ -1057,8 +1074,10 @@ public static partial class TrainerQueryMatcher
         TrainerQueryMatchResult best = MatchSingleQuerySegment(query.Tokenized, query.IsAsciiOnly, target, allowFuzzyAndAcronym, isStandaloneQuery: true);
 
         // Multi-word queries (e.g. "persona reload", "gta san", "黑神话 悟空", "bo de zhi men 3")
-        // may also match when every whitespace-delimited query segment matches the target.
-        if (query.WhitespaceSegments.Length >= 2)
+        // may also match when every whitespace-delimited query segment matches the target,
+        // unless explicit sequel numerals conflict (e.g. "FF V" must not match "Final Fantasy VII").
+        if (query.WhitespaceSegments.Length >= 2
+            && !HasSequelNumeralMismatch(query.Tokenized.SequelNumerals, target.Tokenized.SequelNumerals))
         {
             TrainerQueryMatchResult multiResult = MatchAllSegmentsAgainstTarget(query.WhitespaceSegments, target, allowFuzzyAndAcronym);
             if (multiResult.IsMatch && multiResult.Score > best.Score)
@@ -1342,6 +1361,27 @@ public static partial class TrainerQueryMatcher
             return TrainerQueryMatchResult.NoMatch;
         }
 
+        // For a single-numeral segment inside a multi-token query (e.g., "V" -> "5" in "FF V", "1" in "FF 1",
+        // "3" in "博德之门 3"), require exact numeral-token equality so "5" does not substring-match "vii"
+        // and "1" does not prefix-match "10"/"12"/"16".
+        if (!isStandaloneQuery && qt.NumeralTokens.Length == 1 && IsAllDigits(qt.NumeralTokens[0]))
+        {
+            string numeral = qt.NumeralTokens[0];
+            foreach (string cTok in ct.NumeralTokens)
+            {
+                if (string.Equals(cTok, numeral, StringComparison.Ordinal))
+                {
+                    bool exactRaw = Array.IndexOf(ct.RawTokens, qt.RawCompact) >= 0;
+                    return new TrainerQueryMatchResult(
+                        true,
+                        exactRaw ? 0.92 : 0.90,
+                        exactRaw ? TrainerQueryMatchKind.Substring : TrainerQueryMatchKind.NormalizedNumeral);
+                }
+            }
+
+            return TrainerQueryMatchResult.NoMatch;
+        }
+
         double lenRatio = Math.Min(1.0, (double)qt.RawCompact.Length / Math.Max(1, ct.RawCompact.Length));
 
         // 1. Exact literal normalized match.
@@ -1496,15 +1536,20 @@ public static partial class TrainerQueryMatcher
             return TrainerQueryMatchResult.NoMatch;
         }
 
-        if (target.SecondaryAcronyms.Contains(qNum) || target.SecondaryAcronyms.Contains(qRaw))
+        if (target.SecondaryAcronyms.Contains(qNum)
+            || target.SecondaryAcronyms.Contains(qRaw)
+            || target.ExactOnlyAcronyms.Contains(qNum)
+            || target.ExactOnlyAcronyms.Contains(qRaw))
         {
             return new TrainerQueryMatchResult(true, 0.76, TrainerQueryMatchKind.Acronym);
         }
 
         // Prefix of a longer primary/secondary acronym for queries >= 3 chars (e.g., "gta" -> "gtasa", "ff7r" -> "ff7ri").
+        // ExactOnlyAcronyms (raw-Roman forms like "ffvii"/"ffxvi"/"gtaiii") are intentionally excluded from prefix matching
+        // so "ffv"/"ffx"/"gtai"/"dsi" never cross-match higher Roman sequels.
         foreach (string ac in target.PrimaryAcronyms)
         {
-            if (ac.Length > qNum.Length && qNum.Length >= 3 && ac.StartsWith(qNum, StringComparison.Ordinal))
+            if (IsSafeAcronymPrefix(ac, qNum))
             {
                 return new TrainerQueryMatchResult(true, 0.74, TrainerQueryMatchKind.Acronym);
             }
@@ -1512,13 +1557,35 @@ public static partial class TrainerQueryMatcher
 
         foreach (string ac in target.SecondaryAcronyms)
         {
-            if (ac.Length > qNum.Length && qNum.Length >= 3 && ac.StartsWith(qNum, StringComparison.Ordinal))
+            if (IsSafeAcronymPrefix(ac, qNum))
             {
                 return new TrainerQueryMatchResult(true, 0.73, TrainerQueryMatchKind.Acronym);
             }
         }
 
         return TrainerQueryMatchResult.NoMatch;
+    }
+
+    private static bool IsSafeAcronymPrefix(string acronym, string query)
+    {
+        if (query.Length < 3 || acronym.Length <= query.Length)
+        {
+            return false;
+        }
+
+        if (!acronym.StartsWith(query, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        // Never let a trailing digit in the query match a partial prefix of a multi-digit number
+        // (e.g., "ff1" must NOT prefix-match "ff10", "ff12", or "ff16", while "ff7" MAY match "ff7r").
+        if (char.IsAsciiDigit(query[^1]) && char.IsAsciiDigit(acronym[query.Length]))
+        {
+            return false;
+        }
+
+        return true;
     }
 
     private static double MatchMixedAcronymAndWords(string[] qTokens, string[] cTokens)
@@ -1880,7 +1947,7 @@ public static partial class TrainerQueryMatcher
                 q.Length + 1,
                 out int endUnit))
             {
-                if (isTwoLetterAlphaOnly && endUnit < unitCount && units[endUnit].IsCjk)
+                if (isTwoLetterAlphaOnly && endUnit < unitCount && units[endUnit].IsCjk && !units[endUnit].StartsNewToken)
                 {
                     continue;
                 }
@@ -2001,7 +2068,12 @@ public static partial class TrainerQueryMatcher
         return false;
     }
 
-    private static TokenizedText Tokenize(string raw, bool stripTrainerNoise, bool stripLeadingThe)
+    private static TokenizedText Tokenize(
+        string raw,
+        bool stripTrainerNoise,
+        bool stripLeadingThe,
+        int initialTokenIndex = 0,
+        string? initialPrevRawToken = null)
     {
         string working = raw;
         if (stripTrainerNoise && working.Length > 0)
@@ -2148,6 +2220,7 @@ public static partial class TrainerQueryMatcher
 
         // Build raw tokens (lowercased), CamelCase-expanded tokens, and numeral-normalized tokens.
         var rawTokens = new List<string>(casedTokens.Count);
+        var rawPrimarySegmentTokens = new List<string>(casedTokens.Count);
         var camelTokens = new List<string>(casedTokens.Count + 2);
         var numeralTokens = new List<string>(casedTokens.Count + 2);
         var primarySegmentTokens = new List<string>(casedTokens.Count);
@@ -2166,12 +2239,16 @@ public static partial class TrainerQueryMatcher
             string originalTok = casedTokens[i];
             string lowerTok = originalTok.ToLowerInvariant();
             rawTokens.Add(lowerTok);
+            if (i < effectivePrimaryLimit)
+            {
+                rawPrimarySegmentTokens.Add(lowerTok);
+            }
 
             // Expand CamelCase tokens for acronym generation (e.g., "BioShock" -> ["bio", "shock"]).
             AppendCamelCaseSplit(originalTok, camelTokens);
 
-            int logicalIndex = i - startIndex;
-            string? prevRaw = rawTokens.Count >= 2 ? rawTokens[^2] : null;
+            int logicalIndex = (i - startIndex) + initialTokenIndex;
+            string? prevRaw = rawTokens.Count >= 2 ? rawTokens[^2] : initialPrevRawToken;
             int numStartBefore = numeralTokens.Count;
 
             AppendNumeralNormalizedToken(originalTok, lowerTok, logicalIndex, prevRaw, numeralTokens);
@@ -2202,6 +2279,7 @@ public static partial class TrainerQueryMatcher
         return new TokenizedText
         {
             RawTokens = [.. rawTokens],
+            RawPrimarySegmentTokens = [.. rawPrimarySegmentTokens],
             NumeralTokens = [.. numeralTokens],
             PrimarySegmentTokens = [.. primarySegmentTokens],
             CamelSplitTokens = [.. camelTokens],
@@ -2345,10 +2423,11 @@ public static partial class TrainerQueryMatcher
         sink.Add(originalTok[start..].ToLowerInvariant());
     }
 
-    private static (HashSet<string> Primary, HashSet<string> Secondary) BuildAcronyms(TokenizedText tokenized)
+    private static (HashSet<string> Primary, HashSet<string> Secondary, HashSet<string> ExactOnly) BuildAcronyms(TokenizedText tokenized)
     {
         var primary = new HashSet<string>(StringComparer.Ordinal);
         var secondary = new HashSet<string>(StringComparer.Ordinal);
+        var exactOnly = new HashSet<string>(StringComparer.Ordinal);
 
         void AddIfValid(HashSet<string> target, string candidate, int minLen)
         {
@@ -2388,11 +2467,40 @@ public static partial class TrainerQueryMatcher
         // Content acronym skipping stop words ("the", "of", "and", ...), e.g., "Legend of Zelda" -> "lz" skipped, "Lord of the Rings" -> "lotr" in primary.
         AddIfValid(secondary, BuildAcronymString(tokenized.NumeralTokens, skipStopWords: true), 3);
 
-        // Raw-Roman acronym (before Roman->Arabic) so "gtav", "mgsv", "dmcv", "ffx" match directly.
-        string rawAcronym = BuildAcronymString(tokenized.RawTokens, skipStopWords: false);
-        if (!string.Equals(rawAcronym, fullNumAcronym, StringComparison.Ordinal))
+        // Raw-Roman acronyms preserving full Roman sequel tokens (e.g., "ffvii", "ffxvi", "gtaiv", "gtaiii",
+        // "gtav", "dsiii", "mgsv", "dmcv", "ffx") stored as exact-only so "ffv"/"ffx"/"gtai"/"dsi" never
+        // truncate or prefix-match across different Roman sequels.
+        string rawRomanAcronym = BuildAcronymString(tokenized.RawTokens, skipStopWords: false, preserveRomanNumerals: true);
+        if (!string.Equals(rawRomanAcronym, fullNumAcronym, StringComparison.Ordinal))
         {
-            AddIfValid(secondary, rawAcronym, 3);
+            AddIfValid(exactOnly, rawRomanAcronym, 3);
+        }
+
+        if (tokenized.RawPrimarySegmentTokens.Length > 0 && tokenized.RawPrimarySegmentTokens.Length < tokenized.RawTokens.Length)
+        {
+            string rawPrimaryRoman = BuildAcronymString(tokenized.RawPrimarySegmentTokens, skipStopWords: false, preserveRomanNumerals: true);
+            if (!primary.Contains(rawPrimaryRoman))
+            {
+                AddIfValid(exactOnly, rawPrimaryRoman, 3);
+            }
+        }
+
+        if (tokenized.RawTokens.Length >= 3 && string.Equals(tokenized.RawTokens[0], "the", StringComparison.Ordinal))
+        {
+            string rawWithoutTheRoman = BuildAcronymString(tokenized.RawTokens[1..], skipStopWords: false, preserveRomanNumerals: true);
+            if (!primary.Contains(rawWithoutTheRoman))
+            {
+                AddIfValid(exactOnly, rawWithoutTheRoman, 3);
+            }
+
+            if (tokenized.RawPrimarySegmentTokens.Length >= 3 && string.Equals(tokenized.RawPrimarySegmentTokens[0], "the", StringComparison.Ordinal))
+            {
+                string rawPrimaryWithoutTheRoman = BuildAcronymString(tokenized.RawPrimarySegmentTokens[1..], skipStopWords: false, preserveRomanNumerals: true);
+                if (!primary.Contains(rawPrimaryWithoutTheRoman))
+                {
+                    AddIfValid(exactOnly, rawPrimaryWithoutTheRoman, 3);
+                }
+            }
         }
 
         // CamelCase-expanded acronym (e.g., "BioShock Infinite" -> "bsi", "RimWorld" -> "rw").
@@ -2416,10 +2524,10 @@ public static partial class TrainerQueryMatcher
             AddIfValid(secondary, BuildAcronymString(compoundExpanded, skipStopWords: false), 3);
         }
 
-        return (primary, secondary);
+        return (primary, secondary, exactOnly);
     }
 
-    private static string BuildAcronymString(IReadOnlyList<string> tokens, bool skipStopWords)
+    private static string BuildAcronymString(IReadOnlyList<string> tokens, bool skipStopWords, bool preserveRomanNumerals = false)
     {
         if (tokens.Count == 0)
         {
@@ -2428,9 +2536,11 @@ public static partial class TrainerQueryMatcher
 
         var sb = new StringBuilder(tokens.Count + 4);
         int letterWords = 0;
+        bool hasNumeralToken = false;
 
-        foreach (string token in tokens)
+        for (int i = 0; i < tokens.Count; i++)
         {
+            string token = tokens[i];
             if (token.Length == 0)
             {
                 continue;
@@ -2439,6 +2549,12 @@ public static partial class TrainerQueryMatcher
             if (IsAllDigits(token))
             {
                 sb.Append(token);
+                hasNumeralToken = true;
+            }
+            else if (preserveRomanNumerals && IsRomanSequelToken(token, i, i > 0 ? tokens[i - 1] : null))
+            {
+                sb.Append(token);
+                hasNumeralToken = true;
             }
             else if (IsAsciiLetter(token[0]))
             {
@@ -2452,13 +2568,29 @@ public static partial class TrainerQueryMatcher
             }
         }
 
-        // Require at least 2 letter words, or 1 letter word plus digits (e.g., "p3", "cp2077").
-        if (letterWords == 0 || (letterWords == 1 && sb.Length == 1))
+        // Require at least 2 letter words, or 1 letter word plus a numeral token (e.g., "p3", "cp2077").
+        if (letterWords == 0 || (letterWords == 1 && !hasNumeralToken))
         {
             return string.Empty;
         }
 
         return sb.ToString();
+    }
+
+    private static bool IsRomanSequelToken(string lowerTok, int tokenIndex, string? prevLowerToken)
+    {
+        if (!RomanToArabicMap.ContainsKey(lowerTok))
+        {
+            return false;
+        }
+
+        if (lowerTok.Length >= 2)
+        {
+            return true;
+        }
+
+        return tokenIndex > 0
+            && (lowerTok != "i" || prevLowerToken is null || !PronounTriggerWordsBeforeI.Contains(prevLowerToken));
     }
 
     private static string ExtractLeadingAlphaHeadBeforeDigit(IReadOnlyList<string> tokens)
@@ -2556,6 +2688,7 @@ public static partial class TrainerQueryMatcher
 
             if (IsCjkIdeograph(token[0]))
             {
+                bool startsNewToken = true;
                 foreach (char ch in token)
                 {
                     IReadOnlyList<string> readings = GetPinyinReadings(ch);
@@ -2566,19 +2699,21 @@ public static partial class TrainerQueryMatcher
                         units.Add(new SearchUnit(
                             IsCjk: true,
                             IsDigit: false,
+                            StartsNewToken: startsNewToken,
                             Text: ch.ToString(),
                             Readings: readingArray,
                             FuzzyReadings: GetFuzzyReadingsForAll(readingArray)));
+                        startsNewToken = false;
                     }
                 }
             }
             else if (IsAllDigits(token))
             {
-                units.Add(new SearchUnit(false, true, token, [], []));
+                units.Add(new SearchUnit(false, true, true, token, [], []));
             }
             else
             {
-                units.Add(new SearchUnit(false, false, token, [], []));
+                units.Add(new SearchUnit(false, false, true, token, [], []));
             }
         }
 

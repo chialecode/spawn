@@ -5872,6 +5872,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             if (!liveGameIds.Contains(cachedId))
             {
                 _trainerSidebarSearchIndexCache.Remove(cachedId);
+            }
+        }
+
+        foreach (string cachedId in _trainerSidebarTitleMapCache.Keys.ToList())
+        {
+            if (!liveGameIds.Contains(cachedId))
+            {
                 _trainerSidebarTitleMapCache.Remove(cachedId);
             }
         }

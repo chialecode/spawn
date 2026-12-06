@@ -71,6 +71,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private readonly ISaveTimeMachineService? _saveService;
     private readonly ICloudSaveSyncService? _cloudSyncService;
     private readonly ILudusaviRuleResolver? _ruleResolver;
+    private readonly IUserDataBackupService _userDataBackupService;
     private readonly Action<string> _openExternalUrl;
     private readonly Func<SpawnUiThemeKind> _detectSystemTheme;
     private readonly Action<bool> _applyAutoStart;
@@ -90,6 +91,39 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public event Action<bool>? GlobalSpoilerPreferenceChanged;
     public event Action? TrainerSafetySettingsChanged;
     public event Action? SteamSettingsChanged;
+
+    public Func<string, string?>? SaveBackupArchiveFilePickerHandler { get; set; }
+    public Func<string?>? OpenBackupArchiveFilePickerHandler { get; set; }
+    public Func<ShellConfirmPrompt, bool>? ConfirmPromptHandler { get; set; }
+    public Action<UserDataImportResult>? ImportCompletedNoticeHandler { get; set; }
+
+    public IUserDataBackupService UserDataBackupService => _userDataBackupService;
+
+    // User Data Backup & Migration (SettingsCategory.GeneralAndLibrary)
+    [ObservableProperty]
+    private bool _backupIncludePreTrainerSnapshots = true;
+
+    [ObservableProperty]
+    private bool _backupRegenerateMachineIdOnImport = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNotUserDataBackupBusy))]
+    private bool _isUserDataBackupBusy;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUserDataBackupStatus))]
+    private string _userDataBackupStatusText = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUserDataBackupTechnicalDetails))]
+    private string _userDataBackupTechnicalDetailsText = string.Empty;
+
+    [ObservableProperty]
+    private bool _userDataBackupStatusIsError;
+
+    public bool IsNotUserDataBackupBusy => !IsUserDataBackupBusy;
+    public bool HasUserDataBackupStatus => !string.IsNullOrWhiteSpace(UserDataBackupStatusText);
+    public bool HasUserDataBackupTechnicalDetails => !string.IsNullOrWhiteSpace(UserDataBackupTechnicalDetailsText);
 
     [ObservableProperty]
     private SettingsCategory _selectedCategory = SettingsCategory.GeneralAndLibrary;
@@ -571,7 +605,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         Func<SpawnUiThemeKind>? detectSystemTheme = null,
         Action<bool>? applyAutoStart = null,
         int volumeDebounceMs = 250,
-        ISteamClientLocator? steamClientLocator = null)
+        ISteamClientLocator? steamClientLocator = null,
+        IUserDataBackupService? userDataBackupService = null)
     {
         _paths = paths;
         _buildSnapshot = SpawnBuildInfo.GetSnapshot(paths.Identity);
@@ -587,6 +622,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _saveService = saveService;
         _cloudSyncService = cloudSyncService;
         _ruleResolver = ruleResolver;
+        _userDataBackupService = userDataBackupService ?? new UserDataBackupService(paths, db);
         _openExternalUrl = openExternalUrl ?? OpenExternalUriDefault;
         _detectSystemTheme = detectSystemTheme ?? DetectWindowsSystemTheme;
         _applyAutoStart = applyAutoStart ?? ApplyWindowsAutoStartRegistry;
@@ -2603,6 +2639,256 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                 ? $"已检测到 Steam 客户端（{SteamDetectionStatusBadgeText} · {SteamRunningStatusText}，发现 {SteamAccounts.Count} 个本地账号）"
                 : (result.WarningMessage ?? "未检测到本机 Steam 客户端，可点击「浏览指定…」手动选择目录或 steam.exe");
             EmitStatusFeedback(msg, isError: !result.IsDetected);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // User Data Backup & Migration (Export / Inspect / Import)
+    // -------------------------------------------------------------------------
+
+    public static string BuildDefaultBackupFileName(DateTimeOffset localNow) =>
+        string.Create(CultureInfo.InvariantCulture, $"spawn-backup-{localNow:yyyyMMdd-HHmm}.zip");
+
+    public static ShellConfirmPrompt BuildImportConfirmationPrompt(
+        UserDataBackupInspectionResult inspection,
+        bool regenerateMachineId)
+    {
+        ArgumentNullException.ThrowIfNull(inspection);
+
+        string createdDisplay = inspection.CreatedAtUtc.HasValue
+            ? inspection.CreatedAtUtc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+            : "未知时间";
+
+        var lines = new List<string>
+        {
+            $"备份时间：{createdDisplay}",
+            $"包含内容：{inspection.GameCount} 款游戏 · {inspection.AchievementUnlockCount} 条成就记录 · {inspection.SaveSnapshotCount} 份存档备份（约 {UiFormatters.FormatByteSize(inspection.ArchiveSizeBytes)}）",
+        };
+
+        var extras = new List<string>();
+        if (inspection.HasCustomToastSound)
+        {
+            extras.Add("自定义提示音效");
+        }
+
+        if (inspection.HasPreTrainerSnapshots)
+        {
+            extras.Add("修改器启动前自动备份");
+        }
+
+        if (extras.Count > 0)
+        {
+            lines.Add($"附加项：{string.Join("、", extras)}");
+        }
+
+        lines.Add(string.Empty);
+        lines.Add("• 导入前会自动备份当前本机数据，如中途出错将自动恢复原数据。");
+        lines.Add("• 备份包不包含 API 密钥与云同步密码；本机已保存的密钥会完整保留，换机恢复后请在设置中重新填写。");
+        lines.Add(regenerateMachineId
+            ? "• 导入后将生成新的设备标识，避免与旧电脑的云端进度互相覆盖。"
+            : "• 导入后将保留备份包内的原设备标识。");
+        lines.Add("• 导入完成后请重启 SPAWN，使全部界面与记录完整生效。");
+
+        return new ShellConfirmPrompt(
+            Title: "确认导入数据备份包？",
+            Message: string.Join(Environment.NewLine, lines),
+            ConfirmLabel: "开始导入",
+            CancelLabel: "取消",
+            IsDanger: true);
+    }
+
+    [RelayCommand]
+    public async Task ExportUserDataBackupAsync()
+    {
+        if (IsUserDataBackupBusy)
+        {
+            return;
+        }
+
+        string suggestedName = BuildDefaultBackupFileName(DateTimeOffset.Now);
+        string? destinationPath = SaveBackupArchiveFilePickerHandler?.Invoke(suggestedName);
+        if (string.IsNullOrWhiteSpace(destinationPath))
+        {
+            return;
+        }
+
+        _ = await ExportUserDataBackupToPathAsync(destinationPath).ConfigureAwait(true);
+    }
+
+    public async Task<UserDataExportResult> ExportUserDataBackupToPathAsync(
+        string destinationZipPath,
+        CancellationToken cancellationToken = default)
+    {
+        IsUserDataBackupBusy = true;
+        UserDataBackupStatusIsError = false;
+        UserDataBackupStatusText = "正在导出备份包…";
+        UserDataBackupTechnicalDetailsText = string.Empty;
+
+        try
+        {
+            var options = new UserDataExportOptions
+            {
+                IncludePreTrainerSnapshots = BackupIncludePreTrainerSnapshots,
+            };
+
+            UserDataExportResult result = await _userDataBackupService
+                .ExportBackupAsync(destinationZipPath, options, cancellationToken)
+                .ConfigureAwait(true);
+
+            UserDataBackupStatusIsError = !result.Succeeded;
+            UserDataBackupStatusText = result.Succeeded
+                ? $"已导出备份包（{UiFormatters.FormatByteSize(result.ArchiveSizeBytes)}），已跳过本机密钥与可重新下载的缓存。"
+                : result.Message;
+            UserDataBackupTechnicalDetailsText = result.TechnicalDetails ?? string.Empty;
+
+            EmitStatusFeedback(UserDataBackupStatusText, isError: !result.Succeeded);
+            return result;
+        }
+        catch (OperationCanceledException)
+        {
+            UserDataBackupStatusIsError = false;
+            UserDataBackupStatusText = "已取消导出备份包。";
+            return new UserDataExportResult
+            {
+                Succeeded = false,
+                Message = UserDataBackupStatusText,
+            };
+        }
+        catch (Exception ex)
+        {
+            UserDataBackupStatusIsError = true;
+            UserDataBackupStatusText = "导出备份包失败，请重试。";
+            UserDataBackupTechnicalDetailsText = $"{ex.GetType().Name}: {ex.Message}";
+            EmitStatusFeedback(UserDataBackupStatusText, isError: true);
+            return new UserDataExportResult
+            {
+                Succeeded = false,
+                Message = UserDataBackupStatusText,
+                TechnicalDetails = UserDataBackupTechnicalDetailsText,
+            };
+        }
+        finally
+        {
+            IsUserDataBackupBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task ImportUserDataBackupAsync()
+    {
+        if (IsUserDataBackupBusy)
+        {
+            return;
+        }
+
+        string? sourcePath = OpenBackupArchiveFilePickerHandler?.Invoke();
+        if (string.IsNullOrWhiteSpace(sourcePath))
+        {
+            return;
+        }
+
+        IsUserDataBackupBusy = true;
+        UserDataBackupStatusIsError = false;
+        UserDataBackupStatusText = "正在校验备份包…";
+        UserDataBackupTechnicalDetailsText = string.Empty;
+
+        UserDataBackupInspectionResult inspection;
+        try
+        {
+            inspection = await _userDataBackupService.InspectBackupAsync(sourcePath).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            IsUserDataBackupBusy = false;
+            UserDataBackupStatusIsError = true;
+            UserDataBackupStatusText = "检查备份包时出错，请确认文件完整。";
+            UserDataBackupTechnicalDetailsText = $"{ex.GetType().Name}: {ex.Message}";
+            EmitStatusFeedback(UserDataBackupStatusText, isError: true);
+            return;
+        }
+
+        if (!inspection.IsValid || !inspection.IsSchemaCompatible)
+        {
+            IsUserDataBackupBusy = false;
+            UserDataBackupStatusIsError = true;
+            UserDataBackupStatusText = inspection.Message;
+            UserDataBackupTechnicalDetailsText = inspection.TechnicalDetails ?? string.Empty;
+            EmitStatusFeedback(inspection.Message, isError: true);
+            return;
+        }
+
+        IsUserDataBackupBusy = false;
+        ShellConfirmPrompt confirmPrompt = BuildImportConfirmationPrompt(inspection, BackupRegenerateMachineIdOnImport);
+        bool confirmed = ConfirmPromptHandler?.Invoke(confirmPrompt) ?? true;
+        if (!confirmed)
+        {
+            UserDataBackupStatusIsError = false;
+            UserDataBackupStatusText = string.Empty;
+            UserDataBackupTechnicalDetailsText = string.Empty;
+            return;
+        }
+
+        UserDataImportResult result = await ImportUserDataBackupFromPathAsync(sourcePath).ConfigureAwait(true);
+        if (result.Succeeded)
+        {
+            ImportCompletedNoticeHandler?.Invoke(result);
+        }
+    }
+
+    public async Task<UserDataImportResult> ImportUserDataBackupFromPathAsync(
+        string sourceZipPath,
+        CancellationToken cancellationToken = default)
+    {
+        IsUserDataBackupBusy = true;
+        UserDataBackupStatusIsError = false;
+        UserDataBackupStatusText = "正在备份原数据并导入备份包…";
+        UserDataBackupTechnicalDetailsText = string.Empty;
+
+        try
+        {
+            var options = new UserDataImportOptions
+            {
+                RegenerateMachineId = BackupRegenerateMachineIdOnImport,
+                ImportPreTrainerSnapshots = true,
+            };
+
+            UserDataImportResult result = await _userDataBackupService
+                .ImportBackupAsync(sourceZipPath, options, cancellationToken)
+                .ConfigureAwait(true);
+
+            UserDataBackupStatusIsError = !result.Succeeded;
+            UserDataBackupStatusText = result.Message;
+            UserDataBackupTechnicalDetailsText = result.TechnicalDetails ?? string.Empty;
+
+            EmitStatusFeedback(UserDataBackupStatusText, isError: !result.Succeeded);
+            return result;
+        }
+        catch (OperationCanceledException)
+        {
+            UserDataBackupStatusIsError = false;
+            UserDataBackupStatusText = "已取消导入备份包。";
+            return new UserDataImportResult
+            {
+                Succeeded = false,
+                Message = UserDataBackupStatusText,
+            };
+        }
+        catch (Exception ex)
+        {
+            UserDataBackupStatusIsError = true;
+            UserDataBackupStatusText = "导入备份包失败，未对本机数据做任何修改。";
+            UserDataBackupTechnicalDetailsText = $"{ex.GetType().Name}: {ex.Message}";
+            EmitStatusFeedback(UserDataBackupStatusText, isError: true);
+            return new UserDataImportResult
+            {
+                Succeeded = false,
+                Message = UserDataBackupStatusText,
+                TechnicalDetails = UserDataBackupTechnicalDetailsText,
+            };
+        }
+        finally
+        {
+            IsUserDataBackupBusy = false;
         }
     }
 

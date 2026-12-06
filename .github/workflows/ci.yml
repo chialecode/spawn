@@ -3,7 +3,9 @@ name: CI
 # The only required check of the `main-protection` ruleset. Keep the job name
 # `repository-quality` in exact sync with .github/rulesets/main.json
 # (`required_status_checks`: context = "repository-quality", integration_id = 15368).
-# No path filters: documentation-only PRs must produce this check too.
+# No workflow-level path filters: documentation-only PRs must produce this check too
+# (handled via an in-job `scope` fast path that skips .NET/NSIS steps while keeping
+# DCO, check_docs.py, and git diff --check mandatory).
 on:
   pull_request:
     branches: [main]
@@ -29,6 +31,7 @@ jobs:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
       DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
       PYTHONIOENCODING: utf-8
     # pwsh only reports the last command of a multi-line step; bash runs with -eo pipefail.
     defaults:
@@ -78,42 +81,121 @@ jobs:
           print(f"DCO Signed-off-by verified for {len(revs)} commit(s).")
           PY
 
+      - name: Detect PR change scope (docs-only fast path)
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python - <<'PY'
+          import os
+          import subprocess
+
+          def is_docs_only_path(path: str) -> bool:
+              rel = path.strip().replace("\\", "/")
+              while rel.startswith("./"):
+                  rel = rel[2:]
+              if not rel:
+                  return False
+              if rel.endswith(".md"):
+                  return True
+              if rel.startswith(".github/ISSUE_TEMPLATE/"):
+                  return True
+              if rel == "docs/governance/document-registry.json":
+                  return True
+              if rel.startswith("docs/delivery/") and rel.endswith(".json"):
+                  return True
+              return False
+
+          event = os.environ.get("EVENT_NAME", "")
+          base = os.environ.get("BASE_SHA", "")
+          head = os.environ.get("HEAD_SHA", "")
+          docs_only = False
+          reason = f"event={event}"
+
+          if event == "pull_request" and base and head:
+              try:
+                  raw = subprocess.check_output(
+                      ["git", "diff", "--name-only", f"{base}...{head}"],
+                      encoding="utf-8",
+                  )
+                  changed = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+                  if changed and all(is_docs_only_path(p) for p in changed):
+                      docs_only = True
+                      reason = f"docs-only PR ({len(changed)} file(s))"
+                  else:
+                      reason = f"non-docs change detected ({len(changed)} file(s))"
+              except Exception as exc:
+                  docs_only = False
+                  reason = f"fail-open on git diff error: {exc}"
+
+          value = "true" if docs_only else "false"
+          print(f"scope: docs_only={value} ({reason})")
+          gh_out = os.environ.get("GITHUB_OUTPUT", "")
+          if gh_out:
+              with open(gh_out, "a", encoding="utf-8", newline="\n") as fh:
+                  fh.write(f"docs_only={value}\n")
+          PY
+
       - name: Verify documentation governance and whitespace hygiene
         run: |
           python -B scripts/check_docs.py
           git diff --check
 
       - name: Set up .NET SDK
+        if: steps.scope.outputs.docs_only != 'true'
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
+      - name: Cache NuGet packages
+        if: steps.scope.outputs.docs_only != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('Directory.Packages.props', '**/*.csproj', 'global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
       # After setup-dotnet: the signing round-trip test runs scripts/sign_update.cs on the pinned SDK.
       - name: Release tooling unit tests (offline)
+        if: steps.scope.outputs.docs_only != 'true'
         run: python -B scripts/test_release.py
 
       - name: Packaging tooling unit tests (offline)
+        if: steps.scope.outputs.docs_only != 'true'
         run: python -B scripts/test_package.py
 
       - name: Restore NuGet dependencies
+        if: steps.scope.outputs.docs_only != 'true'
         run: dotnet restore Spawn.sln
 
       - name: Build solution (Release)
+        if: steps.scope.outputs.docs_only != 'true'
         run: dotnet build Spawn.sln -c Release --no-restore -nologo
 
       - name: Run Architecture IAT & Core test suites (headless, temp-isolated)
-        run: dotnet test Spawn.sln -c Release --no-build -nologo --verbosity normal
+        if: steps.scope.outputs.docs_only != 'true'
+        env:
+          SPAWN_TEST_HEADLESS: "1"
+          SPAWN_HEADLESS_TEST: "1"
+          SPAWN_MUTE_AUDIO: "1"
+        run: dotnet test Spawn.sln -c Release --no-build --filter "Category!=Installer" -nologo --verbosity minimal --results-directory "${RUNNER_TEMP}/test-results" --blame-hang-timeout 60s --blame-hang-dump-type none
 
       # Kept after `dotnet test` so CI never runs the installer inside unit tests;
       # compiles installer/spawn.nsi with -WX across all identities and shortcut modes.
       - name: Cache pinned NSIS 3.13
+        if: steps.scope.outputs.docs_only != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools/nsis-3.13
           key: ${{ runner.os }}-nsis-3.13-ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8
 
       - name: Fetch pinned NSIS 3.13
+        if: steps.scope.outputs.docs_only != 'true'
         run: python -B scripts/package.py --fetch-nsis
 
       - name: Compile-check installer/spawn.nsi (all identities, -WX, no install)
+        if: steps.scope.outputs.docs_only != 'true'
         run: python -B scripts/package.py --check-nsis

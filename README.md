@@ -67,7 +67,7 @@ spawn/
 ├── docs/                            # 治理、需求、ADR、系统设计、五大模块规格、交付追踪与前期调研归档
 └── scripts/
     ├── check_docs.py                # 零依赖 Python 3.12+ 文档注册表、链接锚点与路径卫生门禁
-    ├── quick_gate.py                # 低优先级后台静默一键门禁 (check_docs + Release 编译 + 4 工程测试 + diff --check)
+    ├── quick_gate.py                # 低优先级后台静默分级门禁 (默认自动按变更路径提档；支持 --fast / --inner / --full)
     ├── generate_icons.py            # 零依赖 SDF 超采样正式版与 DEV 角标图标生成器
     └── package.py                   # NSIS 原子打包 (固定版本与 SHA-256，含 Workers\Trainer\ 隔离) 与 SPAWN Dev 自动静默安装器
 ```
@@ -81,7 +81,7 @@ spawn/
 3. **五大模块规格**：[模块总览](docs/modules/README.md) · [Spawn 启动管线](docs/modules/spawn-launcher.md) · [Nexus Mod 与工具箱](docs/modules/nexus-mods-and-utilities.md) · [Progress 存档与修改器](docs/modules/progress-saves-and-trainer.md) · [Achievement 成就与 Overlay](docs/modules/achievement-and-overlay.md) · [Workflow 代肝与蓝图](docs/modules/workflow-and-blueprint.md)
 4. **选型与交付**：[技术选型与环境清单](docs/engineering/technology-selection.md) · [M1~M6 交付路线图](docs/engineering/delivery-plan.md) · [需求追踪矩阵](docs/delivery/traceability.json)
 
-日常开发与提交前在仓库根目录运行一键静默门禁（需 `.NET 11 SDK` 与 `Python 3.12+`）：
+日常开发与提交前在仓库根目录运行一键静默门禁（需 `.NET 11 SDK` 与 `Python 3.12+`；加 `--full` 可运行含 `Category=Installer` 的全量门禁）：
 
 ```powershell
 python -B scripts/quick_gate.py

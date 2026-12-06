@@ -1,8 +1,9 @@
 #!/bin/sh
 # Local pre-push gate. Enable once per clone: git config --local core.hooksPath .githooks
-# Runs the quick gate (docs, Release build, full tests, whitespace) before every push.
-# Skip once with `git push --no-verify` and say why in the PR; a hook never replaces
-# the remote `main-protection` ruleset and its required `repository-quality` check.
+# Runs the smart Tier 1 quick gate (auto-escalating packaging/release tests when those paths change).
+# Use `python -B scripts/quick_gate.py --full` for the full Stage Gate, or skip once with
+# `git push --no-verify` and say why in the PR; a hook never replaces the remote
+# `main-protection` ruleset and its required `repository-quality` check.
 set -eu
 root=$(git rev-parse --show-toplevel)
 # Pick an interpreter that really runs (the Windows Store "python" alias exists but fails).

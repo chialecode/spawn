@@ -26,107 +26,14 @@ public sealed class WpfStaHeadlessCollection
 }
 
 /// <summary>
-/// Verifies unified UI/monospace font stacks (including CJK monospace fallbacks), tabular numerals,
-/// About-page canonical <c>DEV</c> badge colors, source-build PE <c>ApplicationIcon</c> embedding,
-/// <c>scripts/generate_icons.py --check</c>, DPI-aware tray <c>HICON</c> loading, and Win11 DWM frame theme sync.
+/// Verifies source-build PE <c>ApplicationIcon</c> embedding, <c>scripts/generate_icons.py --check</c>,
+/// and DPI-aware tray <c>HICON</c> loading (non-WPF checks run in parallel outside
+/// <see cref="WpfStaHeadlessCollection"/>).
 /// </summary>
-[Collection(WpfStaHeadlessCollection.Name)]
 public sealed partial class IconFontAndShellStyleGateTests
 {
-    private const string CanonicalUiFontStack =
-        "Inter, Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI, Microsoft YaHei";
-
-    private const string CanonicalMonoFontStack =
-        "JetBrains Mono, Cascadia Mono, Consolas, Microsoft YaHei UI, Microsoft YaHei";
-
-    private const int WsExToolWindow = 0x00000080;
-    private const int WsExNoActivate = 0x08000000;
     private const uint RtIconTypeId = 3;
     private const uint RtGroupIconTypeId = 14;
-
-    [Fact]
-    public void TypographyAndBadgeXamlGate_EnforcesUiAndMonoFontStacksTabularNumeralsSemiBoldVersionAndCanonicalDevPill()
-    {
-        string repoRoot = LocateRepositoryRoot();
-        XNamespace xamlNs = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
-        XNamespace xNs = "http://schemas.microsoft.com/winfx/2006/xaml";
-
-        // 1. Controls.xaml font stacks
-        XDocument controlsDoc = XDocument.Load(Path.Combine(repoRoot, "src", "Spawn.Host", "Themes", "Controls.xaml"));
-        var fontFamilies = controlsDoc.Descendants(xamlNs + "FontFamily")
-            .ToDictionary(
-                el => (string?)el.Attribute(xNs + "Key") ?? string.Empty,
-                el => el.Value.Trim(),
-                StringComparer.Ordinal);
-
-        Assert.Equal(CanonicalUiFontStack, fontFamilies["SpawnUiFont"]);
-        Assert.Equal(CanonicalMonoFontStack, fontFamilies["SpawnMonoFont"]);
-
-        // 2. OverlayToastWindow.xaml explicit FontFamily, aligned mono stack, and Tabular numerals
-        XDocument overlayDoc = XDocument.Load(Path.Combine(repoRoot, "src", "Spawn.OverlayHost", "Views", "OverlayToastWindow.xaml"));
-        XElement overlayRoot = overlayDoc.Root!;
-        Assert.Equal(CanonicalUiFontStack, (string?)overlayRoot.Attribute("FontFamily"));
-        Assert.Equal("Tabular", (string?)overlayRoot.Attribute("Typography.NumeralAlignment"));
-
-        XElement xboxPercent = overlayDoc.Descendants(xamlNs + "TextBlock")
-            .Single(el => string.Equals((string?)el.Attribute(xNs + "Name"), "XboxPercentText", StringComparison.Ordinal));
-        Assert.Equal(CanonicalMonoFontStack, (string?)xboxPercent.Attribute("FontFamily"));
-
-        // 3. MainWindow.xaml Tabular numerals, SemiBold Update.CurrentVersionText, and canonical About DEV badge (#F3A115 / #202124)
-        XDocument mainDoc = XDocument.Load(Path.Combine(repoRoot, "src", "Spawn.Host", "Views", "MainWindow.xaml"));
-        XElement mainRoot = mainDoc.Root!;
-        Assert.Equal("Tabular", (string?)mainRoot.Attribute("Typography.NumeralAlignment"));
-
-        XElement updateVersionText = mainDoc.Descendants(xamlNs + "TextBlock")
-            .Single(el => string.Equals((string?)el.Attribute("Text"), "{Binding Update.CurrentVersionText}", StringComparison.Ordinal));
-        Assert.Equal("SemiBold", (string?)updateVersionText.Attribute("FontWeight"));
-
-        XElement aboutBadge = mainDoc.Descendants(xamlNs + "Border")
-            .Single(el => string.Equals((string?)el.Attribute(xNs + "Name"), "AboutBuildChannelBadge", StringComparison.Ordinal));
-        Assert.Equal("#F3A115", ((string?)aboutBadge.Attribute("Background"))?.ToUpperInvariant());
-
-        XElement aboutBadgeText = aboutBadge.Elements(xamlNs + "TextBlock").Single();
-        Assert.Equal("{Binding BuildChannelBadgeText}", (string?)aboutBadgeText.Attribute("Text"));
-        Assert.Equal("#202124", ((string?)aboutBadgeText.Attribute("Foreground"))?.ToUpperInvariant());
-
-        // 4. Headless STA runtime verification on OverlayToastWindow (never shown)
-        Exception? staException = null;
-        var staThread = new Thread(() =>
-        {
-            try
-            {
-                using var silentPlayer = new SynthesizedUnlockSoundPlayer(forceSilent: true);
-                var window = new OverlayToastWindow(silentPlayer);
-                try
-                {
-                    Assert.False(window.IsVisible);
-                    Assert.Equal(FontNumeralAlignment.Tabular, Typography.GetNumeralAlignment(window));
-                    Assert.Equal(CanonicalUiFontStack, window.FontFamily.Source);
-                }
-                finally
-                {
-                    window.Close();
-                }
-            }
-            catch (Exception ex)
-            {
-                staException = ex;
-            }
-            finally
-            {
-                Dispatcher.CurrentDispatcher.InvokeShutdown();
-            }
-        });
-
-        staThread.SetApartmentState(ApartmentState.STA);
-        staThread.IsBackground = true;
-        staThread.Start();
-        Assert.True(staThread.Join(TimeSpan.FromSeconds(60)), "STA font/numeral verification timed out.");
-        if (staException is not null)
-        {
-            ExceptionDispatchInfo.Capture(staException).Throw();
-        }
-    }
 
     [Theory]
     [InlineData("Spawn.Host")]
@@ -250,73 +157,6 @@ public sealed partial class IconFontAndShellStyleGateTests
         }
     }
 
-    [Fact]
-    public void DwmWindowFrameHelperAndMainWindowSync_MapsLightDarkAndAppliesImmersiveDarkModeOnHiddenToolHwnd()
-    {
-        Assert.Equal(20, DwmWindowFrameHelper.DwmwaUseImmersiveDarkMode);
-        Assert.Equal(0, DwmWindowFrameHelper.GetImmersiveDarkModeAttributeValue(SpawnUiThemeKind.Light));
-        Assert.Equal(1, DwmWindowFrameHelper.GetImmersiveDarkModeAttributeValue(SpawnUiThemeKind.Dark));
-        Assert.False(DwmWindowFrameHelper.TrySyncImmersiveDarkMode(nint.Zero, SpawnUiThemeKind.Dark));
-
-        string repoRoot = LocateRepositoryRoot();
-        string mainWindowCs = File.ReadAllText(
-            Path.Combine(repoRoot, "src", "Spawn.Host", "Views", "MainWindow.xaml.cs"),
-            Encoding.UTF8);
-        Assert.Contains("SourceInitialized += OnWindowSourceInitialized", mainWindowCs, StringComparison.Ordinal);
-        Assert.Contains("nameof(SettingsViewModel.SelectedUiTheme)", mainWindowCs, StringComparison.Ordinal);
-        Assert.Contains("DwmWindowFrameHelper.TrySyncImmersiveDarkMode", mainWindowCs, StringComparison.Ordinal);
-
-        var themeManager = new ThemeManagerService();
-        var observed = new List<SpawnUiThemeKind>();
-        themeManager.ThemeChanged += observed.Add;
-        themeManager.ApplyTheme(SpawnUiThemeKind.Dark);
-        themeManager.ApplyTheme(SpawnUiThemeKind.Light);
-        Assert.Equal([SpawnUiThemeKind.Dark, SpawnUiThemeKind.Light], observed);
-
-        Exception? staException = null;
-        var staThread = new Thread(() =>
-        {
-            try
-            {
-                var parameters = new HwndSourceParameters("SpawnDwmTestSink")
-                {
-                    Width = 0,
-                    Height = 0,
-                    PositionX = 0,
-                    PositionY = 0,
-                    WindowStyle = 0,
-                    ExtendedWindowStyle = WsExToolWindow | WsExNoActivate,
-                    ParentWindow = nint.Zero,
-                };
-
-                using var source = new HwndSource(parameters);
-                Assert.NotEqual(nint.Zero, source.Handle);
-                if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
-                {
-                    Assert.True(DwmWindowFrameHelper.TrySyncImmersiveDarkMode(source.Handle, SpawnUiThemeKind.Dark));
-                    Assert.True(DwmWindowFrameHelper.TrySyncImmersiveDarkMode(source.Handle, SpawnUiThemeKind.Light));
-                }
-            }
-            catch (Exception ex)
-            {
-                staException = ex;
-            }
-            finally
-            {
-                Dispatcher.CurrentDispatcher.InvokeShutdown();
-            }
-        });
-
-        staThread.SetApartmentState(ApartmentState.STA);
-        staThread.IsBackground = true;
-        staThread.Start();
-        Assert.True(staThread.Join(TimeSpan.FromSeconds(60)), "STA hidden HwndSource DWM test timed out.");
-        if (staException is not null)
-        {
-            ExceptionDispatchInfo.Capture(staException).Throw();
-        }
-    }
-
     private static void AssertHIconDimensions(nint hIcon, int expectedWidth, int expectedHeight)
     {
         Assert.True(GetIconInfo(hIcon, out NativeIconInfo info));
@@ -388,6 +228,8 @@ public sealed partial class IconFontAndShellStyleGateTests
             ? ["Release", "Debug"]
             : ["Debug", "Release"];
 
+        string? activeTfm = Path.GetFileName(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+
         foreach (string cfg in preferredConfigs)
         {
             string binConfigDir = Path.Combine(repoRoot, "src", projectName, "bin", cfg);
@@ -396,7 +238,11 @@ public sealed partial class IconFontAndShellStyleGateTests
                 continue;
             }
 
-            foreach (string tfmDir in Directory.GetDirectories(binConfigDir))
+            IEnumerable<string> tfmDirs = Directory.GetDirectories(binConfigDir)
+                .OrderByDescending(d => string.Equals(Path.GetFileName(d), activeTfm, StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(static d => d, StringComparer.OrdinalIgnoreCase);
+
+            foreach (string tfmDir in tfmDirs)
             {
                 string exe = Path.Combine(tfmDir, $"{projectName}.exe");
                 if (File.Exists(exe))
@@ -409,7 +255,7 @@ public sealed partial class IconFontAndShellStyleGateTests
         throw new FileNotFoundException($"Compiled executable for {projectName} was not found.");
     }
 
-    private static string LocateRepositoryRoot()
+    internal static string LocateRepositoryRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null)
@@ -458,4 +304,172 @@ public sealed partial class IconFontAndShellStyleGateTests
     [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DeleteObject(nint ho);
+}
+
+/// <summary>
+/// WPF STA typography/overlay window and Win11 DWM hidden-HwndSource tests, kept inside
+/// <see cref="WpfStaHeadlessCollection"/> so WPF dispatcher state stays isolated.
+/// </summary>
+[Collection(WpfStaHeadlessCollection.Name)]
+public sealed class ShellTypographyAndDwmStaGateTests
+{
+    private const string CanonicalUiFontStack =
+        "Inter, Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI, Microsoft YaHei";
+
+    private const string CanonicalMonoFontStack =
+        "JetBrains Mono, Cascadia Mono, Consolas, Microsoft YaHei UI, Microsoft YaHei";
+
+    private const int WsExToolWindow = 0x00000080;
+    private const int WsExNoActivate = 0x08000000;
+
+    [Fact]
+    public void TypographyAndBadgeXamlGate_EnforcesUiAndMonoFontStacksTabularNumeralsSemiBoldVersionAndCanonicalDevPill()
+    {
+        string repoRoot = IconFontAndShellStyleGateTests.LocateRepositoryRoot();
+        XNamespace xamlNs = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        XNamespace xNs = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+        // 1. Controls.xaml font stacks
+        XDocument controlsDoc = XDocument.Load(Path.Combine(repoRoot, "src", "Spawn.Host", "Themes", "Controls.xaml"));
+        var fontFamilies = controlsDoc.Descendants(xamlNs + "FontFamily")
+            .ToDictionary(
+                el => (string?)el.Attribute(xNs + "Key") ?? string.Empty,
+                el => el.Value.Trim(),
+                StringComparer.Ordinal);
+
+        Assert.Equal(CanonicalUiFontStack, fontFamilies["SpawnUiFont"]);
+        Assert.Equal(CanonicalMonoFontStack, fontFamilies["SpawnMonoFont"]);
+
+        // 2. OverlayToastWindow.xaml explicit FontFamily, aligned mono stack, and Tabular numerals
+        XDocument overlayDoc = XDocument.Load(Path.Combine(repoRoot, "src", "Spawn.OverlayHost", "Views", "OverlayToastWindow.xaml"));
+        XElement overlayRoot = overlayDoc.Root!;
+        Assert.Equal(CanonicalUiFontStack, (string?)overlayRoot.Attribute("FontFamily"));
+        Assert.Equal("Tabular", (string?)overlayRoot.Attribute("Typography.NumeralAlignment"));
+
+        XElement xboxPercent = overlayDoc.Descendants(xamlNs + "TextBlock")
+            .Single(el => string.Equals((string?)el.Attribute(xNs + "Name"), "XboxPercentText", StringComparison.Ordinal));
+        Assert.Equal(CanonicalMonoFontStack, (string?)xboxPercent.Attribute("FontFamily"));
+
+        // 3. MainWindow.xaml Tabular numerals, SemiBold Update.CurrentVersionText, and canonical About DEV badge (#F3A115 / #202124)
+        XDocument mainDoc = XDocument.Load(Path.Combine(repoRoot, "src", "Spawn.Host", "Views", "MainWindow.xaml"));
+        XElement mainRoot = mainDoc.Root!;
+        Assert.Equal("Tabular", (string?)mainRoot.Attribute("Typography.NumeralAlignment"));
+
+        XElement updateVersionText = mainDoc.Descendants(xamlNs + "TextBlock")
+            .Single(el => string.Equals((string?)el.Attribute("Text"), "{Binding Update.CurrentVersionText}", StringComparison.Ordinal));
+        Assert.Equal("SemiBold", (string?)updateVersionText.Attribute("FontWeight"));
+
+        XElement aboutBadge = mainDoc.Descendants(xamlNs + "Border")
+            .Single(el => string.Equals((string?)el.Attribute(xNs + "Name"), "AboutBuildChannelBadge", StringComparison.Ordinal));
+        Assert.Equal("#F3A115", ((string?)aboutBadge.Attribute("Background"))?.ToUpperInvariant());
+
+        XElement aboutBadgeText = aboutBadge.Elements(xamlNs + "TextBlock").Single();
+        Assert.Equal("{Binding BuildChannelBadgeText}", (string?)aboutBadgeText.Attribute("Text"));
+        Assert.Equal("#202124", ((string?)aboutBadgeText.Attribute("Foreground"))?.ToUpperInvariant());
+
+        // 4. Headless STA runtime verification on OverlayToastWindow (never shown)
+        Exception? staException = null;
+        var staThread = new Thread(() =>
+        {
+            try
+            {
+                using var silentPlayer = new SynthesizedUnlockSoundPlayer(forceSilent: true);
+                var window = new OverlayToastWindow(silentPlayer);
+                try
+                {
+                    Assert.False(window.IsVisible);
+                    Assert.Equal(FontNumeralAlignment.Tabular, Typography.GetNumeralAlignment(window));
+                    Assert.Equal(CanonicalUiFontStack, window.FontFamily.Source);
+                }
+                finally
+                {
+                    window.Close();
+                }
+            }
+            catch (Exception ex)
+            {
+                staException = ex;
+            }
+            finally
+            {
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            }
+        });
+
+        staThread.SetApartmentState(ApartmentState.STA);
+        staThread.IsBackground = true;
+        staThread.Start();
+        Assert.True(staThread.Join(TimeSpan.FromSeconds(60)), "STA font/numeral verification timed out.");
+        if (staException is not null)
+        {
+            ExceptionDispatchInfo.Capture(staException).Throw();
+        }
+    }
+
+    [Fact]
+    public void DwmWindowFrameHelperAndMainWindowSync_MapsLightDarkAndAppliesImmersiveDarkModeOnHiddenToolHwnd()
+    {
+        Assert.Equal(20, DwmWindowFrameHelper.DwmwaUseImmersiveDarkMode);
+        Assert.Equal(0, DwmWindowFrameHelper.GetImmersiveDarkModeAttributeValue(SpawnUiThemeKind.Light));
+        Assert.Equal(1, DwmWindowFrameHelper.GetImmersiveDarkModeAttributeValue(SpawnUiThemeKind.Dark));
+        Assert.False(DwmWindowFrameHelper.TrySyncImmersiveDarkMode(nint.Zero, SpawnUiThemeKind.Dark));
+
+        string repoRoot = IconFontAndShellStyleGateTests.LocateRepositoryRoot();
+        string mainWindowCs = File.ReadAllText(
+            Path.Combine(repoRoot, "src", "Spawn.Host", "Views", "MainWindow.xaml.cs"),
+            Encoding.UTF8);
+        Assert.Contains("SourceInitialized += OnWindowSourceInitialized", mainWindowCs, StringComparison.Ordinal);
+        Assert.Contains("nameof(SettingsViewModel.SelectedUiTheme)", mainWindowCs, StringComparison.Ordinal);
+        Assert.Contains("DwmWindowFrameHelper.TrySyncImmersiveDarkMode", mainWindowCs, StringComparison.Ordinal);
+
+        var themeManager = new ThemeManagerService();
+        var observed = new List<SpawnUiThemeKind>();
+        themeManager.ThemeChanged += observed.Add;
+        themeManager.ApplyTheme(SpawnUiThemeKind.Dark);
+        themeManager.ApplyTheme(SpawnUiThemeKind.Light);
+        Assert.Equal([SpawnUiThemeKind.Dark, SpawnUiThemeKind.Light], observed);
+
+        Exception? staException = null;
+        var staThread = new Thread(() =>
+        {
+            try
+            {
+                var parameters = new HwndSourceParameters("SpawnDwmTestSink")
+                {
+                    Width = 0,
+                    Height = 0,
+                    PositionX = 0,
+                    PositionY = 0,
+                    WindowStyle = 0,
+                    ExtendedWindowStyle = WsExToolWindow | WsExNoActivate,
+                    ParentWindow = nint.Zero,
+                };
+
+                using var source = new HwndSource(parameters);
+                Assert.NotEqual(nint.Zero, source.Handle);
+                if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+                {
+                    Assert.True(DwmWindowFrameHelper.TrySyncImmersiveDarkMode(source.Handle, SpawnUiThemeKind.Dark));
+                    Assert.True(DwmWindowFrameHelper.TrySyncImmersiveDarkMode(source.Handle, SpawnUiThemeKind.Light));
+                }
+            }
+            catch (Exception ex)
+            {
+                staException = ex;
+            }
+            finally
+            {
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            }
+        });
+
+        staThread.SetApartmentState(ApartmentState.STA);
+        staThread.IsBackground = true;
+        staThread.Start();
+        Assert.True(staThread.Join(TimeSpan.FromSeconds(60)), "STA hidden HwndSource DWM test timed out.");
+        if (staException is not null)
+        {
+            ExceptionDispatchInfo.Capture(staException).Throw();
+        }
+    }
 }

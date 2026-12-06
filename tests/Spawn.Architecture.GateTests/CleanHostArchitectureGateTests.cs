@@ -649,6 +649,8 @@ public sealed class CleanHostArchitectureGateTests
             ? ["Release", "Debug"]
             : ["Debug", "Release"];
 
+        string? activeTfm = Path.GetFileName(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+
         foreach (string cfg in preferredConfigs)
         {
             string binConfigDir = Path.Combine(repoRoot, "src", projectName, "bin", cfg);
@@ -657,7 +659,11 @@ public sealed class CleanHostArchitectureGateTests
                 continue;
             }
 
-            foreach (string tfmDir in Directory.GetDirectories(binConfigDir))
+            IEnumerable<string> tfmDirs = Directory.GetDirectories(binConfigDir)
+                .OrderByDescending(d => string.Equals(Path.GetFileName(d), activeTfm, StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(static d => d, StringComparer.OrdinalIgnoreCase);
+
+            foreach (string tfmDir in tfmDirs)
             {
                 bool hasDll = File.Exists(Path.Combine(tfmDir, $"{projectName}.dll"));
                 bool hasExe = !requireNativeExe || File.Exists(Path.Combine(tfmDir, $"{projectName}.exe"));

@@ -18,7 +18,8 @@ namespace Spawn.Architecture.GateTests;
 /// <item>A circular hole enclosed by a closed outline (the settings gear) sits at the outline's centre.</item>
 /// </list>
 /// </summary>
-public sealed partial class IconGeometryGateTests
+public sealed partial class IconGeometryGateTests(IconGeometryGateTests.SharedStaDispatcherFixture sta)
+    : IClassFixture<IconGeometryGateTests.SharedStaDispatcherFixture>
 {
     // Tolerances for the 24-unit line-icon canvas; FindFaults scales them with the geometry's size so larger
     // canvases (the 1024-unit brand mark in BrandIconGeometry) are held to the same visual precision.
@@ -65,7 +66,7 @@ public sealed partial class IconGeometryGateTests
 
         var faults = new List<string>();
         int parsed = 0;
-        RunOnSta(() =>
+        sta.Invoke(() =>
         {
             foreach ((string location, string data) in markup)
             {
@@ -101,7 +102,7 @@ public sealed partial class IconGeometryGateTests
     public void FindFaults_FlagsKnownCrookedIcons(string data, string expectedFault)
     {
         List<string> faults = [];
-        RunOnSta(() => faults = FindFaults(Geometry.Parse(data)).ToList());
+        sta.Invoke(() => faults = FindFaults(Geometry.Parse(data)).ToList());
 
         Assert.Contains(faults, fault => fault.Contains(expectedFault, StringComparison.Ordinal));
     }
@@ -126,7 +127,7 @@ public sealed partial class IconGeometryGateTests
     public void FindFaults_AcceptsWellFormedIcons(string data)
     {
         List<string> faults = [];
-        RunOnSta(() => faults = FindFaults(Geometry.Parse(data)).ToList());
+        sta.Invoke(() => faults = FindFaults(Geometry.Parse(data)).ToList());
 
         Assert.Empty(faults);
     }
@@ -278,33 +279,65 @@ public sealed partial class IconGeometryGateTests
     [GeneratedRegex("\"((?:F[01] ?)?[Mm] ?-?[0-9.]+[, ]+-?[0-9.][^\"]*)\"")]
     private static partial Regex PathMarkupStringLiteral();
 
-    private static void RunOnSta(Action action)
+    public sealed class SharedStaDispatcherFixture : IDisposable
     {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                action();
-            }
-            catch (Exception ex)
-            {
-                failure = ex;
-            }
-            finally
-            {
-                Dispatcher.CurrentDispatcher.InvokeShutdown();
-            }
-        });
+        private readonly Thread _thread;
+        private readonly Dispatcher _dispatcher;
 
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.IsBackground = true;
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(60)), "Icon geometry STA check timed out.");
-
-        if (failure is not null)
+        public SharedStaDispatcherFixture()
         {
-            ExceptionDispatchInfo.Capture(failure).Throw();
+            using var ready = new ManualResetEventSlim(false);
+            Dispatcher? created = null;
+            _thread = new Thread(() =>
+            {
+                created = Dispatcher.CurrentDispatcher;
+                ready.Set();
+                Dispatcher.Run();
+            });
+            _thread.SetApartmentState(ApartmentState.STA);
+            _thread.IsBackground = true;
+            _thread.Start();
+            if (!ready.Wait(TimeSpan.FromSeconds(30)) || created is null)
+            {
+                throw new TimeoutException("Icon geometry shared STA dispatcher startup timed out.");
+            }
+
+            _dispatcher = created;
+        }
+
+        public void Invoke(Action action)
+        {
+            Exception? failure = null;
+            _dispatcher.Invoke(
+                () =>
+                {
+                    try
+                    {
+                        action();
+                    }
+                    catch (Exception ex)
+                    {
+                        failure = ex;
+                    }
+                },
+                DispatcherPriority.Normal,
+                CancellationToken.None,
+                TimeSpan.FromSeconds(60));
+
+            if (failure is not null)
+            {
+                ExceptionDispatchInfo.Capture(failure).Throw();
+            }
+        }
+
+        public void Dispose()
+        {
+            if (!_dispatcher.HasShutdownStarted)
+            {
+                _dispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
+            }
+
+            _thread.Join(TimeSpan.FromSeconds(10));
         }
     }
 

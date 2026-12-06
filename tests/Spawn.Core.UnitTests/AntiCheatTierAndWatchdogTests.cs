@@ -909,6 +909,7 @@ public sealed class AntiCheatTierAndWatchdogTests
     }
 
     [Fact]
+    [Trait("Category", "SlowIntegration")]
     public void M3A05_HighRiskEnvironmentProbe_RenamedCeDriverMetadata_CedriverPrefix_AndSandboxOrphans_ZeroFalsePositives()
     {
         // 1. ResolveDriverImagePath across Windows SCM ImagePath conventions.

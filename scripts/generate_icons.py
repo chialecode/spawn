@@ -401,7 +401,20 @@ def generate_all_icons(assets_dir: Path) -> None:
         print(f"[icons] wrote {png_path.name} ({png_path.stat().st_size} B) and {ico_path.name} ({ico_path.stat().st_size} B)")
 
 
-def check_all_icons(assets_dir: Path) -> bool:
+def render_all_expected_icons() -> dict[str, bytes]:
+    """Render all 4 canonical icon assets once (release + dev, PNG + ICO)."""
+    expected: dict[str, bytes] = {}
+    release_master: bytes | None = None
+    for is_dev, stem in ((False, "icon"), (True, "icon-dev")):
+        rgba, expected_png, expected_ico = render_expected_icon_files(dev_badge=is_dev, release_base=release_master)
+        if not is_dev:
+            release_master = rgba
+        expected[f"{stem}.png"] = expected_png
+        expected[f"{stem}.ico"] = expected_ico
+    return expected
+
+
+def check_all_icons(assets_dir: Path, *, expected_files: dict[str, bytes] | None = None) -> bool:
     required = [assets_dir / name for name in ("icon.png", "icon.ico", "icon-dev.png", "icon-dev.ico")]
     missing = [f"missing {p.name}" for p in required if not p.is_file()]
     if missing:
@@ -409,16 +422,14 @@ def check_all_icons(assets_dir: Path) -> bool:
             print(f"[icons] check failed: {item}", file=sys.stderr)
         return False
 
+    canonical = expected_files if expected_files is not None else render_all_expected_icons()
     mismatches: list[str] = []
-    release_master: bytes | None = None
-    for is_dev, stem in ((False, "icon"), (True, "icon-dev")):
-        rgba, expected_png, expected_ico = render_expected_icon_files(dev_badge=is_dev, release_base=release_master)
-        if not is_dev:
-            release_master = rgba
-        for path, expected in ((assets_dir / f"{stem}.png", expected_png), (assets_dir / f"{stem}.ico", expected_ico)):
-            actual = path.read_bytes()
-            if actual != expected:
-                mismatches.append(f"{path.name} differs (expected {len(expected)} B, got {len(actual)} B)")
+    for name in ("icon.png", "icon.ico", "icon-dev.png", "icon-dev.ico"):
+        path = assets_dir / name
+        expected = canonical[name]
+        actual = path.read_bytes()
+        if actual != expected:
+            mismatches.append(f"{path.name} differs (expected {len(expected)} B, got {len(actual)} B)")
 
     if mismatches:
         for item in mismatches:

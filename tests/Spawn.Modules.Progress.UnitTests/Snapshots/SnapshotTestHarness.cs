@@ -40,9 +40,6 @@ internal sealed class SnapshotTestSandbox : IDisposable, IAsyncDisposable
     public void Dispose()
     {
         Database.Dispose();
-        SqliteConnection.ClearAllPools();
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
 
         for (int attempt = 0; attempt < 25; attempt++)
         {
@@ -58,6 +55,12 @@ internal sealed class SnapshotTestSandbox : IDisposable, IAsyncDisposable
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 SqliteConnection.ClearAllPools();
+                if (attempt >= 1)
+                {
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                }
+
                 Thread.Sleep(Math.Min(40 * (attempt + 1), 300));
             }
         }

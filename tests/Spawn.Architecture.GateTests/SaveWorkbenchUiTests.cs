@@ -195,6 +195,7 @@ public sealed class SaveWorkbenchUiTests
     }
 
     [Fact]
+    [Trait("Category", "SlowIntegration")]
     public void SaveWorkbenchControlAndGraphCell_StaHeadlessRender_RendersDistinctLightAndDarkThemesWithBranchBeziers()
     {
         string? optionalRenderOutputDir = Environment.GetEnvironmentVariable("SPAWN_TEST_RENDER_DIR");

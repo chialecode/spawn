@@ -358,6 +358,7 @@ print(json.dumps({"ok": True, "selfInJob": bool(in_job_out.value)}))
     }
 
     [Fact]
+    [Trait("Category", "Installer")]
     public async Task PackageAndInstaller_SpawnDevTestIdentity_BuildsSilentlyInstallsAndUninstallsWithZeroChannelPollution()
     {
         string? repoRoot = TestSandbox.TryLocateRepositoryRoot();

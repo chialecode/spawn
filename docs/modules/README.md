@@ -8,7 +8,7 @@
 
 ## 1. 模块划分原则与安全基线
 
-**SPAWN** 基于 **`.NET 10 (LTS)`（目标框架 `net10.0-windows`）+ 纯原生 WPF（`WPF-UI` + `Nodify`）** 围绕五大核心产品支柱（**S**pawn · **P**rogress · **A**chievement · **W**orkflow · **N**exus）构建高内聚、低耦合的领域模块体系。所有模块设计严格受控于以下三条全局架构铁律（详见 [ADR-0003](../decisions/0003-anti-cheat-guard-and-process-isolation.md) 与 [ipc-and-security-contracts.md](../design/ipc-and-security-contracts.md)）：
+**SPAWN** 基于 **`.NET 11`（目标框架 `net11.0-windows`）+ 纯原生 WPF（`WPF-UI` + `Nodify`）** 围绕五大核心产品支柱（**S**pawn · **P**rogress · **A**chievement · **W**orkflow · **N**exus）构建高内聚、低耦合的领域模块体系。所有模块设计严格受控于以下三条全局架构铁律（详见 [ADR-0003](../decisions/0003-anti-cheat-guard-and-process-isolation.md) 与 [ipc-and-security-contracts.md](../design/ipc-and-security-contracts.md)）：
 
 1. **Clean Host 物理进程隔离（`REQ-SEC-01`）**：常驻桌面主进程 `Spawn.Host.exe`（Medium IL `0x2000`）与独立合成渲染进程 `Spawn.OverlayHost.exe`（Medium+UIAccess IL `0x2010`）保持**绝对纯净 PE 导入表**，零内存读写、零输入模拟、零钩子注入库引用；一切涉及高完整性级别（High IL `0x3000`）、模拟输入、沙箱修改器托管或外部 CLI 子进程编排的逻辑，必须下沉至按需拉起、用完即毁的独立 Worker 进程。
 2. **全域 `0x1000` 探测与四级反作弊熔断（`REQ-SEC-02` ~ `REQ-SEC-05`）**：任何模块枚举或监听外部进程仅允许申请 `PROCESS_QUERY_LIMITED_INFORMATION (0x1000)`；启动 `Tier 2/3` 反作弊受保护游戏前，强制排空销毁全部特权 Worker 并委派 `explorer.exe` 血缘脱钩启动；退出后等待伴生反作弊服务（如 `SGuard64.exe`、`EasyAntiCheat_EOS.exe`、`BEService.exe`）彻底消失并完成 **15 秒强制静默冷却**。

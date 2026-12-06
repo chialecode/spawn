@@ -1,6 +1,6 @@
 # 质量门禁、两级验证与前台静音规范
 
-本规范定义 SPAWN 从文档治理到 `.NET 10 (LTS)` 原生 C# 工程落地的自动化质量门禁体系。核心铁律：**只报告真实执行过的检查结果；缺环境、缺硬件或尚未建立的检查必须诚实标记为 `not-run`，绝不伪造或推导为 `passed`**。
+本规范定义 SPAWN 从文档治理到 `.NET 11` 原生 C# 工程落地的自动化质量门禁体系。核心铁律：**只报告真实执行过的检查结果；缺环境、缺硬件或尚未建立的检查必须诚实标记为 `not-run`，绝不伪造或推导为 `passed`**。
 
 ---
 
@@ -82,7 +82,7 @@
 
 <a id="release-workflow-gate"></a>
 
-`tests/Spawn.Architecture.GateTests/ReleaseWorkflowGateTests.cs` 属于 `Spawn.Architecture.GateTests` 的常驻自动化门禁（随 `python -B scripts/quick_gate.py` 与 `dotnet test tests/Spawn.Architecture.GateTests -c Release --filter ReleaseWorkflow` 执行，对应 `M3-A-21`、[ADR-0007](../decisions/0007-weekly-release-and-signed-in-app-update.md) §3.2 与 [D-36](../decisions/confirmed-decisions.md#d-36)），仅使用 `.NET 10` BCL 解析 [`.github/workflows/release.yml`](../../.github/workflows/release.yml)（**零新增 NuGet 依赖**），强制校验以下不可退化红线：
+`tests/Spawn.Architecture.GateTests/ReleaseWorkflowGateTests.cs` 属于 `Spawn.Architecture.GateTests` 的常驻自动化门禁（随 `python -B scripts/quick_gate.py` 与 `dotnet test tests/Spawn.Architecture.GateTests -c Release --filter ReleaseWorkflow` 执行，对应 `M3-A-21`、[ADR-0007](../decisions/0007-weekly-release-and-signed-in-app-update.md) §3.2 与 [D-36](../decisions/confirmed-decisions.md#d-36)），仅使用 `.NET` BCL 解析 [`.github/workflows/release.yml`](../../.github/workflows/release.yml)（**零新增 NuGet 依赖**），强制校验以下不可退化红线：
 
 1. **命名、触发与并发红线**：断言 `name: Release Build Check`；`on:` 仅包含 `schedule`（`cron: "0 0 * * 1"`）与无参数 `workflow_dispatch:`（断言无 `inputs` 且无 `publish` 输入，严禁出现 `push` / `pull_request` / `pull_request_target`）；顶层必须显式声明空权限 `permissions: {}`；`concurrency` 必须锁定 `group: release-build-check` 且 `cancel-in-progress: false`。
 2. **三任务链、无条件每周运行与全只读权限边界**：断言任务集合严格为 `plan`（`ubuntu-24.04`）→ `check`（`windows-2025`，`needs: plan`）→ `build`（`windows-2025`，`needs: [plan, check]` 且绑定 `environment: release`），三者均强制声明 `if: github.ref == 'refs/heads/main'` 且移除 `needs.plan.outputs.release == 'true'` 跳过条件（每周一无条件执行）；严禁存在 `publish` 任务，全部任务严格仅声明 `contents: read`，全文件零任何 `write` 权限。

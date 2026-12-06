@@ -6,7 +6,7 @@
 
 **S.P.A.W.N.** = **Spawn**（启动与环境管线）+ **Progress**（存档时间机器与修改器管家）+ **Achievement**（全渠道离线/正版成就与高刷 Overlay）+ **Workflow**（二次元外部代肝并发编排与类 UE 蓝图自动化）+ **Nexus**（非侵入式 Mod 与多维快照及极客工具箱）。
 
-本项目针对 Windows 10 (21H1+) / Windows 11 x64 平台原生打造，技术栈锁定 **C# 14 (`.NET 10` LTS, `net10.0-windows`) + 原生无边框三栏 `WPF` + `miroiu/nodify` + `SkiaSharp` + `NAudio.Wasapi` + `SQLite WAL`**，彻底拒绝任何 WebView2、Electron 或前端混合套壳方案，由 **Anti-Cheat Guard 主从进程物理隔离架构** 为强反作弊网游与重度魔改单机共处一机保驾护航。
+本项目针对 Windows 10 (21H1+) / Windows 11 x64 平台原生打造，技术栈采用 **C# 15 (`.NET 11`, `net11.0-windows`) + 原生无边框三栏 `WPF` + `miroiu/nodify` + `SkiaSharp` + `NAudio.Wasapi` + `SQLite WAL`**，彻底拒绝任何 WebView2、Electron 或前端混合套壳方案，由 **Anti-Cheat Guard 主从进程物理隔离架构** 为强反作弊网游与重度魔改单机共处一机保驾护航。
 
 ---
 
@@ -38,8 +38,8 @@ SPAWN 从解决方案工程结构（`Spawn.sln`）与操作系统进程完整性
 
 ```text
 spawn/
-├── Spawn.sln / global.json          # .NET 10 (LTS) 解决方案与 SDK 10.0.404 版本锚定
-├── Directory.Build.props            # C# 14 / Nullable / 平台编译全局约束
+├── Spawn.sln / global.json          # .NET 11 解决方案与 SDK 11.0.100 (rollForward: latestMajor) 基线
+├── Directory.Build.props            # C# 随 TFM 自动匹配 (C# 15) / Nullable / 平台编译全局约束
 ├── Directory.Packages.props         # NuGet 中央包版本管理 (CPM)
 ├── THIRD-PARTY-NOTICES.txt          # 第三方开源组件、AreWeAntiCheatYet 数据集与 gbe_fork LGPL-3.0 合规声明
 ├── AGENTS.md / CLAUDE.md            # AI Agent 与开发者最高工作指令正本
@@ -50,7 +50,7 @@ spawn/
 ├── installer/
 │   └── spawn.nsi                    # NSIS 3.13 免 UAC 按用户安装脚本 (卸载项 io.github.chialecode.<身份>、Workers\Trainer\、只删本版本文件的覆盖升级)
 ├── src/
-│   ├── Spawn.Contracts/             # 零业务跨模块强类型 DTO、修改器/存档快照/游戏数据清理与 IPC 接口契约 (net10.0)
+│   ├── Spawn.Contracts/             # 零业务跨模块强类型 DTO、修改器/存档快照/游戏数据清理与 IPC 接口契约 (net11.0)
 │   ├── Spawn.Core/                  # SQLite WAL Schema v4、SpawnPaths、DPAPI、四层反作弊守卫、0x1000 探测与 NamedPipeJsonRpc
 │   ├── Spawn.Modules.Launcher/      # GOG/Steamrip 扫描刮削、PCGamingWiki/引擎游戏数据管理、双引擎追踪与三态计时
 │   ├── Spawn.Modules.Achievement/   # 四类全覆盖单机成就解析监听引擎、中文剧透 Schema 与 gbe_fork 无损激活器
@@ -81,7 +81,7 @@ spawn/
 3. **五大模块规格**：[模块总览](docs/modules/README.md) · [Spawn 启动管线](docs/modules/spawn-launcher.md) · [Nexus Mod 与工具箱](docs/modules/nexus-mods-and-utilities.md) · [Progress 存档与修改器](docs/modules/progress-saves-and-trainer.md) · [Achievement 成就与 Overlay](docs/modules/achievement-and-overlay.md) · [Workflow 代肝与蓝图](docs/modules/workflow-and-blueprint.md)
 4. **选型与交付**：[技术选型与环境清单](docs/engineering/technology-selection.md) · [M1~M6 交付路线图](docs/engineering/delivery-plan.md) · [需求追踪矩阵](docs/delivery/traceability.json)
 
-日常开发与提交前在仓库根目录运行一键静默门禁（需 `.NET 10 SDK` 与 `Python 3.12+`）：
+日常开发与提交前在仓库根目录运行一键静默门禁（需 `.NET 11 SDK` 与 `Python 3.12+`）：
 
 ```powershell
 python -B scripts/quick_gate.py

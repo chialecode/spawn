@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net11.0-windows</TargetFramework>
     <RootNamespace>Spawn.TrainerWorker.UnitTests</RootNamespace>
     <AssemblyName>Spawn.TrainerWorker.UnitTests</AssemblyName>
     <IsPackable>false</IsPackable>

@@ -16,7 +16,16 @@ updates:
     cooldown:
       default-days: 7
     groups:
+      dotnet:
+        patterns:
+          - "Microsoft.Data.Sqlite"
+          - "Microsoft.Extensions.*"
+          - "System.*"
       compatible:
+        exclude-patterns:
+          - "Microsoft.Data.Sqlite"
+          - "Microsoft.Extensions.*"
+          - "System.*"
         update-types:
           - minor
           - patch

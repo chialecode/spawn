@@ -28,7 +28,7 @@
 | 跨 IL 连通性 | High IL 服务端需额外 SACL 低完整性标签 P/Invoke，否则 Medium 客户端被 MIC 拒绝 | High → Medium 写入天然满足 MIC；复用 `M2` 已有 `NamedPipeJsonRpcServer` | **B 胜** |
 | 用户体验 | 零弹窗 | 修改器声明 `requireAdministrator` 时每会话 1 次 UAC（与玩家直接双击 FLiNG 相同），会话内数十次开关免二次弹窗；无管理员清单的修改器 0 次 UAC | 可接受 |
 
-依赖与引擎维度：`SharpCompress 0.50.9`（MIT，纯托管，`.zip`/`.rar` RAR5 & Solid/`.7z`）、`AngleSharp 1.10.3`（MIT）、`Microsoft.Windows.CsWin32 0.3.371`（MIT，编译期源生成）均已过 7 天冷却（截止 2026-11-14）；`Reloaded.*`、`SevenZipExtractor`、`Squid-Box.SevenZipSharp`、`Keystone`、`Memory.dll` 全部判红。
+依赖与引擎维度：`SharpCompress`（MIT，纯托管，`.zip`/`.rar` RAR5 & Solid/`.7z`）、`AngleSharp`（MIT）、`Microsoft.Windows.CsWin32`（MIT，编译期源生成）均已过 7 天冷却（版本统一由 `Directory.Packages.props` 管理）；`Reloaded.*`、`SevenZipExtractor`、`Squid-Box.SevenZipSharp`、`Keystone`、`Memory.dll` 全部判红。
 
 ---
 
@@ -41,7 +41,7 @@
 2. **倒置跨 IL `NamedPipeJsonRpc`（替代 `gRPC over Named Pipes` 表述）**：Medium IL `Spawn.Host` 托管修改器会话管道服务端（单实例 `maxNumberOfServerInstances = 1` + `FirstPipeInstance`，管道名含每会话 128-bit 随机后缀），`Spawn.TrainerWorker` 作为客户端反向连入；双向鉴权：Host 校验 `GetNamedPipeClientProcessId` 等于 `ShellExecuteExW`/`CreateProcessW` 返回的 Worker PID、`0x1000` 回读路径等于 `<InstallDir>\Workers\Trainer\Spawn.TrainerWorker.exe`、首帧携带 256-bit CSPRNG `LaunchNonce`；Worker 校验 `GetNamedPipeServerProcessId` 等于启动参数中的父 Host PID 且路径为同安装目录 `Spawn.Host`（spawn/spawn-dev 主程序），否则立即退出。Worker 以 `SYNCHRONIZE` 监视 Host PID 与管道断连，任一失效即自毁并触发 `KILL_ON_JOB_CLOSE`。
 3. **Worker 命令白名单（纵深防御）**：Worker 只接受沙箱根 `vault\Sandbox\Trainers\` 内、且本地重算 SHA-256 与 Host 下发钉扎值一致的可执行文件；拒绝任意绝对路径、命令行注入与沙箱外工作目录。
 4. **零内存 API 的 `M3` Worker**：`Spawn.TrainerWorker` 在 `M3` 仅使用 `CreateJobObjectW` / `PROC_THREAD_ATTRIBUTE_JOB_LIST` / IOCP / `SendInput` / `MapVirtualKeyW` / `PostMessageW` 等 API，**零** `ReadProcessMemory` / `WriteProcessMemory` / `VirtualAllocEx` / `CreateRemoteThread` 导入，由 `Spawn.Architecture.GateTests` 增设断言守卫；`M6` 引入 `.CT` 子集时再单独扩展门禁白名单。
-5. **洁净室依赖边界**：全部 FLiNG 发现、解析、下载与解压模块 100% 原创实现，严禁复制或移植任何 `GPL` / `AGPL` 参考管理器代码、正则或标题词典；全仓移除 `Reloaded.Memory` 家族，`M6` 特征码扫描改用 `.NET 10` `Vector256` / `Avx2` 自研；压缩包解压仅用 `SharpCompress` + BCL `System.IO.Compression`，异常兜底调用用户本机已安装的 `7z.exe`（模式 C，严禁随包分发）。
+5. **洁净室依赖边界**：全部 FLiNG 发现、解析、下载与解压模块 100% 原创实现，严禁复制或移植任何 `GPL` / `AGPL` 参考管理器代码、正则或标题词典；全仓移除 `Reloaded.Memory` 家族，`M6` 特征码扫描改用 `.NET` BCL `Vector256` / `Avx2` 自研；压缩包解压仅用 `SharpCompress` + BCL `System.IO.Compression`，异常兜底调用用户本机已安装的 `7z.exe`（模式 C，严禁随包分发）。
 
 ---
 

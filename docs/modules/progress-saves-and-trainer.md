@@ -3,7 +3,7 @@
 | 元数据项 | 规格定义 |
 | :--- | :--- |
 | **模块代号** | `spawn.progress` |
-| **承载子工程** | `Spawn.Modules.Progress`（Clean Host 侧：修改器目录与匹配、洁净室 FLiNG 发现/解析/下载、本地导入、`A0+A` 静音控制、启动前存档快照；`M4` 轨道：存档规则解析、FastCDC 去重库、SPPK 云同步）、`Spawn.TrainerWorker`（隔离进程：修改器 `KILL_ON_JOB_CLOSE` 托管、`SendInput` 热键代理、窗口显隐、WASAPI 回退；`M6`：收窄原生修改后端），统一基于 `.NET 10 LTS`（`net10.0-windows`） |
+| **承载子工程** | `Spawn.Modules.Progress`（Clean Host 侧：修改器目录与匹配、洁净室 FLiNG 发现/解析/下载、本地导入、`A0+A` 静音控制、启动前存档快照；`M4` 轨道：存档规则解析、FastCDC 去重库、SPPK 云同步）、`Spawn.TrainerWorker`（隔离进程：修改器 `KILL_ON_JOB_CLOSE` 托管、`SendInput` 热键代理、窗口显隐、WASAPI 回退；`M6`：收窄原生修改后端），统一基于 `.NET 11`（`net11.0-windows`） |
 | **所属进程域与权限** | 修改器目录、下载、解压、静音会话管理与存档快照运行于 `Spawn.Host.exe`（`Medium IL 0x2000`，受 `PEReader` 门禁）；修改器进程托管与按键代理物理隔离于 `Spawn.TrainerWorker.exe`（发布于 `Workers\Trainer\`；按 `D-11` 分级：无管理员清单时 `Medium IL`，需要时每会话 1 次 UAC 升为 `High IL 0x3000`），`M3` 零跨进程内存读写 API 导入 |
 | **覆盖需求与决策** | `REQ-PRG-01` ~ `REQ-PRG-08`、`REQ-NEX-07`、`REQ-SEC-01`、`REQ-SEC-03`、`REQ-SEC-05`、`REQ-SEC-06`、`NFR-07`、`D-04`、`D-09`、`D-11`、`D-12`、`D-25` ~ `D-29`、`A-01` ~ `A-03` |
 | **目标交付里程碑** | `M3`（外部修改器安全管家 + 启动前轻量存档快照，`AC-12` / `AC-12b`） · `M4`（`Ludusavi` 预编译索引、`FastCDC` 存档时间机器、`32MB SPPK` 云同步轨道，`AC-09` ~ `AC-11`，自 `M3` 顺延） · `M6`（收窄原生修改后端，`AC-24`） |
@@ -390,7 +390,7 @@ stateDiagram-v2
 
 - **范围**：声明式原生修改包 + 静态指针链 / 基础纯汇编 `.CT` 子集；复杂 Lua / `{$c}` / Mono 表经模式 C 外部唤起用户本机 Cheat Engine。
 - **CE `<Offsets>` 逆序解引用铁律**：经核验 Cheat Engine `MemoryRecordUnit.pas`，`<Offsets><Offset>18</Offset><Offset>A0</Offset><Offset>48</Offset></Offsets>` 自底向上存储，解引用必须 `offsets.Reverse()`：`ReadPtr(ReadPtr(ModuleBase + BaseDisp) + 0x48) + 0xA0` 最后 `+ 0x18`。
-- **AOB 扫描与安全跳板**：`.NET 10` `Vector256` / `Avx2` 自研扫描器（约 80 行）定位特征码；在目标指令 `±1.75 GiB (0x7000_0000)` 半径内按 `64KB` 粒度双向探测 `MEM_FREE` 页分配近端 Code Cave，`Iced` `BlockEncoder` 重定位被覆盖指令中的 `RIP-Relative` 偏移；退出时原子还原原始字节。
+- **AOB 扫描与安全跳板**：`.NET` BCL `Vector256` / `Avx2` 自研扫描器（约 80 行）定位特征码；在目标指令 `±1.75 GiB (0x7000_0000)` 半径内按 `64KB` 粒度双向探测 `MEM_FREE` 页分配近端 Code Cave，`Iced` `BlockEncoder` 重定位被覆盖指令中的 `RIP-Relative` 偏移；退出时原子还原原始字节。
 - 引入前须先修订 [IPC 契约 §4.2](../design/ipc-and-security-contracts.md) Worker 门禁白名单。
 
 ---
@@ -422,7 +422,7 @@ C# 路径展开器仅接纳 `when: [{ os: windows }]` 或无 OS 限定的条目�
 
 ### 5.2 Gear-Hash `FastCDC` 分块与防半写撕裂热备份协议（`REQ-PRG-02`）
 
-1. **确定性 `FastCDC` 参数契约（`A-01`）**：纯托管 `Blake3 3.0.2`（BSD-2-Clause）与 `ZstdSharp.Port 0.8.8`（MIT）实现；小文件 `< 2 MiB` 整文件单块 `BLAKE3` + `Zstd`（`Level 3`）；大文件 `MinSize = 256 KiB`、`AvgSize = 1 MiB`、`MaxSize = 4 MiB`，256 项 Gear 表采用固定魔数种子 `0x535041574E5F4344UL`（`"SPAWN_CD"`）经 `SplitMix64` 生成，两段式归一化掩码 `MaskS = 0x0003590703530000UL` / `MaskL = 0x0000D90303530000UL`。
+1. **确定性 `FastCDC` 参数契约（`A-01`）**：纯托管 `Blake3`（BSD-2-Clause）与 `ZstdSharp.Port`（MIT）实现；小文件 `< 2 MiB` 整文件单块 `BLAKE3` + `Zstd`（`Level 3`）；大文件 `MinSize = 256 KiB`、`AvgSize = 1 MiB`、`MaxSize = 4 MiB`，256 项 Gear 表采用固定魔数种子 `0x535041574E5F4344UL`（`"SPAWN_CD"`）经 `SplitMix64` 生成，两段式归一化掩码 `MaskS = 0x0003590703530000UL` / `MaskL = 0x0000D90303530000UL`。
 2. **三保险防撕裂捕获（Clean Host 零 `AlphaVSS`）**：① `2500ms` 静默防抖窗口（`A-03`，`SaveWatcherService`）；② 以 `FileShare.ReadWrite | FileShare.Delete` 共享读取并在前后校验元数据向量 $V_{\text{pre}} = V_{\text{post}}$（长度与写入时间），不一致丢弃重采（最多 3 次）；③ 命中排他锁 `ERROR_SHARING_VIOLATION` 或持续写入超过上限时非阻塞跳过本次轮次并留待下次静默窗口或游戏退出后（`PostExit`）兜底捕获，**严禁在 Clean Host 引入 `AlphaVSS` 或任何提权卷影组件**。
 3. **原子回滚与分支切换铁律**：回滚任意历史节点前强制创建 `trigger_kind = "PreRollbackSafety"` 快照，跨分支切换前自动创建 `PreBranchSwitchSafety` 快照（若磁盘与当前分支 HEAD 字节一致则自动跳过冗余快照）；所有目标路径必须通过 `GameDataSafetyFence` 围栏校验；目标块解压至同目录 `<file>.spawn_stage_tmp` 并 `Flush(flushToDisk: true)`，全部 `BLAKE3` 校验通过后批量原子替换。
 

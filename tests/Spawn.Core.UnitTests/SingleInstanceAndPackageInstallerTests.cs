@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Microsoft.Win32;
 using Spawn.Core;
@@ -233,6 +234,10 @@ print(json.dumps({"ok": True, "selfInJob": bool(in_job_out.value)}))
         string[] requiredTokens =
         [
             "SPAWN itself is licensed under the MIT License (see LICENSE).",
+            "MIT License",
+            "BSD-3-Clause License",
+            "BSD-2-Clause License",
+            "Public Domain (SQLite)",
             "AreWeAntiCheatYet",
             "SourceGear, LLC",
             "Version 2.0, January 2004",
@@ -245,27 +250,29 @@ print(json.dumps({"ok": True, "selfInJob": bool(in_job_out.value)}))
             Assert.Contains(token, notices, StringComparison.Ordinal);
         }
 
-        // 1b. Drift-guard: every centrally pinned NuGet package in Directory.Packages.props
-        //     (plus transitive Apache-2.0 SQLitePCLRaw.* in Spawn.Core project.assets.json)
-        //     must match its documented version in THIRD-PARTY-NOTICES.txt.
+        // 1b. Attribution drift-guard: every centrally managed NuGet package in Directory.Packages.props
+        //     (plus transitive Apache-2.0 SQLitePCLRaw.* and Public Domain SQLite in Spawn.Core
+        //     project.assets.json) must remain explicitly attributed in THIRD-PARTY-NOTICES.txt
+        //     without brittle lockstep coupling to exact patch version strings.
         Dictionary<string, string> cpmVersions = LoadCentralPackageVersions(repoRoot!);
         Assert.NotEmpty(cpmVersions);
-        foreach ((string packageId, string version) in cpmVersions)
+        foreach (string packageId in cpmVersions.Keys)
         {
             if (IsDotNetRuntimeExtensionPackage(packageId))
             {
                 Assert.Contains(
-                    $".NET 10 Runtime Extensions & System Packages {version}",
+                    ".NET Runtime Extensions & System Packages",
                     notices,
                     StringComparison.Ordinal);
-                Assert.Contains(packageId, notices, StringComparison.Ordinal);
+                Assert.Matches(
+                    new Regex($@"(?<![A-Za-z0-9._-]){Regex.Escape(packageId)}(?![A-Za-z0-9._-])", RegexOptions.None),
+                    notices);
             }
             else
             {
-                Assert.Contains(
-                    $"{packageId} {version}",
-                    notices,
-                    StringComparison.OrdinalIgnoreCase);
+                Assert.Matches(
+                    new Regex($@"(?<![A-Za-z0-9._-]){Regex.Escape(packageId)}(?![A-Za-z0-9._-])", RegexOptions.IgnoreCase),
+                    notices);
             }
         }
 
@@ -275,12 +282,16 @@ print(json.dumps({"ok": True, "selfInJob": bool(in_job_out.value)}))
             using var assetsDoc = JsonDocument.Parse(File.ReadAllText(coreAssetsPath));
             if (assetsDoc.RootElement.TryGetProperty("libraries", out JsonElement libraries))
             {
-                string? sqlitePclVersion = libraries.EnumerateObject()
-                    .Select(p => p.Name)
-                    .FirstOrDefault(n => n.StartsWith("SQLitePCLRaw.core/", StringComparison.OrdinalIgnoreCase))
-                    ?.Split('/', 2)[1];
-                Assert.False(string.IsNullOrWhiteSpace(sqlitePclVersion), "Expected SQLitePCLRaw.core in Spawn.Core project.assets.json.");
-                Assert.Contains($"SQLitePCLRaw.* {sqlitePclVersion}", notices, StringComparison.Ordinal);
+                string[] libraryNames = libraries.EnumerateObject().Select(p => p.Name).ToArray();
+                Assert.Contains(
+                    libraryNames,
+                    n => n.StartsWith("SQLitePCLRaw.core/", StringComparison.OrdinalIgnoreCase));
+                Assert.Contains("SQLitePCLRaw.*", notices, StringComparison.Ordinal);
+
+                if (libraryNames.Any(n => n.StartsWith("SQLite/", StringComparison.OrdinalIgnoreCase)))
+                {
+                    Assert.Contains("Public Domain (SQLite)", notices, StringComparison.Ordinal);
+                }
             }
         }
 
@@ -460,12 +471,14 @@ print(json.dumps({"ok": True, "selfInJob": bool(in_job_out.value)}))
             Assert.Empty(Directory.GetFiles(isolatedInstallDir, "libSkiaSharp.pdb", SearchOption.AllDirectories));
             Assert.True(File.Exists(Path.Combine(isolatedInstallDir, "Spawn.Core.pdb")));
             Assert.True(File.Exists(Path.Combine(isolatedInstallDir, "Workers", "Trainer", "Spawn.TrainerWorker.pdb")));
-            Dictionary<string, string> cpmVersions = LoadCentralPackageVersions(repoRoot!);
+            string repoNotices = await File.ReadAllTextAsync(Path.Combine(repoRoot!, "THIRD-PARTY-NOTICES.txt"));
             string installedNotices = await File.ReadAllTextAsync(installedNoticesPath);
             string installedLicense = await File.ReadAllTextAsync(installedLicensePath);
             Assert.Contains("MIT License", installedLicense, StringComparison.Ordinal);
-            Assert.Contains($"SharpCompress {cpmVersions["SharpCompress"]}", installedNotices, StringComparison.Ordinal);
-            Assert.Contains($"AngleSharp {cpmVersions["AngleSharp"]}", installedNotices, StringComparison.Ordinal);
+            Assert.Equal(repoNotices, installedNotices);
+            Assert.Contains("SharpCompress", installedNotices, StringComparison.Ordinal);
+            Assert.Contains("AngleSharp", installedNotices, StringComparison.Ordinal);
+            Assert.Contains("SQLitePCLRaw.*", installedNotices, StringComparison.Ordinal);
             Assert.Contains("Version 2.0, January 2004", installedNotices, StringComparison.Ordinal);
             Assert.Contains("AreWeAntiCheatYet", installedNotices, StringComparison.Ordinal);
             Assert.Contains("Detanup01/gbe_fork", installedNotices, StringComparison.Ordinal);

@@ -1,6 +1,6 @@
 # SPAWN 项目关键事实与技术基线
 
-更新日期：2026-11-21（`M3` 单机外部修改器安全管家基线同步）。本文件汇总 SPAWN 项目的核心身份、已拍板技术路线、范围边界与跨会话恢复入口；各项细则以所链接的职责正本为准。
+更新日期：2026-12-06（升级至 `.NET 11` 并解除固定依赖版本锁定，[#109](https://github.com/chialecode/spawn/issues/109)）。本文件汇总 SPAWN 项目的核心身份、已拍板技术路线、范围边界与跨会话恢复入口；各项细则以所链接的职责正本为准。
 
 ---
 
@@ -17,7 +17,7 @@
 
 1. **100% 纯原生桌面技术栈（[ADR-0002](decisions/0002-pure-native-wpf-and-nodify-ui-stack.md)）**：
    - 目标平台：**Windows 10 (21H1, Build 19043+) / Windows 11 x64**。
-   - UI 与运行时：坚定选型 **`.NET 10` (LTS, C# 14, `net10.0-windows`) + `WPF` + `lepoco/wpfui` (DWM 原生硬件 Mica/Acrylic) + `miroiu/nodify` + `CommunityToolkit.Mvvm` + `SkiaSharp`**（本机开发环境已核验就绪 `.NET 10 SDK 10.0.404`）。
+   - UI 与运行时：坚定选型 **`.NET 11` (C# 15 随 TFM 自动匹配, `net11.0-windows`, `global.json` `11.0.100` + `rollForward: latestMajor`) + `WPF` + `lepoco/wpfui` (DWM 原生硬件 Mica/Acrylic) + `miroiu/nodify` + `CommunityToolkit.Mvvm` + `SkiaSharp`**（解除固定依赖版本锁定，NuGet 依赖在 `Directory.Packages.props` 集中管理并按 7 天冷却期与质量门禁演进）。
    - **明确否决**：彻底拒绝 WebView2 / Electron / CEF 前端混合方案（规避百 MB 内存常驻与 HWND Airspace 空域撕裂）；放弃 WinUI 3（因其缺失工业级类 UE 蓝图开源画布、管理员权限下拖拽与文件选择器瘫痪、异形透明穿透窗与多屏 DPI 坐标分裂硬伤）。
 2. **Clean Host + Ephemeral Workers 物理隔离架构（[ADR-0003](decisions/0003-anti-cheat-guard-and-process-isolation.md)）**：
    - 常驻宿主 `Spawn.Host.exe`（Medium IL）与置顶渲染宿主 `Spawn.OverlayHost.exe`（UIAccess IL）强制通过 CI `PEReader` IAT 门禁保证 **零敏感 Win32 API 导入**。
@@ -28,7 +28,7 @@
    - Mod 管理弃用必触发杀软与反作弊的 `USVFS` API Hook，采用同盘免提权 `CreateHardLinkW` + 可变配置物理副本 `XxHash3` 回收 + 5 阶段 WAL 与免提权 NTFS Directory Junction `<100ms` 原子切换。
 4. **外生生态顶层编排与本机自签 `ZBID_UIACCESS` 覆盖层（[ADR-0005](decisions/0005-external-ecosystem-orchestration-and-uiaccess-overlay.md)）**：
    - 二次元自动化绝不重造单游戏识图脚本，在 `WorkflowWorker` 内嵌官方 `Maa.Framework` C# 绑定解析 `interface.json` V2，结合 `MaaFgo + BBChannel` 双端口 TCP 桥接及 `BetterGI` / `m7a.exe` / `SRC` / `OneDragon` / `ok-ww` 标准适配器实现四维资源锁并发 DAG。
-   - 修改器一期（`M3`）聚焦外部独立修改器安全管家（洁净室 FLiNG 发现 + 用户显式触发下载 + 本地导入、`A0+A` 零改 EXE 零注入静音、隔离 `TrainerWorker` 热键代理与启动前存档快照，见 [ADR-0006](decisions/0006-m3-external-trainer-manager-elevation-and-ipc.md)），二期（`M6`）在隔离 `TrainerWorker` 内扩展收窄的原生修改后端（静态指针 / 基础 `.CT` 子集，逆序指针 `.Reverse()` + `.NET 10` `Vector256` 自研 AOB 扫描 + `Iced`）。
+   - 修改器一期（`M3`）聚焦外部独立修改器安全管家（洁净室 FLiNG 发现 + 用户显式触发下载 + 本地导入、`A0+A` 零改 EXE 零注入静音、隔离 `TrainerWorker` 热键代理与启动前存档快照，见 [ADR-0006](decisions/0006-m3-external-trainer-manager-elevation-and-ipc.md)），二期（`M6`）在隔离 `TrainerWorker` 内扩展收窄的原生修改后端（静态指针 / 基础 `.CT` 子集，逆序指针 `.Reverse()` + `.NET` BCL `Vector256` 自研 AOB 扫描 + `Iced`）。
    - 游戏内 Overlay 通过安装期本机原地生成一次性 4096-bit 自签证书（签完即毁私钥）激活 `ZBID_UIACCESS = 2` + `DirectComposition` Flip-Model 交换链，实现 144Hz/240Hz 零掉帧免注入压制。
 
 ---

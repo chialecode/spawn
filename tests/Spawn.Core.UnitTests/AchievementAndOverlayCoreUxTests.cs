@@ -240,6 +240,45 @@ public sealed class AchievementAndOverlayCoreUxTests
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => achService.SendTestToastAsync(game.GameId));
         Assert.Contains("Spawn.OverlayHost.exe", ex.Message, StringComparison.Ordinal);
 
+        // 1b. Preview payloads use non-rare default percent for Steam (42.5%) & PS5 (24.0%), rare 3.8% for XboxRare,
+        //     and pass EnhanceRareAndPlatinumSound = false by default (D-24).
+        fakeIpc.SendShouldSucceed = true;
+        fakeIpc.SentToasts.Clear();
+
+        Assert.True((await achService.TrySendTestToastAsync(themeOverride: OverlayThemeKind.Steam)).Succeeded);
+        Assert.True((await achService.TrySendTestToastAsync(themeOverride: OverlayThemeKind.Ps5Trophy)).Succeeded);
+        Assert.True((await achService.TrySendTestToastAsync(themeOverride: OverlayThemeKind.XboxRare)).Succeeded);
+        Assert.True((await achService.TrySendTestToastAsync(game.GameId, themeOverride: OverlayThemeKind.Steam)).Succeeded);
+
+        Assert.Equal(4, fakeIpc.SentToasts.Count);
+
+        OverlayToastRequest steamPreview = fakeIpc.SentToasts[0];
+        Assert.True(steamPreview.ReplaceActivePreview);
+        Assert.False(steamPreview.IsRare);
+        Assert.Equal(42.5, steamPreview.GlobalPercent);
+        Assert.False(steamPreview.EnhanceRareAndPlatinumSound);
+
+        OverlayToastRequest ps5Preview = fakeIpc.SentToasts[1];
+        Assert.True(ps5Preview.ReplaceActivePreview);
+        Assert.False(ps5Preview.IsRare);
+        Assert.Equal(24.0, ps5Preview.GlobalPercent);
+        Assert.False(ps5Preview.EnhanceRareAndPlatinumSound);
+
+        OverlayToastRequest xboxPreview = fakeIpc.SentToasts[2];
+        Assert.True(xboxPreview.ReplaceActivePreview);
+        Assert.True(xboxPreview.IsRare);
+        Assert.Equal(3.8, xboxPreview.GlobalPercent);
+        Assert.False(xboxPreview.EnhanceRareAndPlatinumSound);
+
+        // Game with sample definition lacking GlobalPercent falls back to non-rare 42.5% on Steam theme.
+        OverlayToastRequest gamePreview = fakeIpc.SentToasts[3];
+        Assert.True(gamePreview.ReplaceActivePreview);
+        Assert.False(gamePreview.IsRare);
+        Assert.Equal(42.5, gamePreview.GlobalPercent);
+        Assert.False(gamePreview.EnhanceRareAndPlatinumSound);
+
+        fakeIpc.SendShouldSucceed = false;
+
         // 2. Real unlock when IPC fails MUST keep NotifiedPopup == false; when IPC succeeds -> NotifiedPopup == true.
         await achService.StartMonitoringAsync();
         try

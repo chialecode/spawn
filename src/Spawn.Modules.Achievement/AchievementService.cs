@@ -389,12 +389,19 @@ public sealed class AchievementService : IAchievementService, IAsyncDisposable, 
         CancellationToken cancellationToken = default)
     {
         var settings = await _database.GetOverlaySettingsAsync(cancellationToken).ConfigureAwait(false);
+        OverlayThemeKind effectiveTheme = themeOverride ?? settings.Theme;
+        double defaultGlobalPercent = effectiveTheme switch
+        {
+            OverlayThemeKind.XboxRare => 3.8,
+            OverlayThemeKind.Ps5Trophy => 24.0,
+            _ => 42.5,
+        };
         string gameTitle = "SPAWN 成就中心";
         string apiName = "SPAWN_TEST_ACHIEVEMENT";
         string displayName = "全渠道实时跳杯已就绪";
         string description = "144Hz 零注入透明覆盖层与多流派离线成就监听运行正常。";
         string? iconPath = null;
-        double? globalPercent = 4.2;
+        double? globalPercent = defaultGlobalPercent;
 
         if (!string.IsNullOrWhiteSpace(gameId))
         {
@@ -412,7 +419,7 @@ public sealed class AchievementService : IAchievementService, IAsyncDisposable, 
                         ? sample.Description
                         : (sample.HiddenSpoilerDescription ?? description);
                     iconPath = sample.IconPath;
-                    globalPercent = sample.GlobalPercent ?? 8.5;
+                    globalPercent = sample.GlobalPercent ?? defaultGlobalPercent;
                 }
             }
         }
@@ -425,7 +432,7 @@ public sealed class AchievementService : IAchievementService, IAsyncDisposable, 
             {
                 await File.WriteAllBytesAsync(
                     demoIcon,
-                    AchievementIconProcessor.GenerateProceduralFallbackBadgePng(grayscale: false, isRare: true),
+                    AchievementIconProcessor.GenerateProceduralFallbackBadgePng(grayscale: false, isRare: globalPercent is < 10.0),
                     cancellationToken).ConfigureAwait(false);
             }
 
@@ -443,8 +450,8 @@ public sealed class AchievementService : IAchievementService, IAsyncDisposable, 
             IconPath = iconPath,
             IsRare = globalPercent is < 10.0,
             GlobalPercent = globalPercent,
-            IsPlatinumCompletion = (themeOverride ?? settings.Theme) == OverlayThemeKind.Ps5Trophy && string.IsNullOrWhiteSpace(gameId),
-            Theme = themeOverride ?? settings.Theme,
+            IsPlatinumCompletion = effectiveTheme == OverlayThemeKind.Ps5Trophy && string.IsNullOrWhiteSpace(gameId),
+            Theme = effectiveTheme,
             Position = settings.Position,
             SoundPreset = settings.SoundPreset,
             CustomSoundPath = settings.CustomSoundPath,

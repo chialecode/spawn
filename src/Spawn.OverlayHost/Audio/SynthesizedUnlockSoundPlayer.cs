@@ -290,8 +290,9 @@ public sealed partial class SynthesizedUnlockSoundPlayer : IDisposable
 
     /// <summary>
     /// Returns <see langword="true"/> when a rare (&lt;10%) or 100% Platinum toast under
-    /// <see cref="OverlaySoundPreset.SteamAuthentic"/> should use SPAWN's enhanced rare/platinum chime
-    /// instead of playing the identical standard Steam clip.
+    /// <see cref="OverlaySoundPreset.SteamAuthentic"/> should use SPAWN's opt-in enhanced rare/platinum chime
+    /// instead of playing Steam's authentic <c>desktop_toast_default.wav</c>.
+    /// Disabled by default per D-24 so <see cref="OverlaySoundPreset.SteamAuthentic"/> always plays Steam's authentic clip.
     /// </summary>
     public static bool ShouldUseEnhancedRareOrPlatinumSound(OverlayToastRequest request)
     {
@@ -891,7 +892,10 @@ public sealed partial class SynthesizedUnlockSoundPlayer : IDisposable
         var sw = Stopwatch.StartNew();
         float gain = (float)Math.Clamp(request.SoundVolume, 0.0, 1.0);
         ChimePreset fallbackPreset = ResolveChimePreset(request);
-        DecodedStereoWav? externalClip = TryResolveDecodedExternalClip(request);
+        DecodedStereoWav? externalClip = TryResolveDecodedExternalClip(request, out string? externalClipLabel);
+        string clipSourceLabel = FormatResolvedClipLabel(
+            externalClip is { FrameCount: > 0 } ? externalClipLabel : null,
+            fallbackPreset);
         bool normalizeExternalClip = ShouldNormalizeExternalClip(request.SoundPreset);
 
         string requestedModeLabel = string.IsNullOrWhiteSpace(request.AudioOutputDeviceId)
@@ -926,6 +930,7 @@ public sealed partial class SynthesizedUnlockSoundPlayer : IDisposable
             sw.Stop();
             AppendOverlayAudioDiagnosticLog(
                 request.SoundPreset,
+                clipSourceLabel,
                 gain,
                 requestedModeLabel,
                 resolvedDeviceName,
@@ -960,6 +965,7 @@ public sealed partial class SynthesizedUnlockSoundPlayer : IDisposable
             sw.Stop();
             AppendOverlayAudioDiagnosticLog(
                 request.SoundPreset,
+                clipSourceLabel,
                 gain,
                 requestedModeLabel,
                 resolvedDeviceName,
@@ -973,6 +979,7 @@ public sealed partial class SynthesizedUnlockSoundPlayer : IDisposable
             sw.Stop();
             AppendOverlayAudioDiagnosticLog(
                 request.SoundPreset,
+                clipSourceLabel,
                 gain,
                 requestedModeLabel,
                 resolvedDeviceName,
@@ -1253,8 +1260,42 @@ public sealed partial class SynthesizedUnlockSoundPlayer : IDisposable
         return peak;
     }
 
+    /// <summary>
+    /// Formats the diagnostic <c>clip=...</c> token recorded in <c>overlay-audio.log</c> using filename-only
+    /// external clip identifiers (never full local directory paths) or the synthesized chime preset name.
+    /// </summary>
+    public static string FormatResolvedClipLabel(string? externalClipLabel, ChimePreset fallbackPreset) =>
+        !string.IsNullOrWhiteSpace(externalClipLabel)
+            ? SanitizeSingleLineLogField(externalClipLabel)
+            : $"Synth:{fallbackPreset}";
+
+    /// <summary>
+    /// Formats a single diagnostic entry for <c>overlay-audio.log</c>, including the resolved audio clip source.
+    /// </summary>
+    public static string FormatOverlayAudioDiagnosticLogLine(
+        DateTimeOffset timestampUtc,
+        OverlaySoundPreset preset,
+        string clipSourceLabel,
+        float volume,
+        string requestedMode,
+        string deviceFriendlyName,
+        string mixFormatSummary,
+        float peak,
+        long elapsedMs,
+        string resultSummary)
+    {
+        string safeClip = SanitizeSingleLineLogField(clipSourceLabel);
+        string safeDevice = SanitizeSingleLineLogField(deviceFriendlyName);
+        string safeResult = SanitizeSingleLineLogField(resultSummary);
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{timestampUtc:yyyy-MM-ddTHH:mm:ss.fffZ} | preset={preset} | clip={safeClip} | vol={volume:0.00} | mode={requestedMode} | device=\"{safeDevice}\" | mix={mixFormatSummary} | peak={peak:0.000} | ms={elapsedMs} | result={safeResult}");
+    }
+
     private void AppendOverlayAudioDiagnosticLog(
         OverlaySoundPreset preset,
+        string clipSourceLabel,
         float volume,
         string requestedMode,
         string deviceFriendlyName,
@@ -1273,12 +1314,18 @@ public sealed partial class SynthesizedUnlockSoundPlayer : IDisposable
             string logsDir = SpawnPaths.Resolve().LogsDirectory;
             Directory.CreateDirectory(logsDir);
             string logPath = Path.Combine(logsDir, "overlay-audio.log");
-            string safeDevice = SanitizeSingleLineLogField(deviceFriendlyName);
-            string safeResult = SanitizeSingleLineLogField(resultSummary);
 
-            string line = string.Create(
-                CultureInfo.InvariantCulture,
-                $"{DateTimeOffset.UtcNow:yyyy-MM-ddTHH:mm:ss.fffZ} | preset={preset} | vol={volume:0.00} | mode={requestedMode} | device=\"{safeDevice}\" | mix={mixFormatSummary} | peak={peak:0.000} | ms={elapsedMs} | result={safeResult}{Environment.NewLine}");
+            string line = FormatOverlayAudioDiagnosticLogLine(
+                DateTimeOffset.UtcNow,
+                preset,
+                clipSourceLabel,
+                volume,
+                requestedMode,
+                deviceFriendlyName,
+                mixFormatSummary,
+                peak,
+                elapsedMs,
+                resultSummary) + Environment.NewLine;
 
             lock (DiagnosticLogLock)
             {
@@ -1330,34 +1377,67 @@ public sealed partial class SynthesizedUnlockSoundPlayer : IDisposable
 
     /// <summary>
     /// Resolves the decoded external WAV clip (if applicable) for <paramref name="request"/>, respecting the
-    /// rare/platinum enhancement switch and non-permanent Steam probe caching.
+    /// opt-in rare/platinum enhancement switch and non-permanent Steam probe caching.
     /// </summary>
-    public DecodedStereoWav? TryResolveDecodedExternalClip(OverlayToastRequest request)
+    public DecodedStereoWav? TryResolveDecodedExternalClip(OverlayToastRequest request) =>
+        TryResolveDecodedExternalClip(request, out _);
+
+    /// <summary>
+    /// Resolves the decoded external WAV clip (if applicable) for <paramref name="request"/> and outputs a
+    /// filename-only diagnostic clip label (e.g. <c>Steam:desktop_toast_default.wav</c> or <c>Custom:chime.wav</c>).
+    /// </summary>
+    public DecodedStereoWav? TryResolveDecodedExternalClip(OverlayToastRequest request, out string? clipSourceLabel)
     {
         ArgumentNullException.ThrowIfNull(request);
+        clipSourceLabel = null;
         if (ShouldUseEnhancedRareOrPlatinumSound(request))
         {
             return null;
         }
 
-        return request.SoundPreset switch
+        switch (request.SoundPreset)
         {
-            OverlaySoundPreset.SteamAuthentic => GetOrLoadSteamAuthenticClip(
-                steamInstallDirOverride: request.SteamInstallDirectoryOverride,
-                forceReprobe: request.ReplaceActivePreview),
-            OverlaySoundPreset.CustomWav => GetOrLoadCustomWavClip(request.CustomSoundPath),
-            _ => null,
-        };
+            case OverlaySoundPreset.SteamAuthentic:
+            {
+                DecodedStereoWav? clip = GetOrLoadSteamAuthenticClip(
+                    steamInstallDirOverride: request.SteamInstallDirectoryOverride,
+                    forceReprobe: request.ReplaceActivePreview,
+                    out string? steamFileName);
+                if (clip is { FrameCount: > 0 })
+                {
+                    clipSourceLabel = string.IsNullOrWhiteSpace(steamFileName)
+                        ? "Steam:unknown.wav"
+                        : $"Steam:{steamFileName}";
+                }
+
+                return clip;
+            }
+            case OverlaySoundPreset.CustomWav:
+            {
+                DecodedStereoWav? clip = GetOrLoadCustomWavClip(request.CustomSoundPath, out string? customFileName);
+                if (clip is { FrameCount: > 0 })
+                {
+                    clipSourceLabel = string.IsNullOrWhiteSpace(customFileName)
+                        ? "Custom:unknown.wav"
+                        : $"Custom:{customFileName}";
+                }
+
+                return clip;
+            }
+            default:
+                return null;
+        }
     }
 
     private DecodedStereoWav? GetOrLoadSteamAuthenticClip(
-        string? steamInstallDirOverride = null,
-        bool forceReprobe = false)
+        string? steamInstallDirOverride,
+        bool forceReprobe,
+        out string? resolvedFileName)
     {
+        resolvedFileName = null;
         string? normalizedOverride = string.IsNullOrWhiteSpace(steamInstallDirOverride)
             ? null
             : steamInstallDirOverride.Trim();
-
         lock (_cacheLock)
         {
             DateTimeOffset now = _utcNowProvider();
@@ -1373,6 +1453,7 @@ public sealed partial class SynthesizedUnlockSoundPlayer : IDisposable
                         if (File.Exists(_cachedSteamPath)
                             && File.GetLastWriteTimeUtc(_cachedSteamPath).Ticks == _cachedSteamWriteTicks)
                         {
+                            resolvedFileName = Path.GetFileName(_cachedSteamPath);
                             return _cachedSteamClip;
                         }
                     }
@@ -1426,12 +1507,18 @@ public sealed partial class SynthesizedUnlockSoundPlayer : IDisposable
                 _cachedSteamWriteTicks = 0;
             }
 
+            if (_cachedSteamClip is not null && !string.IsNullOrWhiteSpace(_cachedSteamPath))
+            {
+                resolvedFileName = Path.GetFileName(_cachedSteamPath);
+            }
+
             return _cachedSteamClip;
         }
     }
 
-    private DecodedStereoWav? GetOrLoadCustomWavClip(string? customPath)
+    private DecodedStereoWav? GetOrLoadCustomWavClip(string? customPath, out string? resolvedFileName)
     {
+        resolvedFileName = null;
         if (string.IsNullOrWhiteSpace(customPath))
         {
             return null;
@@ -1452,6 +1539,7 @@ public sealed partial class SynthesizedUnlockSoundPlayer : IDisposable
             }
 
             long writeTicks = fileInfo.LastWriteTimeUtc.Ticks;
+            string fileName = Path.GetFileName(normalized);
 
             lock (_cacheLock)
             {
@@ -1459,6 +1547,7 @@ public sealed partial class SynthesizedUnlockSoundPlayer : IDisposable
                     && string.Equals(_cachedCustomPath, normalized, StringComparison.OrdinalIgnoreCase)
                     && _cachedCustomWriteTicks == writeTicks)
                 {
+                    resolvedFileName = fileName;
                     return _cachedCustomClip;
                 }
 
@@ -1468,6 +1557,7 @@ public sealed partial class SynthesizedUnlockSoundPlayer : IDisposable
                     _cachedCustomPath = normalized;
                     _cachedCustomWriteTicks = writeTicks;
                     _cachedCustomClip = decoded;
+                    resolvedFileName = fileName;
                     return decoded;
                 }
             }

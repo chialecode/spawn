@@ -134,8 +134,8 @@ public sealed class SaveCloudKeyFenceAndSchemaEnhancementTests
         using var sandbox = new TestSandbox();
         SpawnDatabase db = sandbox.Database;
 
-        // 1. Schema version stays 5 while new tables and columns are idempotently present
-        Assert.Equal(5, await db.GetSchemaVersionAsync());
+        // 1. Schema version reaches current latest while v5 tables and columns are idempotently present
+        Assert.Equal(SpawnDatabase.CurrentSchemaVersion, await db.GetSchemaVersionAsync());
 
         string gameId = SpawnId.NewUlid();
         await db.UpsertGameAsync(new GameRecord

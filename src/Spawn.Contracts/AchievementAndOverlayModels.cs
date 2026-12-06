@@ -141,7 +141,7 @@ public sealed record OverlayToastRequest
     public int DurationMs { get; init; } = 4500;
     public bool ReplaceActivePreview { get; init; }
     public int? DisplayDurationMs { get; init; }
-    public bool EnhanceRareAndPlatinumSound { get; init; } = true;
+    public bool EnhanceRareAndPlatinumSound { get; init; }
     public string? SteamInstallDirectoryOverride { get; init; }
 }
 
@@ -209,7 +209,7 @@ public sealed record OverlaySettingsDto
     public string? AudioOutputDeviceId { get; init; }
     public double SoundVolume { get; init; } = 1.0;
     public bool MuteSound { get; init; }
-    public bool EnhanceRareAndPlatinumSound { get; init; } = true;
+    public bool EnhanceRareAndPlatinumSound { get; init; }
 }
 
 /// <summary>

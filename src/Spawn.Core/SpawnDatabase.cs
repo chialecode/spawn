@@ -11,6 +11,8 @@ namespace Spawn.Core;
 /// </summary>
 public sealed partial class SpawnDatabase : IDisposable, IAsyncDisposable
 {
+    public const int CurrentSchemaVersion = 6;
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = false,
@@ -1065,9 +1067,9 @@ public sealed partial class SpawnDatabase : IDisposable, IAsyncDisposable
         bool mute = all.TryGetValue(AppSettingKeys.OverlayMuteSound, out string? rawMute)
                     && bool.TryParse(rawMute, out bool parsedMute) && parsedMute;
 
-        bool enhanceRareAndPlatinum = !all.TryGetValue(AppSettingKeys.OverlayEnhanceRareAndPlatinumSound, out string? rawEnhance)
-                                      || !bool.TryParse(rawEnhance, out bool parsedEnhance)
-                                      || parsedEnhance;
+        bool enhanceRareAndPlatinum = all.TryGetValue(AppSettingKeys.OverlayEnhanceRareAndPlatinumSound, out string? rawEnhance)
+                                      && bool.TryParse(rawEnhance, out bool parsedEnhance)
+                                      && parsedEnhance;
 
         return new OverlaySettingsDto
         {
@@ -1550,6 +1552,36 @@ public sealed partial class SpawnDatabase : IDisposable, IAsyncDisposable
         await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         await ApplyV4TrainerMigrationsAsync(conn, cancellationToken).ConfigureAwait(false);
         await ApplyV5SaveTimeMachineMigrationsAsync(conn, cancellationToken).ConfigureAwait(false);
+        await ApplyV6OverlaySoundMigrationAsync(conn, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task ApplyV6OverlaySoundMigrationAsync(
+        SqliteConnection conn,
+        CancellationToken cancellationToken)
+    {
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                -- v6 (one-shot, D-24): earlier builds unconditionally persisted overlay.enhance_rare_platinum_sound = 'true'
+                -- with no UI toggle, causing SteamAuthentic rare (<10%) and 100% achievements to silently fall back to
+                -- synthesized chimes instead of Steam's authentic desktop_toast_default.wav.
+                -- Reset the legacy 'true' value once to 'false'; any later explicit opt-in is preserved.
+                UPDATE app_settings
+                   SET setting_value = 'false', updated_at_utc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE setting_key = 'overlay.enhance_rare_platinum_sound'
+                   AND lower(setting_value) = 'true'
+                   AND NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 6);
+
+                INSERT OR IGNORE INTO schema_migrations (version, applied_at_utc)
+                VALUES (6, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+                """;
+            await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private static GameDataRuleCacheRecord MapGameDataRuleRecord(SqliteDataReader reader) =>

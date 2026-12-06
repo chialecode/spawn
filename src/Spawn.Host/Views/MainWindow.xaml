@@ -6311,6 +6311,131 @@
                                 </Grid>
                             </Border>
 
+                            <!-- User Data Backup & Migration (#108) -->
+                            <Border BorderBrush="{DynamicResource DividerBrush}"
+                                    BorderThickness="0,0,0,1"
+                                    Padding="0,16,0,18">
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+                                            <TextBlock Text="数据备份与迁移"
+                                                       FontSize="{StaticResource FontSizeBody}"
+                                                       FontWeight="SemiBold"
+                                                       TextWrapping="Wrap" />
+                                            <TextBlock Text="将游戏库记录、游玩时长、成就进度、设置与存档备份导出为单个备份包；自动跳过本机密钥与可重新下载的缓存"
+                                                       FontSize="{StaticResource FontSizeCaption}"
+                                                       Foreground="{DynamicResource SecondaryTextBrush}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,3,0,0" />
+                                        </StackPanel>
+                                        <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
+                                                    Content="导出备份包…"
+                                                    Command="{Binding ExportUserDataBackupCommand}"
+                                                    IsEnabled="{Binding IsNotUserDataBackupBusy}"
+                                                    Margin="0,2,8,2" />
+                                            <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
+                                                    Content="导入备份包…"
+                                                    Command="{Binding ImportUserDataBackupCommand}"
+                                                    IsEnabled="{Binding IsNotUserDataBackupBusy}"
+                                                    Margin="0,2,0,2" />
+                                        </WrapPanel>
+                                    </Grid>
+
+                                    <Border Background="{DynamicResource SubtleSurfaceBrush}"
+                                            CornerRadius="8"
+                                            Padding="12,10"
+                                            Margin="0,12,0,0">
+                                        <StackPanel>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0"
+                                                           Text="导出时包含修改器启动前的自动备份"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Foreground="{DynamicResource PrimaryTextBrush}"
+                                                           VerticalAlignment="Center"
+                                                           TextWrapping="Wrap"
+                                                           Margin="0,0,12,0" />
+                                                <CheckBox Grid.Column="1"
+                                                          Style="{StaticResource ModernSwitchCheckBoxStyle}"
+                                                          IsChecked="{Binding BackupIncludePreTrainerSnapshots, Mode=TwoWay}"
+                                                          IsEnabled="{Binding IsNotUserDataBackupBusy}"
+                                                          VerticalAlignment="Center" />
+                                            </Grid>
+                                            <Grid Margin="0,10,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0"
+                                                           Text="导入时生成新的设备标识（换机恢复推荐）"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Foreground="{DynamicResource PrimaryTextBrush}"
+                                                           VerticalAlignment="Center"
+                                                           TextWrapping="Wrap"
+                                                           Margin="0,0,12,0" />
+                                                <CheckBox Grid.Column="1"
+                                                          Style="{StaticResource ModernSwitchCheckBoxStyle}"
+                                                          IsChecked="{Binding BackupRegenerateMachineIdOnImport, Mode=TwoWay}"
+                                                          IsEnabled="{Binding IsNotUserDataBackupBusy}"
+                                                          VerticalAlignment="Center" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border CornerRadius="8"
+                                            BorderThickness="1"
+                                            Padding="12,8"
+                                            Margin="0,10,0,0"
+                                            Visibility="{Binding HasUserDataBackupStatus, Converter={StaticResource BoolToVis}}">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="{DynamicResource InfoBannerBackgroundBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource InfoBannerBorderBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding UserDataBackupStatusIsError}" Value="True">
+                                                        <Setter Property="Background" Value="{DynamicResource DangerSoftBannerBackgroundBrush}" />
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource DangerSoftBannerBorderBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding UserDataBackupStatusText}"
+                                                       FontSize="{StaticResource FontSizeCaption}"
+                                                       TextWrapping="Wrap">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding UserDataBackupStatusIsError}" Value="True">
+                                                                <Setter Property="Foreground" Value="{DynamicResource DangerTextBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <StackPanel helpers:TechnicalDetail.Only="True">
+                                                <TextBlock Text="{Binding UserDataBackupTechnicalDetailsText}"
+                                                           FontFamily="{StaticResource SpawnMonoFont}"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Foreground="{DynamicResource MutedTextBrush}"
+                                                           TextWrapping="Wrap"
+                                                           Margin="0,4,0,0"
+                                                           Visibility="{Binding HasUserDataBackupTechnicalDetails, Converter={StaticResource BoolToVis}}" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+
                             <!-- Advanced options (#84): common settings stay visible; the rest is one click away. -->
                             <Expander Style="{StaticResource AdvancedOptionsExpanderStyle}">
                                 <StackPanel>

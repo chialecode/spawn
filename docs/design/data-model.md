@@ -13,6 +13,7 @@ SPAWN 的全部状态由**关系型元数据索引库（`spawn.db`）**与**不�
 ```text
 %LOCALAPPDATA%\spawn\
 ├── config\
+│   ├── custom_toast.wav                   # 用户自定义成就弹窗提示音效（整库备份时可选随包导出/导入）
 │   ├── host-settings.json                 # 宿主界面主题、语言、全局快捷键与分卷仓库路径表
 │   ├── environment_rollback.json          # HDR / 分辨率 / 电源计划启动前接管回滚日志（断电自愈锚点）
 │   └── workflow_config_rollback.json      # 外部自动化工具（如 MAA gui.json）运行前备份回滚日志
@@ -20,7 +21,7 @@ SPAWN 的全部状态由**关系型元数据索引库（`spawn.db`）**与**不�
 │   ├── spawn.db                           # 主元数据库 (SQLite 3, WAL 模式 — 严禁放入网盘同步目录！)
 │   ├── spawn.db-wal                       # 预写式日志
 │   ├── spawn.db-shm                       # 共享内存索引
-│   └── backups\                           # Schema 迁移前通过 SQLite Online Backup API 生成的自动备份
+│   └── backups\                           # Schema 迁移前与整库导入前（pre-import-<timestamp>\spawn.db）通过 SQLite Online Backup API 生成的自动备份
 ├── secrets\
 │   └── <credential-id>.sec                # 经 CurrentUser DPAPI 加密的 S3/WebDAV/Webhook 独立密文文件
 ├── logs\
@@ -552,3 +553,35 @@ End-32   32 Bytes      PackBlake3             Trailer 完整性签名：覆盖�
 1. **无操作（Up-to-Date）**：远端所有设备的 `HeadSnapshotId` 均等于本机当前快照或已包含在本机 64 代祖先链中。
 2. **无感快进（Fast-Forward）**：本机当前 `HeadSnapshotId` 出现在远端另一台设备（如掌机）新发布的 `AncestorIds` 链中，且本机无未同步新修改——提示或自动执行安全快进拉取（自动打上本地 `[PreRollbackSafety]` 保护点）。
 3. **双端离线分叉告警（Diverged Conflict）**：两台设备各自的 `HeadSnapshotId` 均不在对方的祖先链中——**绝对禁止按时间戳静默覆盖**，强制弹出可视化分叉解决向导（对比双端设备名、游玩时长增量、修改时间与关联 Mod Profile，支持“采用远端并将本机存为独立分支快照”或“以本机为准推进新血缘”）。
+
+---
+
+## 7. 整库用户数据在线导出与安全导入备份包格式（`formatVersion: 1`）
+
+与上节面向单游戏存档跨端增量同步的 `32MB SPPK` 协议互补，`UserDataBackupService` 提供面向整库迁移与灾难恢复的便携 `.zip` 备份包格式：
+
+### 7.1 归档白名单目录布局
+
+```text
+spawn-backup-<yyyyMMdd-HHmm>.zip
+├── manifest.json                              # 格式版本、通道、Schema 版本、UTC 时间、汇总计数与全文件 SHA-256 清单
+├── db/
+│   └── spawn.db                               # SQLite Online Backup API 一致性快照（journal_mode=DELETE，无 -wal/-shm）
+├── config/
+│   └── custom_toast.wav                       # （可选）存在时打包的用户自定义弹窗音效
+└── vault/
+    ├── Chunks/<aa>/<bb>/<blake3>.zst          # FastCDC + Zstd 存档块（不重复压缩，导入时复核有界解压与 BLAKE3）
+    └── Snapshots/PreTrainer/<GameId>/<Id>/... # （可选，默认开启）M3 修改器启动前轻量存档快照
+```
+
+- **强制排除项**：`secrets/**`（本机用户与通道绑定的 DPAPI `.sec` 密文）、`vault/Schemas/Icons/**`、`artwork/**`、`cache/**`、`logs/**`、`trash/**`、`dev-workspace.json`、`config/anticheat-guard-state.json`、`config/update-restart-state.json` 与一切 `*.staging/**` / `*.tmp`。
+
+### 7.2 导出规范化与导入路径还原契约
+
+1. **导出规范化（仅作用于临时导出副本，严禁改写活库）**：
+   - 删除 `app_settings` 中所有以 `cache:` 开头的临时缓存行；
+   - 将指向当前 `<DataRoot>`（或独立 `SPAWN_VAULT_DIR`）内部的绝对路径重写为便携令牌 `<SPAWN_DATA_ROOT>`（覆盖 `games` 的 `cover_image_path` / `icon_path` / `hero_image_path`、`achievement_definitions` 的 `unlocked_icon_path` / `locked_gray_icon_path`、`app_settings` 的 `overlay.custom_sound_path` 与 `trainer.custom_sandbox_root`，以及 `pre_trainer_snapshots.manifest_relative_path`）。
+2. **只读校验（`InspectBackupAsync`）与安全导入（`ImportBackupAsync`）**：
+   - 运行期空闲门禁：检测到运行中游戏、外部修改器、存档备份/恢复或游戏数据清理任务时拒绝导入；
+   - 归档安全与完整性：拦截 Zip Slip（`..`、绝对路径、盘符、空段、符号链接）与一切 `secrets/` 条目，验证 `formatVersion == 1`、`1 <= schemaVersion <= CurrentSchemaVersion`、清单全文件精确字节数与 `SHA-256`，解压至隔离暂存区后逐块执行 Zstd 有界解压与 `BLAKE3` 哈希复核，并对暂存库执行 SQLite 魔数、`PRAGMA integrity_check` 与必要向前迁移；
+   - 跨机恢复与原子回滚：在暂存库内将 `<SPAWN_DATA_ROOT>` 还原为目标环境真实 `<DataRoot>`，按选项重新生成 `app_settings['saves.machine_id']`（默认开启）；在 `SpawnDatabase` 独占写锁下先调用 `SqliteConnection.BackupDatabase` 将现有活库备份至 `<DataRoot>\db\backups\pre-import-<timestamp>\spawn.db`，清空连接池后原子替换；任意后续文件写入失败时自动将 `db/spawn.db` 与已改动文件完整回滚至导入前状态，并始终不触碰本机 `secrets/*.sec`。

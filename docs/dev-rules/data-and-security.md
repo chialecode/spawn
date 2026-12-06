@@ -31,6 +31,10 @@
 2. **严禁将 SQLite 数据库直放网盘同步目录**：
    - 多设备同步工具（OneDrive、坚果云同步盘、Syncthing）对 `.db`、`.db-wal`、`.db-shm` 三文件的异步乱序覆盖极易造成数据库物理页损坏（`database disk image is malformed`）。
    - `<应用数据根>\db\spawn.db` 与本地内容寻址库（`<应用数据根>\vault\` 及分卷 `<目标盘根>\SPAWN_Vault\`）永远驻留本机不受网盘直管的位置；跨 PC 与 Windows 掌机同步仅允许通过 Progress 模块传输内容寻址不可变的 **`32MB SPPK Packfile`** 与带 `ParentSnapshotId` Git 祖先链的 JSON 清单。
+3. **整库在线导出与安全导入备份包（`UserDataBackupService`）**：
+   - 导出前严禁直接热拷贝运行中的 `spawn.db` / `-wal` / `-shm`，必须经 SQLite Online Backup API（`SqliteConnection.BackupDatabase`）在隔离临时目录生成独立一致性副本，仅在该导出副本上剥离 `app_settings` 中的 `cache:*` 临时行并将指向当前 `<应用数据根>` 内部的路径重写为便携占位符 `<SPAWN_DATA_ROOT>`，绝不改写运行期活库。
+   - 备份包采用显式白名单打包（`manifest.json`、`db/spawn.db`、`vault/Chunks/**`、可选 `config/custom_toast.wav` 与 `vault/Snapshots/PreTrainer/**`），**强制排除 `secrets/**`** 与全部可重建缓存及运行期状态（`vault/Schemas/Icons/**`、`artwork/**`、`cache/**`、`logs/**`、`dev-workspace.json`、`config/anticheat-guard-state.json`、`config/update-restart-state.json`、`*.staging/**`）。
+   - 导入前必须通过运行期空闲检查（无运行中游戏、外部修改器或存档/清理任务）、Zip Slip 路径穿越防御、`secrets/` 条目拦截、`manifest.json` 格式版本与全文件 SHA-256 校验、CAS 块 Zstd 有界解压与 BLAKE3 复核及 `schemaVersion <= CurrentSchemaVersion` 兼容性检查；落盘前自动在线备份既有 `db/spawn.db` 至 `<应用数据根>\db\backups\pre-import-<timestamp>\spawn.db`，任意中途写入失败时自动完整回滚至导入前状态，并始终保留本机既有 `secrets/*.sec`。
 
 ---
 
@@ -52,7 +56,7 @@
 ## 4. 凭据加密、沙箱隔离与脱敏日志
 
 1. **DPAPI 通道绑定凭据存储**：
-   - S3/R2 密钥、WebDAV 密码、IGDB/SteamGridDB Token 与战报推送密钥统一使用当前登录用户范围的 `ProtectedData.Protect`（Windows DPAPI）加密保存于 `<应用数据根>\secrets\<credential-id>.sec`，附加熵（Optional Entropy）绑定通道名（`spawn` / `spawn-dev` / `spawn-test`）与提供方标识；数据库与配置文件仅保存 `credential://` 逻辑引用，备份导出包默认剥离 `secrets/` 目录。
+   - S3/R2 密钥、WebDAV 密码、IGDB/SteamGridDB Token 与战报推送密钥统一使用当前登录用户范围的 `ProtectedData.Protect`（Windows DPAPI）加密保存于 `<应用数据根>\secrets\<credential-id>.sec`，附加熵（Optional Entropy）绑定通道名（`spawn` / `spawn-dev` / `spawn-test`）与提供方标识；数据库与配置文件仅保存 `credential://` 逻辑引用，整库备份导出包强制剥离 `secrets/` 目录，导入时拒绝任何 `secrets/` 条目并完整保留本机既有 `.sec` 凭据文件。
 2. **外部修改器沙箱与专用回收 Job**：
    - 下载的独立版外部修改器统一隔离存放在 `<应用数据根>\vault\Sandbox\Trainers\<GameId>\`，由 `TrainerWorker` 绑定带 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 的专用内核 Job 启动，游戏结束或 Worker 退出时由内核 100% 兜底回收，绝不留后台僵尸进程；反之，**追踪玩家游戏本体的 JobObject 严禁附加 `KILL_ON_JOB_CLOSE`**。
 3. **日志与诊断脱敏规范**：

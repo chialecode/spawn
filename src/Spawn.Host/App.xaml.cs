@@ -560,12 +560,79 @@ public partial class App : Application
             services,
             (inner, sp) => new ActivityTrackingCloudSaveSyncService(inner, sp.GetRequiredService<UpdateActivityTracker>()));
 
+        services.TryAddSingleton<IUserDataBackupService>(sp => new UserDataBackupService(
+            paths: sp.GetRequiredService<SpawnPaths>(),
+            database: sp.GetRequiredService<SpawnDatabase>(),
+            timeProvider: sp.GetRequiredService<TimeProvider>(),
+            busyStateProvider: () => EvaluateUserDataBackupBusyState(
+                sp.GetService<IGameLaunchService>(),
+                sp.GetService<ITrainerRuntimeService>(),
+                sp.GetService<UpdateActivityTracker>(),
+                sp.GetService<IUpdateService>()),
+            logger: sp.GetService<ILogger<UserDataBackupService>>()));
+
         services.AddSingleton<ThemeManagerService>();
         services.AddSingleton<UpdateViewModel>();
         services.AddSingleton<SettingsViewModel>();
         services.AddSingleton<TrainerWorkbenchViewModel>();
         services.AddSingleton<SaveWorkbenchViewModel>();
         services.AddSingleton<MainWindowViewModel>();
+    }
+
+    private static UserDataBackupBusyState EvaluateUserDataBackupBusyState(
+        IGameLaunchService? launchService,
+        ITrainerRuntimeService? trainerRuntime,
+        UpdateActivityTracker? activityTracker,
+        IUpdateService? updateService)
+    {
+        if (launchService is { ActiveSessions.Count: > 0 })
+        {
+            return new UserDataBackupBusyState(
+                IsBusy: true,
+                Reason: "当前有游戏正在运行，请先关闭游戏后再导入备份包。",
+                TechnicalReason: $"Active game sessions: {launchService.ActiveSessions.Count}.");
+        }
+
+        if (trainerRuntime is not null
+            && (trainerRuntime.ActiveSession is not null
+                || trainerRuntime.State is TrainerRuntimeState.Launching
+                    or TrainerRuntimeState.Running
+                    or TrainerRuntimeState.Stopping))
+        {
+            return new UserDataBackupBusyState(
+                IsBusy: true,
+                Reason: "当前有修改器正在运行，请先停止修改器后再导入备份包。",
+                TechnicalReason: $"TrainerRuntimeState={trainerRuntime.State}.");
+        }
+
+        if (activityTracker?.IsSaveSnapshotOrRollbackInProgress == true)
+        {
+            return new UserDataBackupBusyState(
+                IsBusy: true,
+                Reason: "当前正在处理存档备份或恢复，请等待完成后再导入备份包。",
+                TechnicalReason: "Save snapshot/rollback/cloud sync activity in progress.");
+        }
+
+        if (activityTracker?.IsGameDataCleanupInProgress == true)
+        {
+            return new UserDataBackupBusyState(
+                IsBusy: true,
+                Reason: "当前正在清理游戏数据，请等待完成后再导入备份包。",
+                TechnicalReason: "Game data cleanup activity in progress.");
+        }
+
+        if (updateService is not null
+            && updateService.CurrentSnapshot.State is UpdateServiceState.Checking
+                or UpdateServiceState.Downloading
+                or UpdateServiceState.Installing)
+        {
+            return new UserDataBackupBusyState(
+                IsBusy: true,
+                Reason: "当前正在检查、下载或安装应用更新，请等待完成后再导入备份包。",
+                TechnicalReason: $"UpdateServiceState={updateService.CurrentSnapshot.State}.");
+        }
+
+        return new UserDataBackupBusyState(IsBusy: false);
     }
 
     private static void DecorateSingletonIfRegistered<TService>(

@@ -48,6 +48,8 @@ internal sealed record StaleJunctionCleanupReport(
 internal sealed class AsciiJunctionLaunchLease : IDisposable
 {
     private readonly Action? _teardownAction;
+    private readonly Action<nint>? _closeHandleAction;
+    private nint _junctionLockHandle;
     private int _disposed;
 
     public AsciiLaunchPathMode Mode { get; }
@@ -60,6 +62,7 @@ internal sealed class AsciiJunctionLaunchLease : IDisposable
     public bool Sha256VerificationFailed { get; }
     public string? DiagnosticMessage { get; }
 
+    public bool IsLaunchLockHeld => Volatile.Read(ref _junctionLockHandle) != nint.Zero;
     public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     internal AsciiJunctionLaunchLease(
@@ -72,6 +75,8 @@ internal sealed class AsciiJunctionLaunchLease : IDisposable
         bool hasNonAsciiFileName = false,
         bool sha256VerificationFailed = false,
         string? diagnosticMessage = null,
+        nint junctionLockHandle = default,
+        Action<nint>? closeHandleAction = null,
         Action? teardownAction = null)
     {
         Mode = mode;
@@ -83,11 +88,39 @@ internal sealed class AsciiJunctionLaunchLease : IDisposable
         HasNonAsciiFileName = hasNonAsciiFileName;
         Sha256VerificationFailed = sha256VerificationFailed;
         DiagnosticMessage = diagnosticMessage;
+        _junctionLockHandle = junctionLockHandle;
+        _closeHandleAction = closeHandleAction;
         _teardownAction = teardownAction;
+    }
+
+    /// <summary>
+    /// Releases the <c>FILE_SHARE_READ</c> reparse-point handle held across SHA-256 verification and
+    /// <c>CreateProcessW</c> so the temporary junction remains usable by the running trainer and can be
+    /// cleanly unlinked via non-recursive <c>RemoveDirectoryW</c> when the session ends.
+    /// </summary>
+    public void ReleaseLaunchLock()
+    {
+        nint handle = Interlocked.Exchange(ref _junctionLockHandle, nint.Zero);
+        if (handle == nint.Zero)
+        {
+            return;
+        }
+
+        try
+        {
+            _closeHandleAction?.Invoke(handle);
+        }
+        catch
+        {
+            // Handle cleanup must never throw during teardown.
+        }
     }
 
     public void Dispose()
     {
+        // Always release the junction lock handle BEFORE attempting non-recursive RemoveDirectoryW.
+        ReleaseLaunchLock();
+
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
@@ -133,6 +166,7 @@ internal sealed partial class AsciiJunctionLaunchBridge
 
     private const uint GenericWrite = 0x40000000u;
     private const uint FileReadAttributes = 0x00000080u;
+    private const uint FileShareRead = 0x00000001u;
     private const uint FileShareAll = 0x00000007u;
     private const uint OpenExisting = 3u;
     private const uint FileFlagBackupSemantics = 0x02000000u;
@@ -154,7 +188,7 @@ internal sealed partial class AsciiJunctionLaunchBridge
 
     private readonly Func<string, string?> _shortPathResolver;
     private readonly Func<IReadOnlyList<string>> _baseDirectoryProvider;
-    private readonly Func<string, string, (bool Succeeded, int Win32Error)> _junctionCreator;
+    private readonly Func<string, string, (bool Succeeded, int Win32Error, nint LockHandle)> _junctionCreator;
     private readonly Func<int, string?, bool> _ownerProcessAliveChecker;
     private readonly Func<int> _currentPidProvider;
     private readonly TimeProvider _timeProvider;
@@ -171,7 +205,13 @@ internal sealed partial class AsciiJunctionLaunchBridge
         _baseDirectoryProvider = explicitBaseDirectories is not null
             ? () => explicitBaseDirectories
             : DiscoverDefaultPureAsciiBaseDirectories;
-        _junctionCreator = junctionCreator ?? CreateNtfsDirectoryJunctionWin32;
+        _junctionCreator = junctionCreator is not null
+            ? (jPath, tDir) =>
+            {
+                (bool ok, int err) = junctionCreator(jPath, tDir);
+                return (ok, err, nint.Zero);
+            }
+            : CreateLockedNtfsDirectoryJunctionWin32;
         _ownerProcessAliveChecker = ownerProcessAliveChecker ?? IsOwnerProcessStillAlive;
         _currentPidProvider = currentPidProvider ?? (static () => Environment.ProcessId);
         _timeProvider = timeProvider ?? TimeProvider.System;
@@ -313,65 +353,98 @@ internal sealed partial class AsciiJunctionLaunchBridge
                 continue;
             }
 
-            if (!TryCreateUniqueJunction(baseDir, targetDir, ownerPid, out string? junctionPath, out int win32Err))
+            if (!TryCreateUniqueJunction(baseDir, targetDir, ownerPid, out string? junctionPath, out nint junctionLockHandle, out int win32Err))
             {
                 failureReasons.Add($"在 {baseDir} 创建 NTFS Directory Junction 失败（Win32 错误 {win32Err}）");
                 continue;
             }
 
             string createdJunction = junctionPath!;
-            string leasePath = WriteSidecarLeaseBestEffort(createdJunction, ownerPid, sessionId, targetDir);
+            string? leasePath = null;
+            bool handedOffToLease = false;
 
-            // Resolve launch executable & working directory strictly through the newly created pure-ASCII junction.
-            string junctionExePath = Path.Combine(createdJunction, relExeUnderTarget);
-            string junctionWorkDir = relWorkDirUnderTarget is null
-                ? (shortWorkDir ?? normalizedWorkDir)
-                : string.IsNullOrEmpty(relWorkDirUnderTarget)
-                    ? createdJunction
-                    : Path.Combine(createdJunction, relWorkDirUnderTarget);
-
-            // If the executable filename itself contains non-ASCII characters (without renaming or altering the EXE),
-            // opportunistically probe GetShortPathNameW through the junction path in case the target volume has 8.3 names.
-            if (!SpawnPaths.IsPureAsciiPath(junctionExePath))
+            try
             {
-                string? shortThroughJunction = TryResolveVerifiedPureAsciiShortPath(junctionExePath, expectDirectory: false);
-                if (!string.IsNullOrWhiteSpace(shortThroughJunction))
+                // While holding the FILE_SHARE_READ reparse-point handle (which blocks concurrent retargeting,
+                // deletion, and parent baseDir renaming), re-verify baseDir itself is not a reparse point.
+                if (IsReparsePoint(baseDir))
                 {
-                    junctionExePath = shortThroughJunction;
+                    CloseSafeHandle(ref junctionLockHandle);
+                    TeardownJunctionAndLease(createdJunction, leasePath);
+                    failureReasons.Add($"候选目录持锁复核时检测到重解析点，已安全跳过：{baseDir}");
+                    continue;
                 }
-            }
 
-            // Defense-in-depth: re-verify the executable exists and matches pinned SHA-256 THROUGH the junction path.
-            if (!File.Exists(junctionExePath) || !VerifyOptionalSha256(junctionExePath, expectedSha256))
-            {
-                TeardownJunctionAndLease(createdJunction, leasePath);
-                return new AsciiJunctionLaunchLease(
+                leasePath = WriteSidecarLeaseBestEffort(createdJunction, ownerPid, sessionId, targetDir);
+
+                // Resolve launch executable & working directory strictly through the newly created pure-ASCII junction.
+                string junctionExePath = Path.Combine(createdJunction, relExeUnderTarget);
+                string junctionWorkDir = relWorkDirUnderTarget is null
+                    ? (shortWorkDir ?? normalizedWorkDir)
+                    : string.IsNullOrEmpty(relWorkDirUnderTarget)
+                        ? createdJunction
+                        : Path.Combine(createdJunction, relWorkDirUnderTarget);
+
+                // If the executable filename itself contains non-ASCII characters (without renaming or altering the EXE),
+                // opportunistically probe GetShortPathNameW through the junction path in case the target volume has 8.3 names.
+                if (!SpawnPaths.IsPureAsciiPath(junctionExePath))
+                {
+                    string? shortThroughJunction = TryResolveVerifiedPureAsciiShortPath(junctionExePath, expectDirectory: false);
+                    if (!string.IsNullOrWhiteSpace(shortThroughJunction))
+                    {
+                        junctionExePath = shortThroughJunction;
+                    }
+                }
+
+                // Defense-in-depth: while BOTH OpenVerifiedImageLock (target file) AND junctionLockHandle
+                // (reparse point, FILE_SHARE_READ) are held, re-verify the executable exists and matches pinned SHA-256.
+                if (!File.Exists(junctionExePath) || !VerifyOptionalSha256(junctionExePath, expectedSha256))
+                {
+                    CloseSafeHandle(ref junctionLockHandle);
+                    TeardownJunctionAndLease(createdJunction, leasePath);
+                    return new AsciiJunctionLaunchLease(
+                        AsciiLaunchPathMode.TemporaryNtfsJunction,
+                        normalizedExe,
+                        normalizedWorkDir,
+                        hasNonAsciiFileName: !exeNameIsPureAscii,
+                        sha256VerificationFailed: true,
+                        diagnosticMessage: "通过临时纯 ASCII NTFS Junction 复核修改器 SHA-256 失败，已立即非递归摘除临时联接并拒绝启动。");
+                }
+
+                string? diagnostic = null;
+                if (!SpawnPaths.IsPureAsciiPath(junctionExePath))
+                {
+                    diagnostic =
+                        "已建立临时纯 ASCII NTFS Junction 化解父目录非 ASCII 路径；但修改器可执行文件名自身包含非 ASCII 字符，为保全 SHA-256 钉扎未重命名原文件。";
+                }
+
+                string? capturedLeasePath = leasePath;
+                var lease = new AsciiJunctionLaunchLease(
                     AsciiLaunchPathMode.TemporaryNtfsJunction,
-                    normalizedExe,
-                    normalizedWorkDir,
+                    junctionExePath,
+                    junctionWorkDir,
+                    junctionPath: createdJunction,
+                    leaseMetadataPath: capturedLeasePath,
+                    targetDirectory: targetDir,
                     hasNonAsciiFileName: !exeNameIsPureAscii,
-                    sha256VerificationFailed: true,
-                    diagnosticMessage: "通过临时纯 ASCII NTFS Junction 复核修改器 SHA-256 失败，已立即非递归摘除临时联接并拒绝启动。");
+                    sha256VerificationFailed: false,
+                    diagnosticMessage: diagnostic,
+                    junctionLockHandle: junctionLockHandle,
+                    closeHandleAction: CloseNativeHandle,
+                    teardownAction: () => TeardownJunctionAndLease(createdJunction, capturedLeasePath));
+                handedOffToLease = true;
+                return lease;
             }
-
-            string? diagnostic = null;
-            if (!SpawnPaths.IsPureAsciiPath(junctionExePath))
+            catch
             {
-                diagnostic =
-                    "已建立临时纯 ASCII NTFS Junction 化解父目录非 ASCII 路径；但修改器可执行文件名自身包含非 ASCII 字符，为保全 SHA-256 钉扎未重命名原文件。";
-            }
+                if (!handedOffToLease)
+                {
+                    CloseSafeHandle(ref junctionLockHandle);
+                    TeardownJunctionAndLease(createdJunction, leasePath);
+                }
 
-            return new AsciiJunctionLaunchLease(
-                AsciiLaunchPathMode.TemporaryNtfsJunction,
-                junctionExePath,
-                junctionWorkDir,
-                junctionPath: createdJunction,
-                leaseMetadataPath: leasePath,
-                targetDirectory: targetDir,
-                hasNonAsciiFileName: !exeNameIsPureAscii,
-                sha256VerificationFailed: false,
-                diagnosticMessage: diagnostic,
-                teardownAction: () => TeardownJunctionAndLease(createdJunction, leasePath));
+                throw;
+            }
         }
 
         // 4. Graceful fallback when no pure-ASCII writable NTFS base directory succeeded.
@@ -635,15 +708,30 @@ internal sealed partial class AsciiJunctionLaunchBridge
     /// <summary>
     /// Creates an NTFS Directory Junction (<c>IO_REPARSE_TAG_MOUNT_POINT</c>) directly via Win32
     /// <c>CreateDirectoryW</c> + <c>CreateFileW(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)</c>
-    /// + <c>DeviceIoControl(FSCTL_SET_REPARSE_POINT)</c> without spawning <c>cmd.exe</c> or requiring elevation.
+    /// + <c>DeviceIoControl(FSCTL_SET_REPARSE_POINT)</c> without spawning <c>cmd.exe</c> or requiring elevation,
+    /// closing the handle upon success.
     /// </summary>
-    internal static unsafe (bool Succeeded, int Win32Error) CreateNtfsDirectoryJunctionWin32(
+    internal static (bool Succeeded, int Win32Error) CreateNtfsDirectoryJunctionWin32(
+        string junctionPath,
+        string targetDirectory)
+    {
+        (bool succeeded, int win32Error, nint lockHandle) = CreateLockedNtfsDirectoryJunctionWin32(junctionPath, targetDirectory);
+        CloseSafeHandle(ref lockHandle);
+        return (succeeded, win32Error);
+    }
+
+    /// <summary>
+    /// Creates an NTFS Directory Junction (<c>IO_REPARSE_TAG_MOUNT_POINT</c>) and keeps the
+    /// <c>GENERIC_WRITE | FILE_READ_ATTRIBUTES</c> handle open with <c>FILE_SHARE_READ</c> ONLY (denying
+    /// concurrent write/retarget/delete and parent-directory rename until the caller releases the handle).
+    /// </summary>
+    internal static unsafe (bool Succeeded, int Win32Error, nint LockHandle) CreateLockedNtfsDirectoryJunctionWin32(
         string junctionPath,
         string targetDirectory)
     {
         if (string.IsNullOrWhiteSpace(junctionPath) || string.IsNullOrWhiteSpace(targetDirectory))
         {
-            return (false, 87); // ERROR_INVALID_PARAMETER
+            return (false, 87, nint.Zero); // ERROR_INVALID_PARAMETER
         }
 
         string normalizedJunction = Path.TrimEndingDirectorySeparator(Path.GetFullPath(junctionPath));
@@ -663,19 +751,21 @@ internal sealed partial class AsciiJunctionLaunchBridge
         int totalBufferBytes = 8 + reparseDataLength;
         if (totalBufferBytes > MaxReparseDataBufferSize || reparseDataLength > ushort.MaxValue)
         {
-            return (false, 206); // ERROR_FILENAME_EXCED_RANGE
+            return (false, 206, nint.Zero); // ERROR_FILENAME_EXCED_RANGE
         }
 
         // Atomic create: fails with ERROR_ALREADY_EXISTS if anything already occupies junctionPath.
         if (!CreateDirectoryW(normalizedJunction, nint.Zero))
         {
-            return (false, Marshal.GetLastPInvokeError());
+            return (false, Marshal.GetLastPInvokeError(), nint.Zero);
         }
 
+        // Open strictly with FILE_SHARE_READ (no write/delete share) so concurrent processes cannot retarget,
+        // delete, or replace the junction (or rename its parent directory) before CreateProcessW completes.
         nint handle = CreateFileW(
             normalizedJunction,
-            GenericWrite,
-            FileShareAll,
+            GenericWrite | FileReadAttributes,
+            FileShareRead,
             nint.Zero,
             OpenExisting,
             FileFlagBackupSemantics | FileFlagOpenReparsePoint,
@@ -685,9 +775,10 @@ internal sealed partial class AsciiJunctionLaunchBridge
         {
             int openErr = Marshal.GetLastPInvokeError();
             _ = RemoveDirectoryW(normalizedJunction);
-            return (false, openErr);
+            return (false, openErr, nint.Zero);
         }
 
+        bool succeeded = false;
         try
         {
             byte[] reparseBuffer = new byte[totalBufferBytes];
@@ -719,22 +810,64 @@ internal sealed partial class AsciiJunctionLaunchBridge
             if (!ok)
             {
                 int ioctlErr = Marshal.GetLastPInvokeError();
-                _ = CloseHandle(handle);
-                handle = nint.Zero;
+                CloseSafeHandle(ref handle);
                 // Remove only the empty directory we just created (non-recursive).
                 _ = RemoveDirectoryW(normalizedJunction);
-                return (false, ioctlErr);
+                return (false, ioctlErr, nint.Zero);
             }
 
-            return (true, 0);
+            succeeded = true;
+            return (true, 0, handle);
         }
         finally
         {
-            if (handle != nint.Zero && handle != InvalidHandleValue)
+            if (!succeeded)
             {
-                _ = CloseHandle(handle);
+                CloseSafeHandle(ref handle);
             }
         }
+    }
+
+    /// <summary>
+    /// Diagnostic helper used by tests to prove a concurrent process cannot open a locked junction with
+    /// <c>GENERIC_WRITE</c> (to retarget via <c>FSCTL_SET_REPARSE_POINT</c>) while the launch lock is held.
+    /// </summary>
+    internal static (bool Opened, int Win32Error) TryOpenReparsePointForWriteProbe(string junctionPath)
+    {
+        nint handle = CreateFileW(
+            junctionPath,
+            GenericWrite,
+            FileShareAll,
+            nint.Zero,
+            OpenExisting,
+            FileFlagBackupSemantics | FileFlagOpenReparsePoint,
+            nint.Zero);
+
+        if (handle == nint.Zero || handle == InvalidHandleValue)
+        {
+            return (false, Marshal.GetLastPInvokeError());
+        }
+
+        _ = CloseHandle(handle);
+        return (true, 0);
+    }
+
+    /// <summary>
+    /// Diagnostic helper used by tests to probe single-shot <c>RemoveDirectoryW</c> error code on a locked junction.
+    /// </summary>
+    internal static (bool Removed, int Win32Error) TryRemoveDirectoryDirectProbe(string junctionPath)
+    {
+        if (!IsNtfsMountPoint(junctionPath))
+        {
+            return (false, 87);
+        }
+
+        if (RemoveDirectoryW(junctionPath))
+        {
+            return (true, 0);
+        }
+
+        return (false, Marshal.GetLastPInvokeError());
     }
 
     /// <summary>
@@ -871,9 +1004,11 @@ internal sealed partial class AsciiJunctionLaunchBridge
         string targetDir,
         int ownerPid,
         out string? createdJunctionPath,
+        out nint lockHandle,
         out int lastWin32Error)
     {
         createdJunctionPath = null;
+        lockHandle = nint.Zero;
         lastWin32Error = 0;
 
         Span<byte> nonceBytes = stackalloc byte[4];
@@ -885,13 +1020,15 @@ internal sealed partial class AsciiJunctionLaunchBridge
                 $"j_{ownerPid}_{Convert.ToHexStringLower(nonceBytes)}");
             string candidatePath = Path.Combine(baseDir, name);
 
-            (bool succeeded, int win32Err) = _junctionCreator(candidatePath, targetDir);
+            (bool succeeded, int win32Err, nint handle) = _junctionCreator(candidatePath, targetDir);
             if (succeeded)
             {
                 createdJunctionPath = candidatePath;
+                lockHandle = handle;
                 return true;
             }
 
+            CloseSafeHandle(ref handle);
             lastWin32Error = win32Err;
             if (win32Err != ErrorAlreadyExists)
             {
@@ -921,8 +1058,10 @@ internal sealed partial class AsciiJunctionLaunchBridge
                 TargetDirectory: targetDir,
                 CreatedAtUtc: _timeProvider.GetUtcNow());
 
-            string json = JsonSerializer.Serialize(record, LeaseJsonOptions);
-            File.WriteAllText(leasePath, json, Encoding.UTF8);
+            byte[] utf8Bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(record, LeaseJsonOptions));
+            // Use atomic FileMode.CreateNew so an elevated worker never follows or overwrites a pre-planted symlink.
+            using var fs = new FileStream(leasePath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+            fs.Write(utf8Bytes, 0, utf8Bytes.Length);
         }
         catch
         {
@@ -934,10 +1073,26 @@ internal sealed partial class AsciiJunctionLaunchBridge
 
     private static void TeardownJunctionAndLease(string junctionPath, string? leasePath)
     {
-        _ = TryRemoveJunctionNonRecursive(junctionPath);
-        if (!string.IsNullOrWhiteSpace(leasePath))
+        bool removed = TryRemoveJunctionNonRecursive(junctionPath);
+        // Only delete sidecar lease once the junction is actually gone; keep metadata on failure for next sweep.
+        if (!string.IsNullOrWhiteSpace(leasePath) && (removed || !IsNtfsMountPoint(junctionPath)))
         {
             TryDeleteSidecarLeaseFile(leasePath);
+        }
+    }
+
+    private static void CloseSafeHandle(ref nint handle)
+    {
+        nint toClose = handle;
+        handle = nint.Zero;
+        CloseNativeHandle(toClose);
+    }
+
+    private static void CloseNativeHandle(nint handle)
+    {
+        if (handle != nint.Zero && handle != InvalidHandleValue)
+        {
+            _ = CloseHandle(handle);
         }
     }
 

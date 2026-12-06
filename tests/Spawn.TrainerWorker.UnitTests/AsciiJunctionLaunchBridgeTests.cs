@@ -468,8 +468,9 @@ public sealed class AsciiJunctionLaunchBridgeTests
         Task<int> workerRunTask = app.RunAsync();
         _ = await server.WaitForAuthenticatedClientAsync(currentPid, TimeSpan.FromSeconds(5));
 
-        // 0. Startup orphan sweep MUST have removed the stale dead-PID junction and preserved target files!
-        Assert.False(Directory.Exists(orphanJunction));
+        // 0. Post-auth startup orphan sweep MUST remove the stale dead-PID junction and preserve target files!
+        bool orphanSwept = await WaitUntilAsync(() => !Directory.Exists(orphanJunction), TimeSpan.FromSeconds(3));
+        Assert.True(orphanSwept, "Expected post-auth startup orphan sweep to remove stale dead-PID junction.");
         Assert.Equal("ORPHAN-TARGET-SAFE", File.ReadAllText(orphanSentinel, Encoding.UTF8));
 
         // 1. Natural trainer exit: stage TestStub inside a Chinese subdirectory with a stop-signal file.
@@ -505,6 +506,7 @@ public sealed class AsciiJunctionLaunchBridgeTests
         Assert.NotNull(activeLease1);
         Assert.Equal(AsciiLaunchPathMode.TemporaryNtfsJunction, activeLease1!.Mode);
         Assert.NotNull(activeLease1.JunctionPath);
+        Assert.False(activeLease1.IsLaunchLockHeld);
         Assert.True(SpawnPaths.IsPureAsciiPath(activeLease1.LaunchExecutablePath));
         Assert.True(SpawnPaths.IsPureAsciiPath(activeLease1.LaunchWorkingDirectory));
         Assert.True(AsciiJunctionLaunchBridge.IsNtfsMountPoint(activeLease1.JunctionPath!));
@@ -513,9 +515,12 @@ public sealed class AsciiJunctionLaunchBridgeTests
         int[] pids1 = await TrainerSandboxJobAndWorkerTests.WaitForPidCountAsync(pidDir1, 1, TimeSpan.FromSeconds(15));
         Assert.Contains(launch1.TrainerPid, pids1);
 
-        // Verify 0x1000 image path inspection still works cleanly for audio/process tracking while running via junction.
+        // Verify 0x1000 image path inspection resolves back inside TrainerSandboxDirectory for TrainerAudioController matching.
         string? observedImagePath = SafeProcessInspector.TryGetProcessExecutablePath(launch1.TrainerPid);
         Assert.False(string.IsNullOrWhiteSpace(observedImagePath));
+        string normalizedSandboxPrefix = Path.TrimEndingDirectorySeparator(Path.GetFullPath(paths.TrainerSandboxDirectory))
+            + Path.DirectorySeparatorChar;
+        Assert.StartsWith(normalizedSandboxPrefix, Path.GetFullPath(observedImagePath!), StringComparison.OrdinalIgnoreCase);
 
         string junctionPath1 = activeLease1.JunctionPath!;
 
@@ -619,6 +624,153 @@ public sealed class AsciiJunctionLaunchBridgeTests
         Assert.Equal("STOP-SAFE", File.ReadAllText(sentinel3, Encoding.UTF8));
 
         Assert.Equal(0, await workerRunTask2.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task PrepareLaunchPath_JunctionLockHandle_BlocksRetargetRemoveAndBaseRenameWhileAllowingLaunchAtomically()
+    {
+        using var fixture = new IsolatedJunctionTestFixture();
+        string pidDir = IsolatedJunctionTestFixture.CreateDirectory(Path.Combine(fixture.RootDir, "pids-toctou"));
+        string stopSignal = Path.Combine(fixture.RootDir, "stop-toctou.flag");
+        string nonAsciiDir = IsolatedJunctionTestFixture.CreateDirectory(Path.Combine(fixture.RootDir, "中文锁定沙箱", "中文锁定目录"));
+        string stubExe = IsolatedJunctionTestFixture.StageTestStub(nonAsciiDir, new
+        {
+            depth = 0,
+            childrenPerNode = 0,
+            pidDirectory = pidDir,
+            stopSignalFile = stopSignal,
+            maxLifetimeMs = 15000,
+        });
+        string sentinelPath = IsolatedJunctionTestFixture.StageDummyFile(nonAsciiDir, "locked-sentinel.txt", "LOCKED-INTACT");
+        string sha256 = TrainerLaunchValidator.ComputeFileSha256Hex(stubExe);
+
+        var bridge = new AsciiJunctionLaunchBridge(
+            shortPathResolver: static _ => null,
+            explicitBaseDirectories: [fixture.JunctionBaseDir]);
+
+        string? junctionPath;
+        using (FileStream? imageLock = TrainerLaunchValidator.OpenVerifiedImageLock(stubExe, sha256))
+        {
+            Assert.NotNull(imageLock);
+
+            using AsciiJunctionLaunchLease lease = bridge.PrepareLaunchPath(stubExe, nonAsciiDir, sha256, "sess-toctou");
+            junctionPath = lease.JunctionPath;
+
+            Assert.Equal(AsciiLaunchPathMode.TemporaryNtfsJunction, lease.Mode);
+            Assert.NotNull(junctionPath);
+            Assert.True(lease.IsLaunchLockHeld);
+
+            // 1. While FILE_SHARE_READ lock is held, concurrent GENERIC_WRITE retarget probe MUST fail with ERROR_SHARING_VIOLATION (32).
+            (bool openedForWrite, int writeErr) = AsciiJunctionLaunchBridge.TryOpenReparsePointForWriteProbe(junctionPath!);
+            Assert.False(openedForWrite);
+            Assert.Equal(32, writeErr);
+
+            // 2. Concurrent RemoveDirectoryW probe MUST also fail with ERROR_SHARING_VIOLATION (32).
+            (bool removedWhileLocked, int removeErr) = AsciiJunctionLaunchBridge.TryRemoveDirectoryDirectProbe(junctionPath!);
+            Assert.False(removedWhileLocked);
+            Assert.Equal(32, removeErr);
+
+            // 3. Parent base directory CANNOT be renamed/swapped while the child junction lock handle is open.
+            string swappedBase = fixture.JunctionBaseDir + "_swapped";
+            Assert.ThrowsAny<IOException>(() => Directory.Move(fixture.JunctionBaseDir, swappedBase));
+            Assert.False(Directory.Exists(swappedBase));
+
+            // 4. SHA-256 read verification and atomic LaunchAtomically inside KILL_ON_JOB_CLOSE Job MUST succeed while locked!
+            Assert.Equal(sha256, TrainerLaunchValidator.ComputeFileSha256Hex(lease.LaunchExecutablePath));
+
+            using var job = new TrainerSandboxJob();
+            SandboxLaunchResult launch = job.LaunchAtomically(
+                lease.LaunchExecutablePath,
+                lease.LaunchWorkingDirectory,
+                hideOriginalWindow: true);
+            Assert.True(launch.Succeeded, launch.ErrorMessage);
+
+            // 5. Release launch lock immediately after CreateProcessW -> junction stays alive while stub runs.
+            lease.ReleaseLaunchLock();
+            Assert.False(lease.IsLaunchLockHeld);
+            Assert.True(AsciiJunctionLaunchBridge.IsNtfsMountPoint(junctionPath!));
+
+            int[] pids = await TrainerSandboxJobAndWorkerTests.WaitForPidCountAsync(pidDir, 1, TimeSpan.FromSeconds(15));
+            Assert.Contains(launch.RootProcessId, pids);
+
+            File.WriteAllText(stopSignal, "stop", Encoding.UTF8);
+            _ = await job.ActiveProcessZeroTask.WaitAsync(TimeSpan.FromSeconds(15));
+
+            // 6. Teardown after unlock cleanly removes ONLY the reparse point.
+            lease.Dispose();
+        }
+
+        Assert.False(Directory.Exists(junctionPath!));
+        Assert.Equal(sha256, TrainerLaunchValidator.ComputeFileSha256Hex(stubExe));
+        Assert.Equal("LOCKED-INTACT", File.ReadAllText(sentinelPath, Encoding.UTF8));
+    }
+
+    [Fact]
+    public async Task TrainerWorkerApplication_UnauthenticatedRejection_DoesNotTriggerStaleJunctionSweep()
+    {
+        using var fixture = new IsolatedJunctionTestFixture();
+        Directory.CreateDirectory(fixture.JunctionBaseDir);
+
+        string orphanTarget = IsolatedJunctionTestFixture.CreateDirectory(Path.Combine(fixture.RootDir, "未鉴权隔离目标"));
+        string orphanJunction = Path.Combine(fixture.JunctionBaseDir, "j_999999_deadbeef");
+        (bool ok, int err) = AsciiJunctionLaunchBridge.CreateNtfsDirectoryJunctionWin32(orphanJunction, orphanTarget);
+        Assert.True(ok, $"Failed to create orphan test junction (Win32 error {err}).");
+
+        try
+        {
+            string dataRoot = IsolatedJunctionTestFixture.CreateDirectory(Path.Combine(fixture.RootDir, "data"));
+            SpawnPaths paths = SpawnPaths.CreateIsolated(dataRoot);
+            paths.EnsureDirectoriesExist();
+
+            string pipeName = paths.CreateTrainerSessionPipeName();
+            int currentPid = Environment.ProcessId;
+            string currentExe = Environment.ProcessPath!;
+
+            await using var server = new TrainerPipeServer(new TrainerPipeServerOptions
+            {
+                PipeName = pipeName,
+                ExpectedWorkerExecutablePaths = [currentExe],
+            });
+            server.StartListening();
+
+            var bridge = new AsciiJunctionLaunchBridge(explicitBaseDirectories: [fixture.JunctionBaseDir]);
+
+            // Wrong ExpectedHostExecutablePath forces mutual authentication failure (exit code 4).
+            var app = new TrainerWorkerApplication(
+                new TrainerWorkerCliOptions(
+                    currentPid,
+                    pipeName,
+                    server.LaunchNonce,
+                    ExpectedHostExecutablePath: Path.Combine(fixture.RootDir, "NonExistentExpectedHost.exe")),
+                antiCheatProbe: new CleanAntiCheatProbe(),
+                junctionBridge: bridge);
+
+            int exitCode = await app.RunAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(4, exitCode);
+
+            // Unauthenticated worker MUST NOT touch the filesystem or sweep stale junctions!
+            Assert.True(AsciiJunctionLaunchBridge.IsNtfsMountPoint(orphanJunction));
+        }
+        finally
+        {
+            _ = AsciiJunctionLaunchBridge.TryRemoveJunctionNonRecursive(orphanJunction);
+        }
+    }
+
+    private static async Task<bool> WaitUntilAsync(Func<bool> predicate, TimeSpan timeout)
+    {
+        DateTimeOffset deadline = DateTimeOffset.UtcNow + timeout;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            if (predicate())
+            {
+                return true;
+            }
+
+            await Task.Delay(25);
+        }
+
+        return predicate();
     }
 
     private sealed class CleanAntiCheatProbe : IAntiCheatSystemProbe

@@ -50,15 +50,18 @@ internal sealed class TrainerWorkerApplication
     private readonly TimeSpan _autoHideWindowDuration;
     private readonly TimeSpan _autoHidePollInterval;
     private readonly AsciiJunctionLaunchBridge _junctionBridge;
+    private readonly bool _hasExplicitJunctionBridge;
 
     private readonly Lock _sessionGate = new();
     private readonly Lock _windowVisibilityGate = new();
+    private readonly Lock _startupSweepGate = new();
     private TrainerSandboxJob? _activeJob;
     private AsciiJunctionLaunchLease? _activeJunctionLease;
     private string? _activeSessionId;
     private int _activeHoldMs = TrainerSettingsDto.DefaultHotkeyHoldMs;
     private CancellationTokenSource? _autoHideCts;
     private int _sessionEndedSent;
+    private bool _startupSweepCompleted;
 
     internal AsciiJunctionLaunchLease? ActiveJunctionLease
     {
@@ -100,6 +103,7 @@ internal sealed class TrainerWorkerApplication
         _autoHidePollInterval = autoHidePollInterval is { } interval && interval > TimeSpan.Zero
             ? interval
             : TimeSpan.FromMilliseconds(100);
+        _hasExplicitJunctionBridge = junctionBridge is not null;
         _junctionBridge = junctionBridge ?? new AsciiJunctionLaunchBridge();
     }
 
@@ -185,9 +189,6 @@ internal sealed class TrainerWorkerApplication
 
     public async Task<int> RunAsync(CancellationToken cancellationToken = default)
     {
-        // Best-effort startup sweep of stale temporary ASCII junctions left by previously crashed workers.
-        TryCleanupStaleJunctionsOnStartup();
-
         // Open parent Host process handle strictly with PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE.
         nint hostHandle = SafeProcessInspector.TryOpenSynchronizeHandle(_cliOptions.HostPid);
         if (hostHandle == nint.Zero)
@@ -262,6 +263,8 @@ internal sealed class TrainerWorkerApplication
         try
         {
             await client.ConnectAndAuthenticateAsync(TimeSpan.FromSeconds(5), shutdownCts.Token).ConfigureAwait(false);
+            // Sweep stale orphan junctions strictly AFTER mutual Host authentication succeeds.
+            EnsurePostAuthStartupSweep();
             using var reg = shutdownCts.Token.Register(() => exitCompletion.TrySetResult(0));
             return await exitCompletion.Task.ConfigureAwait(false);
         }
@@ -352,6 +355,7 @@ internal sealed class TrainerWorkerApplication
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        EnsurePostAuthStartupSweep();
         if (request is null)
         {
             return Task.FromResult(new TrainerLaunchResponse
@@ -562,10 +566,20 @@ internal sealed class TrainerWorkerApplication
             });
         }
 
-        SandboxLaunchResult launchResult = job.LaunchAtomically(
-            junctionLease.LaunchExecutablePath,
-            junctionLease.LaunchWorkingDirectory,
-            request.HideOriginalWindow);
+        SandboxLaunchResult launchResult;
+        try
+        {
+            launchResult = job.LaunchAtomically(
+                junctionLease.LaunchExecutablePath,
+                junctionLease.LaunchWorkingDirectory,
+                request.HideOriginalWindow);
+        }
+        finally
+        {
+            // Release the junction's FILE_SHARE_READ TOCTOU lock as soon as CreateProcessW has mapped the image,
+            // keeping the junction alive on disk for the running trainer until exit/stop teardown.
+            junctionLease.ReleaseLaunchLock();
+        }
 
         if (!launchResult.Succeeded)
         {
@@ -932,15 +946,33 @@ internal sealed class TrainerWorkerApplication
         lease?.Dispose();
     }
 
-    private void TryCleanupStaleJunctionsOnStartup()
+    private void EnsurePostAuthStartupSweep()
     {
-        try
+        lock (_startupSweepGate)
         {
-            _ = _junctionBridge.CleanupStaleJunctions();
-        }
-        catch
-        {
-            // Startup orphan sweep is strictly best-effort and must never block Worker startup.
+            if (_startupSweepCompleted)
+            {
+                return;
+            }
+
+            _startupSweepCompleted = true;
+
+            // Test isolation guard: never sweep machine-global %TEMP%/%PUBLIC% spawn_tr_j roots
+            // during spawn-test-ipc-* runs unless an isolated test junctionBridge was explicitly injected.
+            if (!_hasExplicitJunctionBridge
+                && _cliOptions.PipeName.StartsWith("spawn-test-ipc-", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            try
+            {
+                _ = _junctionBridge.CleanupStaleJunctions();
+            }
+            catch
+            {
+                // Startup orphan sweep is strictly best-effort and must never block Worker operation.
+            }
         }
     }
 

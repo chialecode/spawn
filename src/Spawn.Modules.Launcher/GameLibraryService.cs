@@ -803,6 +803,19 @@ public sealed class GameLibraryService : IGameLibraryService
         // Static anti_cheat_tier is NEVER altered by VerifiedOfflineBypass.
         var updatedStaticTier = update.AntiCheatTier ?? existing.AntiCheatTier;
 
+        // Unified LaunchArguments clear semantics:
+        // - ClearLaunchArguments == true -> null
+        // - LaunchArguments == null -> preserve existing (partial metadata update)
+        // - LaunchArguments is empty/whitespace -> normalize to null
+        // - LaunchArguments is non-empty -> trimmed string
+        string? newLaunchArguments = update.ClearLaunchArguments
+            ? null
+            : update.LaunchArguments is null
+                ? existing.LaunchArguments
+                : string.IsNullOrWhiteSpace(update.LaunchArguments)
+                    ? null
+                    : update.LaunchArguments.Trim();
+
         var updated = existing with
         {
             Title = newTitle,
@@ -810,7 +823,7 @@ public sealed class GameLibraryService : IGameLibraryService
             ExecutableRelPath = !string.IsNullOrWhiteSpace(update.ExecutableRelPath)
                 ? update.ExecutableRelPath.Trim()
                 : existing.ExecutableRelPath,
-            LaunchArguments = update.LaunchArguments ?? existing.LaunchArguments,
+            LaunchArguments = newLaunchArguments,
             PlatformSource = update.PlatformSource ?? existing.PlatformSource,
             AntiCheatTier = updatedStaticTier,
             AntiCheatSignature = update.AntiCheatSignature ?? existing.AntiCheatSignature,

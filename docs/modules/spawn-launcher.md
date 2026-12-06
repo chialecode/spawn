@@ -256,6 +256,20 @@ flowchart LR
    - 经由 Steam 启动的游戏由 `steam.exe` 派生，SPAWN **不向 `steam.exe` 挂载 `JobObject`**，而是通过桌面外壳脱钩拉起后转入纯 `0x1000` 安装目录只读进程追踪，并启用**扩展的 Steam 冷启动观察窗口**（覆盖 Steam 登录、客户端更新与着色器预缓存耗时），防止 `ShellBreakingWatch` 过早超时导致游玩计时、自动存档监听或修改器联锁误判退出。
    - **反作弊隔离铁律**：① 正版 `SteamLocal` `Tier 2/3` 游戏通过 Steam 启动时**强制走受保护启动通道并忽略 `VerifiedOfflineBypass`**（因为 Steam 会直接拉起官方反作弊引导器），完整执行高敏 Worker 排空、`explorer.exe` 血缘脱钩与退出后 15 秒反作弊残影冷却；② 非 Steam 来源的 `Tier 2/3` 游戏**硬性禁止**通过非 Steam 快捷方式启动，避免 Steam 覆盖层注入与内核反作弊冲突。
 
+### 4.7 通用游戏语言探测、无损切换与引擎快捷启动参数（#103）
+
+为解决依赖 `ISteamApps::GetCurrentGameLanguage()` 的离线单机游戏（尤其是深层嵌套 `Engine\Binaries\ThirdParty\Steamworks\...` 的 UE4/5 作品）缺乏游戏内文本语言切换菜单、手工编辑易误改 `account_steamid` 或破坏编码/引号格式的问题，`Spawn.Contracts` 与 `Spawn.Modules.Launcher` 提供 `IGameLanguageService`、`GameLanguageConfigPatcher` 与 `LaunchArgumentHelper`：
+
+1. **多流派配置探测与主/附属分离**：
+   - 独立执行受限深度遍历（主树深度至 `7` 层，附属目录如 `Artbook`、`Soundtrack`、`OST`、`Bonus`、`Redist` 等扩展至 `8` 层，跳过重型资源目录与重解析点），完整覆盖现代 `gbe_fork`（`<dll_dir>\steam_settings\configs.user.ini`、`[user::general]/language` 及同目录 `supported_languages.txt` 校验；`ColdClientLoader.ini` 委托伴随 `steam_settings\`）、旧版 Goldberg（`force_language.txt` / `language.txt`）、CODEX/RUNE/PLAZA（`steam_emu.ini` / `codex.ini` / `rune.ini`，兼容取消 `#`/`;` 注释行）、TENOKE（`tenoke.ini` `[TENOKE]`/`[USER]`，**强制 TOML 双引号与 UTF-8 无 BOM 写回**）、FLT（`flt.ini` 独立扫描，不受成就探测跳过 FLT 影响）、SmartSteamEmu（`SmartSteamEmu.ini`）、Online-Fix（`OnlineFix.ini`，兼容取消注释）、ALI213（`ALI213.ini` / `Valve.ini`）、3DM（`3DMGAME.ini`，原值为 `zh-Hans-CN` 等 IETF 标记时保持 IETF 映射）、通用 Steam 模拟器（`steam_api.ini` / `skidrow.ini` / `hlm.ini` / `ds.ini` / `cream_api.ini`）及 GOG 离线版（`goggame-<id>.info` JSON `language`/`languages` 同步映射 + `language_setup.exe` 探测）。
+   - 依据非附属目录优先、与主程序及 `steam_api64.dll` 同目录优先、配置专用度与目录深度对候选排序，定位唯一主配置；附属组件配置（如数字画集、原声音乐）单独列出，默认仅修改主配置，按需可选同步修改。
+   - **Steam 官方正版只读识别**：扩展 `GameDirectoryScanner.TryParseAppManifestText` 解析 `appmanifest_<id>.acf` 的 `UserConfig.language`（回退 `MountedConfig.language`），仅只读展示当前语言，绝不写入 `steamapps\common` 或 `appmanifest_*.acf`。
+2. **硬性安全围栏与格式无损原子回滚**：
+   - 在服务层强制校验写入/还原及启动 `language_setup.exe` 的硬前提：`AntiCheatTier == Tier0`、`PlatformSource != SteamLocal`、目标安装目录（含规范路径与符号链接解析目标）不位于 `\steamapps\common\`、游戏当前未运行，且配置文件与备份路径严格位于 `InstallDir` 内无相对跳转或符号链接越界。
+   - 逐行修补目标键的值，原样保留注释、空行、编码/BOM（TENOKE 强制无 BOM）、CRLF/LF 换行以及 `account_steamid`、`AppId`、DLC 列表与 GOG `playTasks`；首次修改前一次性创建 `<config>.spawn_lang.bak`（后续重复切换绝不覆盖原始备份），经 `.spawn_tmp` + `FileOptions.WriteThrough` 原子替换；`RestoreOriginalAsync` 字节级精确还原原始配置并清理 `.spawn_lang.bak`。
+3. **引擎感知快捷启动参数胶囊与 `LaunchArguments` 清空语义**：
+   - `LaunchArgumentHelper` 离线识别 `Unreal`、`Unity`、`Source` 与通用游戏，提供对应常用启动参数预设及纯函数去重开关 `ToggleLaunchArgumentToken`；`GameMetadataUpdate` 新增 `ClearLaunchArguments` 并与空字符串统一归一为 `null`（缺省 `null` 仍保留原值以兼容局部元数据更新）。
+
 ---
 
 ## 5. 跨模块协同契约
@@ -300,3 +314,5 @@ flowchart LR
    - 模拟 `Tier 3` 会话退出后伴生进程驻留 `4s`，验证在 `4s + 15s` 窗口内请求启动 `TrainerWorker` 100% 抛出 `AntiCheatCooldownActiveException`，窗口结束后自动放行。
 6. **Steam 探测、Binary VDF 序列化与快捷方式同步单元测试（100% 离线沙箱）**：
    - 注入虚拟 `ISteamEnvironmentProbe`、`ISteamProcessController` 与 `ManualTimeProvider`，覆盖目录/EXE 手动覆写与注册表多级回退、`loginusers.vdf` 解析与 Steam64/Steam32 互转、Binary KeyValues1 全字段类型（`0x00`–`0x08`）无损字节回环与 `appid`/`rungameid` 位级校验、`.spawn.bak` 原子写入、`Tier 2/3` 非 Steam 硬拦截、优雅重启确认/超时保护及合成 PE `RT_MANIFEST` 提权检测，全程零触碰本机真实 Steam 或注册表。
+7. **游戏语言探测、无损切换与快捷启动参数单元测试（100% 离线合成夹具）**：
+   - 覆盖 UE4/5 深度 7 `gbe_fork` 与 `Artbook`/`Soundtrack` 附属副本隔离及同步、`supported_languages.txt` 缺失告警、Goldberg 纯文本、CODEX/RUNE/Online-Fix 取消注释、TENOKE TOML 双引号与 UTF-8 无 BOM、FLT/SSE/ALI213/3DM（含 IETF 保留）/通用模拟器、GOG `goggame-*.info` 与 `language_setup.exe` 安全代理启动、Steam `appmanifest_*.acf` 只读解析、`Tier 1~3`/`steamapps\common`/运行中/路径越界安全围栏、首次 `.spawn_lang.bak` 不覆写与字节级精确还原、引擎快捷参数去重切换及 `LaunchArguments` 清空语义。

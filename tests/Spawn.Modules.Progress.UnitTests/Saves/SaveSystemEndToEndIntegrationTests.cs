@@ -14,6 +14,7 @@ namespace Spawn.Modules.Progress.UnitTests.Saves;
 /// atomic rollback with <c>PreRollbackSafety</c>, and 32MB SPPK cloud sync between two isolated machines
 /// including offline divergence branch preservation.
 /// </summary>
+[Trait("Category", "SlowIntegration")]
 public sealed class SaveSystemEndToEndIntegrationTests
 {
     [Fact]

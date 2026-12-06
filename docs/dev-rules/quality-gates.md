@@ -1,20 +1,21 @@
-# 质量门禁、两级验证与前台静音规范
+# 质量门禁、分级验证与前台静音规范
 
 本规范定义 SPAWN 从文档治理到 `.NET 11` 原生 C# 工程落地的自动化质量门禁体系。核心铁律：**只报告真实执行过的检查结果；缺环境、缺硬件或尚未建立的检查必须诚实标记为 `not-run`，绝不伪造或推导为 `passed`**。
 
 ---
 
-## 1. 两级门禁体系设计（`M1`~`M2` 已启用与后续演进）
+## 1. 分级门禁体系设计（Tier 0 ~ Tier 3）
 
 <a id="gate-tiers"></a>
 
-为兼顾日常高频编码迭代的极速反馈与阶段交付时的严苛安全把关，SPAWN 实行**快速门禁 + 整阶段交付门禁**两级分层：
+为兼顾日常高频编码迭代的极速反馈与阶段交付/每周构建的严苛安全把关，SPAWN 实行**文档门禁 + 本地快速门禁（Tier 1）+ PR CI 门禁（Tier 2）+ 每周构建与整阶段交付门禁（Tier 3）**分级策略：
 
 | 门禁层级 | 当前状态 | 触发运行场景 | 核心执行命令与检查内容 |
 | :--- | :--- | :--- | :--- |
-| **Level 0：文档与公开卫生门禁** | **`M1` 起已启用并强制执行**（本地必跑 + GitHub Actions 必需检查 `repository-quality`） | 任何 `.md` / `.json` / `.github` 修改、每次 `git commit` 前及所有 PR | `python -B scripts/check_docs.py`<br/>`git diff --check`<br/>（Python 3.12+ 标准库零依赖，`< 3s` 完成全仓校验） |
-| **Level 1：日常快速门禁（Quick Gate）** | **`M2` 起已启用并强制执行**（`scripts/quick_gate.py`，本机 pre-push hook 自动运行；CI 的 `repository-quality` 跑同样的文档检查、发布与打包工具单元测试、Release 构建与全量测试，另查 DCO 与 `installer/spawn.nsi` 全身份 `-WX` 只编译检查且不在 CI 运行安装器） | 每次改动的实现、审查修复与提交前自检（低优先级静默运行，耗时 `5 分钟内`） | `python -B scripts/quick_gate.py` 依次静默串联：`check_docs.py` → `test_release.py`（发布工具离线单元测试，含 `sign_update.cs` 签名往返）→ `test_package.py`（NSIS 打包与开发版自动安装离线单元测试）→ `dotnet build Spawn.sln -c Release` → `dotnet test Spawn.sln -c Release --no-build`（覆盖全部 4 个测试工程：`Spawn.Architecture.GateTests`、`Spawn.Core.UnitTests`、`Spawn.Modules.Progress.UnitTests`、`Spawn.TrainerWorker.UnitTests`，含 `PEReader` IAT 审计与 `spawn-dev-test` 打包隔离演练；测试步骤将 `HTTP(S)_PROXY` 指向本地死端口作为离线网络绊线，**测试一律禁止访问真实网络**，外部 HTTP 一律用进程内假 `HttpMessageHandler`）→ `git diff --check`；子进程输出按 UTF-8 优先、本机代码页回退解码，兼容 GBK 控制台 |
-| **Level 2：整阶段完整交付门禁（Stage Gate）** | **`M2` 起已启用并随 `M3`~`M6` 扩充** | 发布前，以及改到打包、安装、更新、签名或发布链路时，在同一源码指纹下完整执行 | Release 全量干净构建 + `Spawn.Architecture.GateTests` 真实二进制 `PEReader` IAT 全表扫描 + `Spawn.Core.UnitTests` 全流派离线模拟器/GOG Comet/原生存档/进程追踪/IPC 确定性测试（`M3`~`M6` 递增扩充 `FastCDC`、WAL 断电恢复、Junction 防误删、DAG 与蓝图 VM 测试）+ NuGet 7 天冷却与已知漏洞审计（`dotnet list package --vulnerable`） |
+| **Level 0：文档与公开卫生门禁** | **`M1` 起已启用并强制执行**（本地必跑 + GitHub Actions 必需检查 `repository-quality`） | 任何 `.md` / `.json` / `.github` 修改、每次 `git commit` 前及所有 PR（含纯文档 PR 快路径） | `python -B scripts/check_docs.py`<br/>`git diff --check`<br/>（Python 3.12+ 标准库零依赖，校验注册表、链接锚点、Workflow SHA 钉扎、PR 模板纯列表卫生与零私密/路径泄露） |
+| **Tier 1：本地快速门禁与 `pre-push`（Quick Gate）** | **`M2` 起启用，现支持智能自动分级**（`scripts/quick_gate.py`，本机 `.githooks/pre-push` 自动运行） | 每次改动的实现、审查修复与 push 前自检（低优先级静默运行） | `python -B scripts/quick_gate.py`（默认 `auto` 模式）依次静默串联：`check_docs.py` → `test_release.py` → `test_package.py` → `dotnet build Spawn.sln -c Release` → 离线网络绊线 `dotnet test Spawn.sln -c Release --no-build --blame-hang-timeout` → `git diff --check`。<br/>常规代码改动默认跳过 `Category=Installer`（`spawn-dev-test` 打包安装演练）并对 Python 工具套件使用 `--fast` 子集；**始终必跑 P0 `CleanHostArchitectureGateTests`、`MainWindow` 无头 STA 初始化、静态 Pack URI、`TypeScale`、`PlayerLanguage` 与 `ReleaseWorkflowGateTests`**。改动相对 `merge-base origin/main HEAD` 触及 `installer/`、`scripts/package.py`、`scripts/release.py`、`scripts/sign_update.cs`、`assets/icon*`、`release-keys/`、宿主 `.csproj`、`Directory.*.props`、`global.json` 或工作流时自动升级为全量。另支持 `--fast`（显式 Tier 1 快速）、`--inner`（内循环跳过 `Category=Installer` 与 `Category=SlowIntegration`）与 `--full`（整套交付门禁）。 |
+| **Tier 2：PR / Push CI 必需门禁（`repository-quality`）** | **已启用并绑定 `main-protection` 规则集**（`.github/workflows/ci.yml`） | 每个 PR 与 `main` 推送 | 单一必需作业 `repository-quality`（**不设工作流级 `paths` 过滤**）：① 校验 DCO 签名；② 作业内 `scope` 步骤判定纯文档 PR（仅 `.md`、`.github/ISSUE_TEMPLATE/*`、`docs/governance/document-registry.json`、`docs/delivery/*.json`）时跳过 `.NET`/NSIS 步骤，仍强制执行 `check_docs.py` + `git diff --check`；③ 非纯文档 PR 命中 NuGet `actions/cache`，依次运行 `test_release.py`、`test_package.py`、`dotnet restore`、`dotnet build -c Release --no-restore`、`dotnet test --no-build --filter "Category!=Installer" --verbosity minimal --blame-hang-timeout 60s`，随后在 `dotnet test` 之后缓存/获取固定 NSIS `3.13` 并执行 `package.py --check-nsis`（`-WX` 只编译校验，绝不在 PR CI 执行安装器）。 |
+| **Tier 3：每周构建校验与整阶段交付门禁（Stage Gate）** | **已启用**（本地 `quick_gate.py --full` + 每周 `.github/workflows/release.yml` Option A） | 发布前、改到打包/安装/更新/签名链路时本地执行 `--full`；每周一 00:00 UTC 与手动 `workflow_dispatch` 运行 `Release Build Check` | 本地 `python -B scripts/quick_gate.py --full` 与每周 `release.yml` 活跃周完整运行：`dotnet list Spawn.sln package --vulnerable --include-transitive` 零已知漏洞审计 + 完整无过滤 `dotnet test`（含 `Category=Installer` 与 `Category=SlowIntegration`）+ 完整 `test_release.py` 与 `SPAWN_RUN_NSIS_RUNTIME_TESTS=1 test_package.py`（含隔离 NSIS 快捷方式重装测试）+ 签名自包含打包与 `spawn-test` 安装演练；`main` 本周无新提交的空闲周仅在 Linux 运行轻量 `audit` 作业（NuGet 漏洞审计 + `check_docs.py` + `git diff --check`）。 |
 
 ---
 
@@ -82,16 +83,17 @@
 
 <a id="release-workflow-gate"></a>
 
-`tests/Spawn.Architecture.GateTests/ReleaseWorkflowGateTests.cs` 属于 `Spawn.Architecture.GateTests` 的常驻自动化门禁（随 `python -B scripts/quick_gate.py` 与 `dotnet test tests/Spawn.Architecture.GateTests -c Release --filter ReleaseWorkflow` 执行，对应 `M3-A-21`、[ADR-0007](../decisions/0007-weekly-release-and-signed-in-app-update.md) §3.2 与 [D-36](../decisions/confirmed-decisions.md#d-36)），仅使用 `.NET` BCL 解析 [`.github/workflows/release.yml`](../../.github/workflows/release.yml)（**零新增 NuGet 依赖**），强制校验以下不可退化红线：
+`tests/Spawn.Architecture.GateTests/ReleaseWorkflowGateTests.cs` 属于 `Spawn.Architecture.GateTests` 的常驻自动化门禁（随 `python -B scripts/quick_gate.py` 与 `dotnet test tests/Spawn.Architecture.GateTests -c Release --filter ReleaseWorkflow` 执行，对应 `M3-A-21`、[ADR-0007](../decisions/0007-weekly-release-and-signed-in-app-update.md) §3.2 与 [D-36](../decisions/confirmed-decisions.md#d-36)），仅使用 `.NET` BCL 解析 [`.github/workflows/release.yml`](../../.github/workflows/release.yml) 与 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)（**零新增 NuGet 依赖**），强制校验以下不可退化红线：
 
 1. **命名、触发与并发红线**：断言 `name: Release Build Check`；`on:` 仅包含 `schedule`（`cron: "0 0 * * 1"`）与无参数 `workflow_dispatch:`（断言无 `inputs` 且无 `publish` 输入，严禁出现 `push` / `pull_request` / `pull_request_target`）；顶层必须显式声明空权限 `permissions: {}`；`concurrency` 必须锁定 `group: release-build-check` 且 `cancel-in-progress: false`。
-2. **三任务链、无条件每周运行与全只读权限边界**：断言任务集合严格为 `plan`（`ubuntu-24.04`）→ `check`（`windows-2025`，`needs: plan`）→ `build`（`windows-2025`，`needs: [plan, check]` 且绑定 `environment: release`），三者均强制声明 `if: github.ref == 'refs/heads/main'` 且移除 `needs.plan.outputs.release == 'true'` 跳过条件（每周一无条件执行）；严禁存在 `publish` 任务，全部任务严格仅声明 `contents: read`，全文件零任何 `write` 权限。
-3. **Actions 40 位 SHA 钉扎与凭据边界**：断言工作流全部第三方 `uses:` 均钉扎完整 40 位小写十六进制提交 SHA 且在 [`.github/actions-policy.json`](../../.github/actions-policy.json) 白名单内（`actions/checkout` 与 `actions/setup-dotnet` 与 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 完全同步，`actions/upload-artifact` 使用经 7 天冷却期核验的提交 SHA）；所有 `actions/checkout` 均禁用 `persist-credentials: false`；断言工作流内绝不使用 `actions/download-artifact`。
-4. **测试隔离、工具链钉扎、签名 Secret 与 7 天产物留存边界**：
-   - `check` 任务必须覆盖 `dotnet restore`、`dotnet build Spawn.sln -c Release`、带临时目录隔离 + 静音无头标志 + 离线网络绊线（`http://127.0.0.1:9`）的全量 `dotnet test`，以及 `scripts/test_release.py`、`scripts/test_package.py`、`scripts/check_docs.py` 与 `git diff --check`；
+2. **Option A 四任务图、`HEAD` 变更门控与全只读权限边界**：断言任务集合严格为 `plan`（`ubuntu-24.04`）→ `audit`（`ubuntu-24.04`，`needs: plan`，空闲周 `run_heavy != 'true'`）| `check`（`windows-2025`，`needs: plan`，活跃周或手动触发 `run_heavy == 'true'`）→ `build`（`windows-2025`，`needs: [plan, check]`，活跃周或手动触发 `run_heavy == 'true'` 且绑定 `environment: release`），四者均强制守卫 `github.ref == 'refs/heads/main'` 且绝不使用 `needs.plan.outputs.release`；`plan` 通过 GitHub API 比对 `main` 最近一次成功运行的 `head_sha`（排除当前 `GITHUB_RUN_ID`，`workflow_dispatch` 强制 `run_heavy=true`，空历史或 API 失败 fail-open 为 `run_heavy=true`）；严禁存在 `publish` 任务，`plan` 严格仅声明 `contents: read` + `actions: read`，`audit`/`check`/`build` 严格仅声明 `contents: read`，全文件零任何 `write` 权限。
+3. **Actions 40 位 SHA 钉扎与缓存边界**：断言工作流全部第三方 `uses:` 均钉扎完整 40 位小写十六进制提交 SHA 且在 [`.github/actions-policy.json`](../../.github/actions-policy.json) 白名单内（`actions/checkout`、`actions/setup-dotnet` 与 `actions/cache` 与 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 完全同步，`actions/upload-artifact` 使用经 7 天冷却期核验的提交 SHA）；所有 `actions/checkout` 均禁用 `persist-credentials: false`；断言工作流内绝不使用 `actions/download-artifact`；`audit`/`check`/`build` 均接入 NuGet 缓存，`check`/`build` 接入 NSIS 3.13 缓存。
+4. **测试隔离、漏洞审计、工具链钉扎、签名 Secret 与 7 天产物留存边界**：
+   - `audit` 任务（空闲周 Linux）执行 `dotnet restore Spawn.sln -p:EnableWindowsTargeting=true`、`dotnet list Spawn.sln package --vulnerable --include-transitive --format json`、`check_docs.py` 与 `git diff --check`；
+   - `check` 任务（活跃周 Windows）覆盖 NuGet/NSIS 缓存与预还原、`--vulnerable` 漏洞审计、`dotnet build Spawn.sln -c Release`、带临时目录隔离 + 静音无头标志 + 离线网络绊线（`http://127.0.0.1:9`）的无过滤全量 `dotnet test`（含 `Category=Installer`）、`scripts/test_release.py`、`SPAWN_RUN_NSIS_RUNTIME_TESTS=1 scripts/test_package.py`、`scripts/check_docs.py` 与 `git diff --check`；
    - `build` 任务不得另装或指定安装器编译器（工作流里不出现 `SPAWN_MAKENSIS_PATH` 与 Inno Setup）；`scripts/package.py` 必须钉扎官方 `nsis-3.13.zip` 的地址与 64 位 SHA-256 并在使用前核对，`installer/spawn.nsi` 拒绝 3.13 以外的 NSIS；
    - `UPDATE_SIGNING_KEY_PEM` 严禁出现在 `build` 之外，必须在 `try { ... } finally { ... Remove-Item ... -Force }` 中落盘至 `RUNNER_TEMP` 随机路径、严禁回显并执行 `scripts/release.py --build --version`，随后运行隔离 `spawn-test` 安装演练（`scripts/release.py --drill-install --version`）并保留 7 天 `actions/upload-artifact`（`retention-days: 7`、`if-no-files-found: error`、`overwrite: true` 与完整 8 件 `dist/spawn/` 产物）。
-5. **只读无自动发布红线**：断言工作流内绝不出现 `publish` 任务、`actions/download-artifact`、`gh release`、`RELEASE_PUBLISH`、`contents: write`、`write-all`、`needs.plan.outputs.release` 或 `inputs.publish`；构建产物校验与清单验签由 `scripts/release.py --build` 在构建阶段闭环完成。
+5. **只读无自动发布与 PR CI 卫生红线**：断言 `release.yml` 绝不出现 `publish` 任务、`actions/download-artifact`、`gh release`、`RELEASE_PUBLISH`、`contents: write`、`write-all`、`needs.plan.outputs.release` 或 `inputs.publish`；断言 `ci.yml` 无工作流级 `paths:` / `paths-ignore:` 过滤、作业内 `docs_only` 快路径不跳过 `check_docs.py`、NuGet 缓存位于 `dotnet restore` 之前、NSIS 缓存与 `--check-nsis` 严格位于 `dotnet test` 之后且绝不执行 `--install`；并断言 `.github/PULL_REQUEST_TEMPLATE.md` 使用纯 `- ` 列表且零 `- [ ]` 任务复选框。
 6. **诚实 `not-run` 边界**：本地与 PR 门禁验证工作流结构与安全边界；真实 GitHub Actions `workflow_dispatch` 与每周一定时运行依赖 [#9](https://github.com/chialecode/spawn/issues/9)（`release` 环境与签名 Secret；Artifact Actions 白名单已于 2026-11-24 放行）完成（`M3-M-03`），完成前一律如实记录为 `not-run`。
 
 ---

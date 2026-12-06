@@ -29,7 +29,8 @@ public sealed class ReleaseWorkflowGateTests
         @"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?@[0-9a-f]{40}$",
         RegexOptions.Compiled);
 
-    private static readonly string[] ExpectedJobOrder = ["plan", "check", "build"];
+    private static readonly string[] ExpectedJobOrder = ["plan", "audit", "check", "build"];
+    private static readonly string[] ExpectedAuditNeeds = ["plan"];
     private static readonly string[] ExpectedCheckNeeds = ["plan"];
     private static readonly string[] ExpectedBuildNeeds = ["plan", "check"];
 
@@ -68,52 +69,65 @@ public sealed class ReleaseWorkflowGateTests
     }
 
     [Fact]
-    public void ReleaseWorkflow_ThreeJobGraphAndReadOnlyPermissions_RunUnconditionallyOnMain()
+    public void ReleaseWorkflow_OptionAFourJobGraphAndReadOnlyPermissions_GateHeavyJobsOnMainHeadChange()
     {
         ParsedWorkflow workflow = LoadReleaseWorkflow();
         string repoRoot = LocateRepositoryRoot();
         string workflowText = File.ReadAllText(Path.Combine(repoRoot, ".github", "workflows", "release.yml"));
 
-        // Exact 3-job chain: plan -> check -> build (no publish job).
+        // Exact Option A 4-job graph: plan -> audit (idle week) | check -> build (active week / dispatch).
         Assert.Equal(ExpectedJobOrder, workflow.Jobs.Keys.ToArray());
         Assert.DoesNotContain("publish", workflow.Jobs.Keys);
 
         ParsedJob plan = workflow.Jobs["plan"];
+        ParsedJob audit = workflow.Jobs["audit"];
         ParsedJob check = workflow.Jobs["check"];
         ParsedJob build = workflow.Jobs["build"];
 
         // Runners
         Assert.Equal("ubuntu-24.04", plan.RunsOn);
+        Assert.Equal("ubuntu-24.04", audit.RunsOn);
         Assert.Equal("windows-2025", check.RunsOn);
         Assert.Equal("windows-2025", build.RunsOn);
 
         // Dependencies (needs)
         Assert.Empty(plan.Needs);
+        Assert.Equal(ExpectedAuditNeeds, audit.Needs);
         Assert.Equal(ExpectedCheckNeeds, check.Needs);
         Assert.Equal(ExpectedBuildNeeds, build.Needs);
 
         // Environment boundaries
         Assert.Null(plan.Environment);
+        Assert.Null(audit.Environment);
         Assert.Null(check.Environment);
         Assert.Equal("release", build.Environment);
 
-        // Every job must guard strictly on main and run unconditionally every Monday (no release==true skip gate).
+        // Every job must guard strictly on main, with Option A run_heavy gate (never needs.plan.outputs.release).
         const string MainRefGuard = "github.ref == 'refs/heads/main'";
-        Assert.NotNull(plan.IfCondition);
-        Assert.Equal(MainRefGuard, plan.IfCondition!.Trim());
-        Assert.NotNull(check.IfCondition);
-        Assert.Equal(MainRefGuard, check.IfCondition!.Trim());
-        Assert.NotNull(build.IfCondition);
-        Assert.Equal(MainRefGuard, build.IfCondition!.Trim());
+        Assert.Equal(MainRefGuard, plan.IfCondition?.Trim());
+        Assert.Equal("github.ref == 'refs/heads/main' && needs.plan.outputs.run_heavy != 'true'", audit.IfCondition?.Trim());
+        Assert.Equal("github.ref == 'refs/heads/main' && needs.plan.outputs.run_heavy == 'true'", check.IfCondition?.Trim());
+        Assert.Equal("github.ref == 'refs/heads/main' && needs.plan.outputs.run_heavy == 'true'", build.IfCondition?.Trim());
         Assert.DoesNotContain("needs.plan.outputs.release", workflowText, StringComparison.Ordinal);
 
-        // Plan outputs & command
+        // Plan outputs, release plan command, and HEAD-changed API gate (workflow_dispatch override + fail-open).
         Assert.Matches(new Regex(@"^\s+version:\s*\$\{\{\s*steps\.plan\.outputs\.version\s*\}\}\s*$", RegexOptions.Multiline), plan.RawBlock);
+        Assert.Matches(new Regex(@"^\s+run_heavy:\s*\$\{\{\s*steps\.gate\.outputs\.run_heavy\s*\}\}\s*$", RegexOptions.Multiline), plan.RawBlock);
         Assert.Contains("python3 -B scripts/release.py --plan", plan.AllRunScripts, StringComparison.Ordinal);
+        Assert.Contains("workflow_dispatch", plan.AllRunScripts, StringComparison.Ordinal);
+        Assert.Contains("GITHUB_RUN_ID", plan.AllRunScripts, StringComparison.Ordinal);
+        Assert.Contains("actions/workflows/release.yml/runs", plan.AllRunScripts, StringComparison.Ordinal);
+        Assert.Contains("fail-open", plan.AllRunScripts, StringComparison.OrdinalIgnoreCase);
 
-        // Least privilege: ALL jobs strictly read-only (`contents: read`), ZERO write permissions anywhere.
+        // Least privilege: ALL jobs strictly read-only (`plan`: contents+actions read; others: contents read), ZERO write anywhere.
+        var planPermissions = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["contents"] = "read",
+            ["actions"] = "read",
+        };
         var readOnlyContents = new Dictionary<string, string>(StringComparer.Ordinal) { ["contents"] = "read" };
-        Assert.Equal(readOnlyContents, plan.Permissions);
+        Assert.Equal(planPermissions, plan.Permissions);
+        Assert.Equal(readOnlyContents, audit.Permissions);
         Assert.Equal(readOnlyContents, check.Permissions);
         Assert.Equal(readOnlyContents, build.Permissions);
 
@@ -127,6 +141,15 @@ public sealed class ReleaseWorkflowGateTests
                     $"Job '{job.Name}' must not request write permission on '{scope}' (found '{level}').");
             }
         }
+
+        // Idle-week Linux audit runs NuGet vulnerability audit, check_docs.py, and git diff --check.
+        Assert.Contains("EnableWindowsTargeting", audit.RawBlock, StringComparison.Ordinal);
+        Assert.Contains("dotnet restore Spawn.sln -p:EnableWindowsTargeting=true", audit.AllRunScripts, StringComparison.Ordinal);
+        Assert.Contains("dotnet", audit.AllRunScripts, StringComparison.Ordinal);
+        Assert.Contains("--vulnerable", audit.AllRunScripts, StringComparison.Ordinal);
+        Assert.Contains("--include-transitive", audit.AllRunScripts, StringComparison.Ordinal);
+        Assert.Contains("python3 -B scripts/check_docs.py", audit.AllRunScripts, StringComparison.Ordinal);
+        Assert.Contains("git diff --check", audit.AllRunScripts, StringComparison.Ordinal);
 
         // CI=true on Windows jobs so dev-install hooks are skipped cleanly.
         Assert.Matches(new Regex(@"^\s+CI:\s*[""']true[""']\s*$", RegexOptions.Multiline), check.RawBlock);
@@ -170,23 +193,32 @@ public sealed class ReleaseWorkflowGateTests
                 Assert.Contains(checkout.Uses!, ciText, StringComparison.Ordinal);
                 Assert.Matches(new Regex(@"^\s+persist-credentials:\s*false\s*$", RegexOptions.Multiline), checkout.RawBlock);
 
-                if (job.Name is "plan" or "check" or "build")
+                if (job.Name is "plan" or "audit" or "check" or "build")
                 {
                     Assert.Matches(new Regex(@"^\s+fetch-depth:\s*0\s*$", RegexOptions.Multiline), checkout.RawBlock);
                 }
             }
         }
 
-        // setup-dotnet SHA must stay in exact sync with ci.yml.
+        // setup-dotnet SHA must stay in exact sync with ci.yml (used in audit, check, and build).
         var setupDotnetSteps = allSteps
             .Where(s => s.Uses is not null && s.Uses.StartsWith("actions/setup-dotnet@", StringComparison.Ordinal))
             .ToList();
-        Assert.Equal(2, setupDotnetSteps.Count);
+        Assert.Equal(3, setupDotnetSteps.Count);
         foreach (ParsedStep dotnetStep in setupDotnetSteps)
         {
             Assert.Contains(dotnetStep.Uses!, ciText, StringComparison.Ordinal);
             Assert.Matches(new Regex(@"^\s+global-json-file:\s*global\.json\s*$", RegexOptions.Multiline), dotnetStep.RawBlock);
         }
+
+        // NuGet and NSIS caches must use exact pinned actions/cache SHA (and job-level env must never reference runner.*).
+        Assert.DoesNotContain("NUGET_PACKAGES: ${{ runner.", File.ReadAllText(Path.Combine(repoRoot, ".github", "workflows", "release.yml")), StringComparison.Ordinal);
+        Assert.DoesNotContain("NUGET_PACKAGES: ${{ runner.", ciText, StringComparison.Ordinal);
+        Assert.Contains(workflow.Jobs["audit"].Steps, s => string.Equals(s.Uses, ExpectedCacheActionRef, StringComparison.Ordinal) && s.RawBlock.Contains("~/.nuget/packages", StringComparison.Ordinal));
+        Assert.Contains(workflow.Jobs["check"].Steps, s => string.Equals(s.Uses, ExpectedCacheActionRef, StringComparison.Ordinal) && s.RawBlock.Contains("~/.nuget/packages", StringComparison.Ordinal));
+        Assert.Contains(workflow.Jobs["check"].Steps, s => string.Equals(s.Uses, ExpectedCacheActionRef, StringComparison.Ordinal) && s.RawBlock.Contains(".tools/nsis-3.13", StringComparison.Ordinal));
+        Assert.Contains(workflow.Jobs["build"].Steps, s => string.Equals(s.Uses, ExpectedCacheActionRef, StringComparison.Ordinal) && s.RawBlock.Contains("~/.nuget/packages", StringComparison.Ordinal));
+        Assert.Contains(workflow.Jobs["build"].Steps, s => string.Equals(s.Uses, ExpectedCacheActionRef, StringComparison.Ordinal) && s.RawBlock.Contains(".tools/nsis-3.13", StringComparison.Ordinal));
 
         // Artifact upload action must use exact 7-day-cooldown verified commit SHA; download-artifact is forbidden.
         Assert.Contains(workflow.Jobs["build"].Steps, s => string.Equals(s.Uses, ExpectedUploadArtifactRef, StringComparison.Ordinal));
@@ -229,6 +261,9 @@ public sealed class ReleaseWorkflowGateTests
         Assert.Contains("dotnet restore Spawn.sln", scripts, StringComparison.Ordinal);
         Assert.Contains("dotnet build Spawn.sln -c Release", scripts, StringComparison.Ordinal);
         Assert.Contains("dotnet test Spawn.sln -c Release --no-build", scripts, StringComparison.Ordinal);
+        Assert.Contains("--vulnerable", scripts, StringComparison.Ordinal);
+        Assert.Contains("--include-transitive", scripts, StringComparison.Ordinal);
+        Assert.Contains("python -B scripts/package.py --fetch-nsis", scripts, StringComparison.Ordinal);
 
         // Temp data isolation, headless/mute flags, and offline network tripwire matching quick_gate.py.
         Assert.Contains("SPAWN_DATA_DIR", scripts, StringComparison.Ordinal);
@@ -243,8 +278,9 @@ public sealed class ReleaseWorkflowGateTests
         Assert.Contains("SPAWN_NETWORK_TRIPWIRE", scripts, StringComparison.Ordinal);
         Assert.Contains("NO_PROXY", scripts, StringComparison.Ordinal);
 
-        // Release and packaging tooling unit tests, doc governance gate, and whitespace hygiene.
+        // Release and packaging tooling unit tests (incl. weekly isolated NSIS reinstall runtime tests), doc governance gate, and whitespace hygiene.
         Assert.Contains("python -B scripts/test_release.py", scripts, StringComparison.Ordinal);
+        Assert.Contains("SPAWN_RUN_NSIS_RUNTIME_TESTS", scripts, StringComparison.Ordinal);
         Assert.Contains("python -B scripts/test_package.py", scripts, StringComparison.Ordinal);
         Assert.Contains("python -B scripts/check_docs.py", scripts, StringComparison.Ordinal);
         Assert.Contains("git diff --check", scripts, StringComparison.Ordinal);
@@ -396,27 +432,50 @@ public sealed class ReleaseWorkflowGateTests
             Assert.Contains($"{actionRepo}@*", allowedPatterns);
         }
 
-        // 2. NSIS compile-only check steps: pinned actions/cache keyed by NSIS SHA -> --fetch-nsis -> --check-nsis,
+        // 1b. No workflow-level paths/paths-ignore filter under on: so repository-quality always reports for main-protection.
+        string ciOnBlock = ci.GetTopLevelBlock("on");
+        Assert.DoesNotContain("paths:", ciOnBlock, StringComparison.Ordinal);
+        Assert.DoesNotContain("paths-ignore:", ciOnBlock, StringComparison.Ordinal);
+
+        // 2. Docs-only in-job scope detection runs before check_docs.py (which always runs), NuGet cache runs before
+        //    dotnet restore, and NSIS compile-only check steps (actions/cache -> --fetch-nsis -> --check-nsis) run
         //    strictly AFTER dotnet test so CI never executes the installer inside unit tests.
         var steps = job.Steps.ToList();
+        int scopeIndex = steps.FindIndex(
+            s => s.RawBlock.Contains("id: scope", StringComparison.Ordinal) && s.RawBlock.Contains("docs_only", StringComparison.Ordinal));
+        int checkDocsIndex = steps.FindIndex(
+            s => (s.Run ?? string.Empty).Contains("python -B scripts/check_docs.py", StringComparison.Ordinal));
+        int nugetCacheIndex = steps.FindIndex(
+            s => string.Equals(s.Uses, ExpectedCacheActionRef, StringComparison.Ordinal)
+                && s.RawBlock.Contains("~/.nuget/packages", StringComparison.Ordinal));
+        int restoreIndex = steps.FindIndex(
+            s => (s.Run ?? string.Empty).Contains("dotnet restore Spawn.sln", StringComparison.Ordinal));
         int dotnetTestIndex = steps.FindIndex(
             s => (s.Run ?? string.Empty).Contains("dotnet test Spawn.sln", StringComparison.Ordinal));
-        int cacheIndex = steps.FindIndex(
-            s => string.Equals(s.Uses, ExpectedCacheActionRef, StringComparison.Ordinal));
+        int nsisCacheIndex = steps.FindIndex(
+            s => string.Equals(s.Uses, ExpectedCacheActionRef, StringComparison.Ordinal)
+                && s.RawBlock.Contains(".tools/nsis-3.13", StringComparison.Ordinal));
         int fetchIndex = steps.FindIndex(
             s => (s.Run ?? string.Empty).Contains("python -B scripts/package.py --fetch-nsis", StringComparison.Ordinal));
         int checkNsisIndex = steps.FindIndex(
             s => (s.Run ?? string.Empty).Contains("python -B scripts/package.py --check-nsis", StringComparison.Ordinal));
 
+        Assert.True(scopeIndex >= 0, "CI repository-quality must include an in-job docs-only scope detector.");
+        Assert.True(checkDocsIndex > scopeIndex, "CI must run check_docs.py unconditionally after scope detection.");
+        Assert.DoesNotContain("docs_only", steps[checkDocsIndex].RawBlock, StringComparison.Ordinal);
+        Assert.True(nugetCacheIndex >= 0 && nugetCacheIndex < restoreIndex, $"CI must cache NuGet packages via {ExpectedCacheActionRef} before dotnet restore.");
         Assert.True(dotnetTestIndex >= 0, "CI repository-quality must run dotnet test.");
-        Assert.True(cacheIndex >= 0, $"CI repository-quality must cache pinned NSIS 3.13 via {ExpectedCacheActionRef}.");
+        Assert.Contains("--filter \"Category!=Installer\"", steps[dotnetTestIndex].Run ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("--verbosity minimal", steps[dotnetTestIndex].Run ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("--blame-hang-timeout", steps[dotnetTestIndex].Run ?? string.Empty, StringComparison.Ordinal);
+        Assert.True(nsisCacheIndex >= 0, $"CI repository-quality must cache pinned NSIS 3.13 via {ExpectedCacheActionRef}.");
         Assert.True(fetchIndex >= 0, "CI repository-quality must fetch pinned NSIS via `python -B scripts/package.py --fetch-nsis`.");
         Assert.True(checkNsisIndex >= 0, "CI repository-quality must compile-check installer/spawn.nsi via `python -B scripts/package.py --check-nsis`.");
         Assert.True(
-            dotnetTestIndex < cacheIndex && cacheIndex < fetchIndex && fetchIndex < checkNsisIndex,
+            dotnetTestIndex < nsisCacheIndex && nsisCacheIndex < fetchIndex && fetchIndex < checkNsisIndex,
             "CI must run NSIS cache -> --fetch-nsis -> --check-nsis strictly after dotnet test so unit tests never run an installer in CI.");
 
-        ParsedStep cacheStep = steps[cacheIndex];
+        ParsedStep cacheStep = steps[nsisCacheIndex];
         Assert.Matches(new Regex(@"^\s+path:\s*\.tools/nsis-3\.13\s*$", RegexOptions.Multiline), cacheStep.RawBlock);
         Assert.Contains(ExpectedNsis313ZipSha256, cacheStep.RawBlock, StringComparison.Ordinal);
 
@@ -430,6 +489,21 @@ public sealed class ReleaseWorkflowGateTests
         string packagePy = File.ReadAllText(Path.Combine(repoRoot, "scripts", "package.py"));
         Assert.Contains("\"-WX\"", packagePy, StringComparison.Ordinal);
         Assert.Contains("--check-nsis", packagePy, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PullRequestTemplate_UsesPlainBulletsWithoutTasklistCheckboxes()
+    {
+        string repoRoot = LocateRepositoryRoot();
+        string templatePath = Path.Combine(repoRoot, ".github", "PULL_REQUEST_TEMPLATE.md");
+        Assert.True(File.Exists(templatePath), $"Missing PR template: {templatePath}");
+
+        byte[] raw = File.ReadAllBytes(templatePath);
+        Assert.False(raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF, "PULL_REQUEST_TEMPLATE.md must be UTF-8 without BOM.");
+        string text = Encoding.UTF8.GetString(raw);
+        Assert.DoesNotContain("\r\n", text, StringComparison.Ordinal);
+        Assert.DoesNotMatch(new Regex(@"^\s*-\s*\[[ xX]\]", RegexOptions.Multiline), text);
+        Assert.Contains("python -B scripts/quick_gate.py", text, StringComparison.Ordinal);
     }
 
     [Fact]

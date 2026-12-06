@@ -7,6 +7,7 @@
 - **后续修订**：
   - 2026-11-24 安装器改为 NSIS（[D-35](confirmed-decisions.md#d-35)）。下文否决 NSIS 的“与 Inno 同类无收益”与发布工作流下载 Inno Setup 的做法不再适用；应用内更新的静默参数改为 `/S /RELAUNCH`，其余更新链路（签名清单、校验链、安装时机、重启契约）不变。
   - 2026-11-29 每周工作流由自动发布收敛为只读构建校验（[D-36](confirmed-decisions.md#d-36)，[#77](https://github.com/chialecode/spawn/issues/77)）：`.github/workflows/release.yml` 更名为 `Release Build Check`（并发组 `release-build-check`），移除 `publish` 作业、`workflow_dispatch` 的 `publish` 输入、`vars.RELEASE_PUBLISH` 与全部 `contents: write` 权限；`plan` → `check` → `build` 三任务均守卫 `refs/heads/main` 且每周一无条件执行，`build` 保留 7 天 `actions/upload-artifact` 产物留存；本机 `scripts/release.py` 打包签名与正式版签名应用内更新链路保持不变。
+  - 2026-12-06 每周只读构建校验演进为 Option A `HEAD` 变更门控（[D-36](confirmed-decisions.md#d-36)）：`plan`（`contents: read` + `actions: read`）比对 `main` 最近一次成功运行 `head_sha`（`workflow_dispatch` 强制 `run_heavy=true`，空历史或 API 异常 fail-open）；空闲周仅在 Linux 运行轻量 `audit` 作业（NuGet `--vulnerable` 漏洞审计 + `check_docs.py` + `git diff --check`），活跃周/手动触发运行接入 NuGet 与 NSIS 缓存的完整 Windows `check`（含 `Category=Installer` 与隔离 NSIS 重装测试）与 `build`。
 - **部分替代**：[上游事项台账](open-questions.md) `LOOP-05` 中“`M6` 收官阶段补齐 Ed25519 离线公钥验签在线更新引擎”的承接阶段与签名算法；`%ProgramFiles%\spawn\Overlay\` 自签名证书部署见 [#27](https://github.com/chialecode/spawn/issues/27)
 
 ---

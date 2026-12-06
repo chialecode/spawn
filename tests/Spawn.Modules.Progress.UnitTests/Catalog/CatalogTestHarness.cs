@@ -64,9 +64,6 @@ internal sealed class ProgressTestSandbox : IDisposable, IAsyncDisposable
     public void Dispose()
     {
         Database.Dispose();
-        SqliteConnection.ClearAllPools();
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
 
         for (int attempt = 0; attempt < 20; attempt++)
         {
@@ -82,6 +79,12 @@ internal sealed class ProgressTestSandbox : IDisposable, IAsyncDisposable
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 SqliteConnection.ClearAllPools();
+                if (attempt >= 1)
+                {
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                }
+
                 Thread.Sleep(50);
             }
         }

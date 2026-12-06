@@ -216,6 +216,7 @@ public sealed class GbeForkActivatorService : IDisposable
         await File.WriteAllTextAsync(appIdTxtPath, appId.ToString(CultureInfo.InvariantCulture) + Environment.NewLine, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
 
         string userIniPath = Path.Combine(steamSettingsDir, "configs.user.ini");
+        string? preservedConfigLanguageCode = null;
         if (!File.Exists(userIniPath))
         {
             createdFiles.Add(userIniPath);
@@ -228,6 +229,12 @@ public sealed class GbeForkActivatorService : IDisposable
                 saves_folder_name=GSE Saves
                 """;
             await File.WriteAllTextAsync(userIniPath, userIniContent, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            // Never overwrite a user's existing configs.user.ini (preserves account_steamid, custom language, etc.);
+            // inspect its active language read-only so the UI can show a non-intrusive switch-to-Chinese hint if needed.
+            preservedConfigLanguageCode = TryReadPreservedUserConfigLanguageCode(userIniPath);
         }
 
         string achJsonPath = Path.Combine(steamSettingsDir, "achievements.json");
@@ -280,7 +287,8 @@ public sealed class GbeForkActivatorService : IDisposable
                 ? "已成功备份原始 DLL 并无损激活 gbe_fork 离线成就引擎。"
                 : "检测到已有 Goldberg/GSE 组件，已无损补全中文成就配置清单。",
             backupDllPath: replacedDll ? backupPath : null,
-            originalSha256: origSha256);
+            originalSha256: origSha256,
+            preservedConfigLanguageCode: preservedConfigLanguageCode);
     }
 
     public async Task<GbeForkActivationResult> RestoreOriginalDllAsync(
@@ -403,6 +411,186 @@ public sealed class GbeForkActivatorService : IDisposable
         string normalized = path.Replace('/', '\\');
         return normalized.Contains(@"\steamapps\common\", StringComparison.OrdinalIgnoreCase)
                || normalized.EndsWith(@"\steamapps\common", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Reads an existing <c>configs.user.ini</c> file read-only without modifying it and returns its
+    /// normalized Steamworks language code (preferring the <c>[user::general]</c> section).
+    /// </summary>
+    public static string? TryReadPreservedUserConfigLanguageCode(string userIniPath)
+    {
+        if (string.IsNullOrWhiteSpace(userIniPath) || !File.Exists(userIniPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            const long maxReadBytes = 1024 * 1024;
+            using var fs = new FileStream(userIniPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (fs.Length <= 0 || fs.Length > maxReadBytes)
+            {
+                return null;
+            }
+
+            byte[] rawBytes = new byte[fs.Length];
+            int totalRead = 0;
+            while (totalRead < rawBytes.Length)
+            {
+                int read = fs.Read(rawBytes, totalRead, rawBytes.Length - totalRead);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                totalRead += read;
+            }
+
+            if (totalRead == 0)
+            {
+                return null;
+            }
+
+            string decodedText = DecodeIniBytes(rawBytes.AsSpan(0, totalRead));
+            return ParseUserConfigLanguageCode(decodedText);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Parses the active <c>language=</c> value from <c>configs.user.ini</c> text (preferring
+    /// <c>[user::general]</c>, ignoring commented lines) and normalizes it via <see cref="GameLanguageCatalog"/>.
+    /// </summary>
+    public static string? ParseUserConfigLanguageCode(string iniText)
+    {
+        if (string.IsNullOrWhiteSpace(iniText))
+        {
+            return null;
+        }
+
+        string normalizedInput = iniText.TrimStart('\uFEFF');
+        if (string.IsNullOrWhiteSpace(normalizedInput))
+        {
+            return null;
+        }
+
+        string? currentSection = null;
+        string? preferredMatch = null;
+        string? fallbackMatch = null;
+
+        using var reader = new StringReader(normalizedInput);
+        while (reader.ReadLine() is { } line)
+        {
+            string trimmed = line.Trim();
+            if (trimmed.Length == 0 || trimmed[0] is '#' or ';')
+            {
+                continue;
+            }
+
+            if (trimmed[0] == '[')
+            {
+                int closeBracket = trimmed.IndexOf(']');
+                if (closeBracket > 1)
+                {
+                    string trailing = trimmed[(closeBracket + 1)..].TrimStart();
+                    if (trailing.Length == 0 || trailing[0] is '#' or ';')
+                    {
+                        currentSection = trimmed[1..closeBracket].Trim();
+                        continue;
+                    }
+                }
+            }
+
+            int eqIdx = trimmed.IndexOf('=');
+            if (eqIdx <= 0)
+            {
+                continue;
+            }
+
+            string key = trimmed[..eqIdx].Trim();
+            if (!string.Equals(key, "language", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            string rawValue = ExtractIniLanguageValue(trimmed[(eqIdx + 1)..]);
+            if (string.IsNullOrWhiteSpace(rawValue))
+            {
+                continue;
+            }
+
+            if (string.Equals(currentSection, "user::general", StringComparison.OrdinalIgnoreCase))
+            {
+                preferredMatch = rawValue;
+                break;
+            }
+
+            fallbackMatch ??= rawValue;
+        }
+
+        return GameLanguageCatalog.NormalizeSteamLanguageCode(preferredMatch ?? fallbackMatch);
+    }
+
+    private static string DecodeIniBytes(ReadOnlySpan<byte> rawBytes)
+    {
+        if (rawBytes.Length >= 3 && rawBytes[0] == 0xEF && rawBytes[1] == 0xBB && rawBytes[2] == 0xBF)
+        {
+            return Encoding.UTF8.GetString(rawBytes[3..]);
+        }
+
+        if (rawBytes.Length >= 2 && rawBytes[0] == 0xFF && rawBytes[1] == 0xFE)
+        {
+            return Encoding.Unicode.GetString(rawBytes[2..]);
+        }
+
+        if (rawBytes.Length >= 2 && rawBytes[0] == 0xFE && rawBytes[1] == 0xFF)
+        {
+            return Encoding.BigEndianUnicode.GetString(rawBytes[2..]);
+        }
+
+        try
+        {
+            return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true).GetString(rawBytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            return Encoding.Latin1.GetString(rawBytes);
+        }
+    }
+
+    private static string ExtractIniLanguageValue(string rest)
+    {
+        if (string.IsNullOrWhiteSpace(rest))
+        {
+            return string.Empty;
+        }
+
+        string trimmedStart = rest.TrimStart();
+        if (trimmedStart.Length > 0 && (trimmedStart[0] == '"' || trimmedStart[0] == '\''))
+        {
+            char quote = trimmedStart[0];
+            for (int i = 1; i < trimmedStart.Length; i++)
+            {
+                if (trimmedStart[i] == quote && trimmedStart[i - 1] != '\\')
+                {
+                    return trimmedStart[1..i].Trim();
+                }
+            }
+        }
+
+        for (int i = 0; i < trimmedStart.Length; i++)
+        {
+            char ch = trimmedStart[i];
+            if (ch is '#' or ';' && (i == 0 || trimmedStart[i - 1] is ' ' or '\t'))
+            {
+                return trimmedStart[..i].Trim().Trim('"', '\'');
+            }
+        }
+
+        return trimmedStart.Trim().Trim('"', '\'');
     }
 
     private static string SerializeGbeSchemaArray(IReadOnlyList<AchievementDefinitionDto> definitions)

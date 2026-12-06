@@ -54,7 +54,8 @@ public sealed record GamePropertiesEditRequest(
     Func<CancellationToken, Task<GameLanguageInspectionResult>>? InspectGameLanguageAsync = null,
     Func<string, bool, CancellationToken, Task<GameLanguageSwitchResult>>? SwitchGameLanguageAsync = null,
     Func<bool, CancellationToken, Task<GameLanguageRestoreResult>>? RestoreGameLanguageAsync = null,
-    Func<CancellationToken, Task<GameLanguageSwitchResult>>? LaunchGogLanguageSetupAsync = null);
+    Func<CancellationToken, Task<GameLanguageSwitchResult>>? LaunchGogLanguageSetupAsync = null,
+    bool FocusLanguageSection = false);
 
 public sealed record GamePropertiesEditResult(
     string Title,
@@ -408,6 +409,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private bool _isStatusBannerError;
+
+    [ObservableProperty]
+    private string _statusBannerActionLabel = string.Empty;
+
+    [ObservableProperty]
+    private string _statusBannerActionToolTip = string.Empty;
+
+    private Func<Task>? _statusBannerActionCallback;
 
     [ObservableProperty]
     private bool _hasUnimportedLocalGamesHint;
@@ -2091,6 +2100,19 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _bannerAutoHideCts = null;
         StatusBannerMessage = string.Empty;
         IsStatusBannerError = false;
+        ClearStatusBannerAction();
+    }
+
+    [RelayCommand]
+    private async Task ExecuteStatusBannerActionAsync()
+    {
+        Func<Task>? callback = _statusBannerActionCallback;
+        if (callback is null || IsBusyWorking)
+        {
+            return;
+        }
+
+        await callback().ConfigureAwait(true);
     }
 
     [RelayCommand]
@@ -2768,7 +2790,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private async Task EditGamePropertiesAsync(GameListItemViewModel? targetGame = null)
+    private Task EditGamePropertiesAsync(GameListItemViewModel? targetGame = null) =>
+        EditGamePropertiesCoreAsync(targetGame, focusLanguageSection: false);
+
+    private async Task EditGamePropertiesCoreAsync(
+        GameListItemViewModel? targetGame,
+        bool focusLanguageSection)
     {
         var game = targetGame ?? ActiveWorkbenchGame ?? SelectedGame;
         if (game is null || IsBusyWorking)
@@ -2802,6 +2829,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 .ConfigureAwait(false);
         }
 
+        bool switchedLanguage = false;
         var request = new GamePropertiesEditRequest(
             GameId: game.GameId,
             Title: game.Record.Title,
@@ -2819,16 +2847,32 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             SteamLaunchSettings: currentSteamSettings,
             PreviewSteamLaunchAsync: PreviewSteamLaunchAsync,
             InspectGameLanguageAsync: ct => _gameLanguageService.InspectAsync(game.GameId, ct),
-            SwitchGameLanguageAsync: (code, includeCompanions, ct) =>
-                _gameLanguageService.SwitchLanguageAsync(game.GameId, code, includeCompanions, ct),
+            SwitchGameLanguageAsync: async (code, includeCompanions, ct) =>
+            {
+                GameLanguageSwitchResult switchRes = await _gameLanguageService
+                    .SwitchLanguageAsync(game.GameId, code, includeCompanions, ct)
+                    .ConfigureAwait(false);
+                if (switchRes.Succeeded)
+                {
+                    switchedLanguage = true;
+                }
+
+                return switchRes;
+            },
             RestoreGameLanguageAsync: (includeCompanions, ct) =>
                 _gameLanguageService.RestoreOriginalAsync(game.GameId, includeCompanions, ct),
             LaunchGogLanguageSetupAsync: ct =>
-                _gameLanguageService.LaunchGogLanguageSetupAsync(game.GameId, ct));
+                _gameLanguageService.LaunchGogLanguageSetupAsync(game.GameId, ct),
+            FocusLanguageSection: focusLanguageSection);
 
         GamePropertiesEditResult? edited = EditGamePropertiesHandler(request);
         if (edited is null)
         {
+            if (focusLanguageSection && switchedLanguage)
+            {
+                DismissStatusBanner();
+            }
+
             return;
         }
 
@@ -3125,13 +3169,24 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
+        string targetGameId = game.GameId;
         IsBusyWorking = true;
         try
         {
-            GbeForkActivationResult res = await _achievementService.ActivateGbeForkAsync(game.GameId).ConfigureAwait(true);
+            GbeForkActivationResult res = await _achievementService.ActivateGbeForkAsync(targetGameId).ConfigureAwait(true);
             await EnqueueLibraryReloadAsync(
-                LibraryReloadRequest.PreserveCurrent(dirtyAchievementGameId: game.GameId)).ConfigureAwait(true);
-            ShowStatusBanner(res.Message, isError: !res.Succeeded);
+                LibraryReloadRequest.PreserveCurrent(dirtyAchievementGameId: targetGameId)).ConfigureAwait(true);
+            string bannerMessage = FormatGbeForkActivationStatusMessage(res, UiPreferences.Instance.ShowTechnicalDetails);
+            bool showLanguageShortcut = res.Succeeded && res.HasPreservedNonChineseConfig;
+            ShowStatusBanner(
+                bannerMessage,
+                isError: !res.Succeeded,
+                autoDismiss: !showLanguageShortcut,
+                actionLabel: showLanguageShortcut ? "切换语言" : null,
+                actionCallback: showLanguageShortcut
+                    ? () => OpenGamePropertiesForLanguageSwitchAsync(targetGameId)
+                    : null,
+                actionToolTip: showLanguageShortcut ? "打开该游戏的「游戏属性与启动设置…」并定位到语言设置" : null);
         }
         catch (Exception ex)
         {
@@ -3141,6 +3196,32 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             IsBusyWorking = false;
         }
+    }
+
+    private async Task OpenGamePropertiesForLanguageSwitchAsync(string targetGameId)
+    {
+        GameListItemViewModel? refreshedTarget = AllGames.FirstOrDefault(
+            g => string.Equals(g.GameId, targetGameId, StringComparison.OrdinalIgnoreCase));
+        if (refreshedTarget is null)
+        {
+            ShowStatusBanner("未找到对应游戏，请先刷新游戏库后重试", isError: true);
+            return;
+        }
+
+        await EditGamePropertiesCoreAsync(refreshedTarget, focusLanguageSection: true).ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// Formats the status banner shown after activating the offline achievement patch,
+    /// adding a non-intrusive D-37 switch-language hint when an existing non-Chinese
+    /// user language configuration was preserved untouched.
+    /// </summary>
+    public static string FormatGbeForkActivationStatusMessage(
+        GbeForkActivationResult result,
+        bool showTechnicalDetails = false)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        return result.FormatActivationStatusMessage(showTechnicalDetails);
     }
 
     [RelayCommand]
@@ -5296,7 +5377,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private void ShowStatusBanner(string message, bool isError) =>
         ShowStatusBanner(message, isError, autoDismiss: true);
 
-    private void ShowStatusBanner(string message, bool isError, bool autoDismiss)
+    private void ShowStatusBanner(
+        string message,
+        bool isError,
+        bool autoDismiss,
+        string? actionLabel = null,
+        Func<Task>? actionCallback = null,
+        string? actionToolTip = null)
     {
         _bannerAutoHideCts?.Cancel();
         _bannerAutoHideCts?.Dispose();
@@ -5305,14 +5392,32 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         StatusBannerMessage = message;
         IsStatusBannerError = isError;
 
+        if (!string.IsNullOrWhiteSpace(actionLabel) && actionCallback is not null)
+        {
+            StatusBannerActionLabel = actionLabel;
+            StatusBannerActionToolTip = actionToolTip ?? actionLabel;
+            _statusBannerActionCallback = actionCallback;
+        }
+        else
+        {
+            ClearStatusBannerAction();
+        }
+
         // Only auto-dismiss non-error info banners when autoDismiss is enabled;
-        // error banners and active sync progress banners remain visible until dismissed or superseded.
+        // error banners, active sync progress banners, and actionable guidance banners remain visible until dismissed or superseded.
         if (autoDismiss && !string.IsNullOrWhiteSpace(message) && !isError)
         {
             var cts = new CancellationTokenSource();
             _bannerAutoHideCts = cts;
             _ = AutoDismissBannerAsync(cts.Token);
         }
+    }
+
+    private void ClearStatusBannerAction()
+    {
+        StatusBannerActionLabel = string.Empty;
+        StatusBannerActionToolTip = string.Empty;
+        _statusBannerActionCallback = null;
     }
 
     private async Task HandleTrainerSafetySettingsChangedAsync()
@@ -5342,6 +5447,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             if (!token.IsCancellationRequested)
             {
                 StatusBannerMessage = string.Empty;
+                ClearStatusBannerAction();
             }
         }
         catch (OperationCanceledException)

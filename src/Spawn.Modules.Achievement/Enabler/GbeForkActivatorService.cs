@@ -471,11 +471,17 @@ public sealed class GbeForkActivatorService : IDisposable
             return null;
         }
 
+        string normalizedInput = iniText.TrimStart('\uFEFF');
+        if (string.IsNullOrWhiteSpace(normalizedInput))
+        {
+            return null;
+        }
+
         string? currentSection = null;
         string? preferredMatch = null;
         string? fallbackMatch = null;
 
-        using var reader = new StringReader(iniText);
+        using var reader = new StringReader(normalizedInput);
         while (reader.ReadLine() is { } line)
         {
             string trimmed = line.Trim();

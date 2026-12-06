@@ -49,7 +49,7 @@ public sealed class GbeForkLanguageHintTests
         Assert.Contains("language=schinese", generated, StringComparison.Ordinal);
 
         string playerBanner = result.FormatActivationStatusMessage(showTechnicalDetails: false);
-        Assert.DoesNotContain("游戏属性与启动设置", playerBanner, StringComparison.Ordinal);
+        Assert.DoesNotContain("切换语言", playerBanner, StringComparison.Ordinal);
         AssertObeysPlayerLanguage(playerBanner);
     }
 
@@ -147,7 +147,7 @@ public sealed class GbeForkLanguageHintTests
 
         string playerBanner = result.FormatActivationStatusMessage(showTechnicalDetails: false);
         Assert.Contains(expectedDisplayName, playerBanner, StringComparison.Ordinal);
-        Assert.Contains("⋯ → 游戏属性与启动设置…", playerBanner, StringComparison.Ordinal);
+        Assert.Contains("切换语言", playerBanner, StringComparison.Ordinal);
         Assert.Contains("简体中文", playerBanner, StringComparison.Ordinal);
         Assert.Contains("一键切换", playerBanner, StringComparison.Ordinal);
         AssertObeysPlayerLanguage(playerBanner);
@@ -244,6 +244,11 @@ public sealed class GbeForkLanguageHintTests
             """;
         Assert.Null(GbeForkActivatorService.ParseUserConfigLanguageCode(commentedOnly));
 
+        // Leading UTF-8 BOM character (\uFEFF) in direct string input must not break first-line [user::general] header
+        Assert.Equal(
+            "english",
+            GbeForkActivatorService.ParseUserConfigLanguageCode("\uFEFF[user::general]\nlanguage=english\n"));
+
         // Top-level fallback when no section header is present
         Assert.Equal("japanese", GbeForkActivatorService.ParseUserConfigLanguageCode("language='ja-JP' # fallback\n"));
 
@@ -301,14 +306,15 @@ public sealed class GbeForkLanguageHintTests
         string hintPlayerMessage = englishPreserved.FormatActivationStatusMessage(showTechnicalDetails: false);
         Assert.Contains("离线成就补丁", hintPlayerMessage, StringComparison.Ordinal);
         Assert.Contains("英语", hintPlayerMessage, StringComparison.Ordinal);
-        Assert.Contains("⋯ → 游戏属性与启动设置…", hintPlayerMessage, StringComparison.Ordinal);
+        Assert.Contains("切换语言", hintPlayerMessage, StringComparison.Ordinal);
         Assert.Contains("简体中文", hintPlayerMessage, StringComparison.Ordinal);
         AssertObeysPlayerLanguage(hintPlayerMessage);
 
         string hintTechnicalMessage = englishPreserved.FormatActivationStatusMessage(showTechnicalDetails: true);
         Assert.Contains("configs.user.ini", hintTechnicalMessage, StringComparison.Ordinal);
         Assert.Contains("english", hintTechnicalMessage, StringComparison.Ordinal);
-        Assert.Contains("⋯ → 游戏属性与启动设置…", hintTechnicalMessage, StringComparison.Ordinal);
+        Assert.Contains("切换语言", hintTechnicalMessage, StringComparison.Ordinal);
+        Assert.Contains("游戏属性与启动设置…", hintTechnicalMessage, StringComparison.Ordinal);
 
         // Direct object initializer with unnormalized alias still computes HasPreservedNonChineseConfig accurately.
         GbeForkActivationResult directInitEnglish = new()
@@ -328,6 +334,16 @@ public sealed class GbeForkLanguageHintTests
             PreservedConfigLanguageCode = "zh-CN",
         };
         Assert.False(directInitChinese.HasPreservedNonChineseConfig);
+
+        // Quote-only raw value normalizes to null consistently for both HasPreservedNonChineseConfig and DisplayName.
+        GbeForkActivationResult directInitQuotesOnly = new()
+        {
+            Succeeded = true,
+            Message = "ok",
+            PreservedConfigLanguageCode = "\"\"",
+        };
+        Assert.False(directInitQuotesOnly.HasPreservedNonChineseConfig);
+        Assert.Null(directInitQuotesOnly.PreservedConfigLanguageDisplayName);
     }
 
     private static void AssertObeysPlayerLanguage(string message)

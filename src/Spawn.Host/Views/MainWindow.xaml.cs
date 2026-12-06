@@ -1724,6 +1724,7 @@ public partial class MainWindow : Window
         root.Children.Add(languageCard);
 
         CancellationTokenSource? languageActionCts = null;
+        bool pendingFocusLanguageScroll = req.FocusLanguageSection;
         bool isLanguageBusy = false;
         GameLanguageInspectionResult? latestLanguageInspection = null;
 
@@ -1900,6 +1901,19 @@ public partial class MainWindow : Window
                     if (!ct.IsCancellationRequested && dialog.IsVisible)
                     {
                         ApplyLanguageInspectionToUi(snap);
+                        if (pendingFocusLanguageScroll)
+                        {
+                            pendingFocusLanguageScroll = false;
+                            _ = dialog.Dispatcher.InvokeAsync(
+                                () =>
+                                {
+                                    if (dialog.IsVisible)
+                                    {
+                                        languageCard.BringIntoView();
+                                    }
+                                },
+                                DispatcherPriority.Loaded);
+                        }
                     }
                 });
             }
@@ -2508,6 +2522,19 @@ public partial class MainWindow : Window
         {
             RefreshSteamLaunchSection();
             _ = RefreshGameLanguageAsync();
+            if (req.FocusLanguageSection)
+            {
+                languageCard.BorderBrush = accentBrush;
+                _ = dialog.Dispatcher.InvokeAsync(
+                    () =>
+                    {
+                        if (dialog.IsVisible)
+                        {
+                            languageCard.BringIntoView();
+                        }
+                    },
+                    DispatcherPriority.Loaded);
+            }
         };
         dialog.Closed += (_, _) =>
         {

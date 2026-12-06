@@ -119,13 +119,13 @@ public sealed record GbeForkActivationResult
 
     /// <summary>
     /// Player-friendly Chinese display name for <see cref="PreservedConfigLanguageCode"/>,
-    /// or <see langword="null"/> when no preserved language code was detected.
+    /// or <see langword="null"/> when no valid preserved language code was detected.
     /// </summary>
     [JsonIgnore]
     public string? PreservedConfigLanguageDisplayName =>
-        string.IsNullOrWhiteSpace(PreservedConfigLanguageCode)
-            ? null
-            : GameLanguageCatalog.GetDisplayName(PreservedConfigLanguageCode);
+        GameLanguageCatalog.NormalizeSteamLanguageCode(PreservedConfigLanguageCode) is { Length: > 0 } normalized
+            ? GameLanguageCatalog.GetDisplayName(normalized)
+            : null;
 
     public static bool IsNonChineseLanguageCode(string? languageCode)
     {
@@ -164,10 +164,10 @@ public sealed record GbeForkActivationResult
         {
             string normalizedCode = GameLanguageCatalog.NormalizeSteamLanguageCode(PreservedConfigLanguageCode)
                 ?? PreservedConfigLanguageCode!;
-            return $"{Message} 已保留既有 configs.user.ini 语言设置（{languageLabel} / {normalizedCode}）；如需改为简体中文，可打开「⋯ → 游戏属性与启动设置…」一键切换。";
+            return $"{Message} 已保留既有 configs.user.ini 语言设置（{languageLabel} / {normalizedCode}）；如需改为简体中文，可点击右侧「切换语言」打开「游戏属性与启动设置…」一键切换。";
         }
 
-        return $"已安装离线成就补丁。游戏原有语言为{languageLabel}，已按原样保留；如需改为简体中文，可打开「⋯ → 游戏属性与启动设置…」一键切换。";
+        return $"已安装离线成就补丁。游戏原有语言为{languageLabel}，已按原样保留；如需改为简体中文，可点击右侧「切换语言」一键切换。";
     }
 
     public static GbeForkActivationResult Ok(

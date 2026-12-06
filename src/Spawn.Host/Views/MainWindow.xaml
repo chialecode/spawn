@@ -4007,6 +4007,17 @@
                                 </TextBlock.Style>
                             </TextBlock>
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button x:Name="StatusBannerActionButton"
+                                        Style="{StaticResource SecondaryCapsuleButtonStyle}"
+                                        Height="24"
+                                        Padding="10,0"
+                                        Margin="0,0,6,0"
+                                        FontSize="{StaticResource FontSizeCaption}"
+                                        Content="{Binding StatusBannerActionLabel}"
+                                        ToolTip="{Binding StatusBannerActionToolTip}"
+                                        Visibility="{Binding StatusBannerActionLabel, Converter={StaticResource StrNotEmptyToVis}}"
+                                        IsEnabled="{Binding IsBusyWorking, Converter={StaticResource EqToBool}, ConverterParameter=False}"
+                                        Command="{Binding ExecuteStatusBannerActionCommand}" />
                                 <Button Style="{StaticResource SubtleIconButtonStyle}"
                                         Width="Auto"
                                         Height="24"

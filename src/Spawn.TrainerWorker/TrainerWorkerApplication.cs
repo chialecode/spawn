@@ -49,14 +49,27 @@ internal sealed class TrainerWorkerApplication
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _autoHideWindowDuration;
     private readonly TimeSpan _autoHidePollInterval;
+    private readonly AsciiJunctionLaunchBridge _junctionBridge;
 
     private readonly Lock _sessionGate = new();
     private readonly Lock _windowVisibilityGate = new();
     private TrainerSandboxJob? _activeJob;
+    private AsciiJunctionLaunchLease? _activeJunctionLease;
     private string? _activeSessionId;
     private int _activeHoldMs = TrainerSettingsDto.DefaultHotkeyHoldMs;
     private CancellationTokenSource? _autoHideCts;
     private int _sessionEndedSent;
+
+    internal AsciiJunctionLaunchLease? ActiveJunctionLease
+    {
+        get
+        {
+            lock (_sessionGate)
+            {
+                return _activeJunctionLease;
+            }
+        }
+    }
 
     public TrainerWorkerApplication(
         TrainerWorkerCliOptions cliOptions,
@@ -69,7 +82,8 @@ internal sealed class TrainerWorkerApplication
         IAntiCheatSystemProbe? antiCheatProbe = null,
         TimeProvider? timeProvider = null,
         TimeSpan? autoHideWindowDuration = null,
-        TimeSpan? autoHidePollInterval = null)
+        TimeSpan? autoHidePollInterval = null,
+        AsciiJunctionLaunchBridge? junctionBridge = null)
     {
         _cliOptions = cliOptions ?? throw new ArgumentNullException(nameof(cliOptions));
         _hotkeyProxy = hotkeyProxy ?? new TrainerHotkeyProxy();
@@ -86,6 +100,7 @@ internal sealed class TrainerWorkerApplication
         _autoHidePollInterval = autoHidePollInterval is { } interval && interval > TimeSpan.Zero
             ? interval
             : TimeSpan.FromMilliseconds(100);
+        _junctionBridge = junctionBridge ?? new AsciiJunctionLaunchBridge();
     }
 
     public static bool TryParseArguments(string[] args, out TrainerWorkerCliOptions? options)
@@ -170,6 +185,9 @@ internal sealed class TrainerWorkerApplication
 
     public async Task<int> RunAsync(CancellationToken cancellationToken = default)
     {
+        // Best-effort startup sweep of stale temporary ASCII junctions left by previously crashed workers.
+        TryCleanupStaleJunctionsOnStartup();
+
         // Open parent Host process handle strictly with PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE.
         nint hostHandle = SafeProcessInspector.TryOpenSynchronizeHandle(_cliOptions.HostPid);
         if (hostHandle == nint.Zero)
@@ -438,6 +456,7 @@ internal sealed class TrainerWorkerApplication
         job.ActiveProcessZero += exitCode =>
         {
             CancelAutoHideSweep();
+            DisposeActiveJunctionLease();
             if (Interlocked.Exchange(ref _sessionEndedSent, 1) != 0)
             {
                 return;
@@ -468,9 +487,84 @@ internal sealed class TrainerWorkerApplication
             });
         };
 
+        AsciiJunctionLaunchLease junctionLease;
+        try
+        {
+            junctionLease = _junctionBridge.PrepareLaunchPath(
+                validated.ExecutableFullPath!,
+                validated.WorkingDirectory!,
+                request.Sha256,
+                request.SessionId);
+        }
+        catch (Exception ex)
+        {
+            CancelAutoHideSweep();
+            lock (_sessionGate)
+            {
+                if (ReferenceEquals(_activeJob, job))
+                {
+                    _activeJob = null;
+                    _activeSessionId = null;
+                }
+            }
+
+            job.Dispose();
+            return Task.FromResult(new TrainerLaunchResponse
+            {
+                Succeeded = false,
+                ErrorCode = "LAUNCH_PREPARE_FAILED",
+                ErrorMessage = $"Failed to prepare trainer launch path: {ex.Message}",
+            });
+        }
+
+        if (junctionLease.Sha256VerificationFailed)
+        {
+            junctionLease.Dispose();
+            CancelAutoHideSweep();
+            lock (_sessionGate)
+            {
+                if (ReferenceEquals(_activeJob, job))
+                {
+                    _activeJob = null;
+                    _activeSessionId = null;
+                }
+            }
+
+            job.Dispose();
+            return Task.FromResult(new TrainerLaunchResponse
+            {
+                Succeeded = false,
+                ErrorCode = "SHA256_MISMATCH",
+                ErrorMessage = junctionLease.DiagnosticMessage
+                    ?? "Trainer image SHA-256 verification failed through launch path; launch refused.",
+            });
+        }
+
+        bool leaseAttached;
+        lock (_sessionGate)
+        {
+            leaseAttached = ReferenceEquals(_activeJob, job) && !job.IsDisposed;
+            if (leaseAttached)
+            {
+                _activeJunctionLease = junctionLease;
+            }
+        }
+
+        if (!leaseAttached)
+        {
+            junctionLease.Dispose();
+            job.Dispose();
+            return Task.FromResult(new TrainerLaunchResponse
+            {
+                Succeeded = false,
+                ErrorCode = "WORKER_SHUTTING_DOWN",
+                ErrorMessage = "Trainer worker began shutting down before launch completed.",
+            });
+        }
+
         SandboxLaunchResult launchResult = job.LaunchAtomically(
-            validated.ExecutableFullPath!,
-            validated.WorkingDirectory!,
+            junctionLease.LaunchExecutablePath,
+            junctionLease.LaunchWorkingDirectory,
             request.HideOriginalWindow);
 
         if (!launchResult.Succeeded)
@@ -478,11 +572,25 @@ internal sealed class TrainerWorkerApplication
             CancelAutoHideSweep();
             lock (_sessionGate)
             {
-                _activeJob = null;
-                _activeSessionId = null;
+                if (ReferenceEquals(_activeJob, job))
+                {
+                    _activeJob = null;
+                    _activeSessionId = null;
+                }
             }
 
             job.Dispose();
+            DisposeActiveJunctionLease();
+
+            string? errorMessage = launchResult.ErrorMessage;
+            if (junctionLease.Mode == AsciiLaunchPathMode.FallbackOriginalPath
+                && !string.IsNullOrWhiteSpace(junctionLease.DiagnosticMessage))
+            {
+                errorMessage = string.IsNullOrWhiteSpace(errorMessage)
+                    ? junctionLease.DiagnosticMessage
+                    : $"{errorMessage} ({junctionLease.DiagnosticMessage})";
+            }
+
             return Task.FromResult(new TrainerLaunchResponse
             {
                 Succeeded = false,
@@ -492,7 +600,7 @@ internal sealed class TrainerWorkerApplication
                     : launchResult.Win32ErrorCode == 4551
                         ? "SMART_APP_CONTROL_BLOCKED"
                         : "CREATE_PROCESS_FAILED",
-                ErrorMessage = launchResult.ErrorMessage,
+                ErrorMessage = errorMessage,
             });
         }
 
@@ -634,6 +742,8 @@ internal sealed class TrainerWorkerApplication
             Interlocked.Exchange(ref _sessionEndedSent, 1);
             stopResult = await job.StopAsync(Math.Max(0, gracefulTimeoutMs), _windowInterop, cancellationToken).ConfigureAwait(false);
         }
+
+        DisposeActiveJunctionLease();
 
         if (!string.IsNullOrWhiteSpace(sessionId) && client.IsConnected)
         {
@@ -805,6 +915,32 @@ internal sealed class TrainerWorkerApplication
         {
             job.TerminateNow();
             job.Dispose();
+        }
+
+        DisposeActiveJunctionLease();
+    }
+
+    private void DisposeActiveJunctionLease()
+    {
+        AsciiJunctionLaunchLease? lease;
+        lock (_sessionGate)
+        {
+            lease = _activeJunctionLease;
+            _activeJunctionLease = null;
+        }
+
+        lease?.Dispose();
+    }
+
+    private void TryCleanupStaleJunctionsOnStartup()
+    {
+        try
+        {
+            _ = _junctionBridge.CleanupStaleJunctions();
+        }
+        catch
+        {
+            // Startup orphan sweep is strictly best-effort and must never block Worker startup.
         }
     }
 

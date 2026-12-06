@@ -316,7 +316,9 @@ stateDiagram-v2
    - 多 EXE 时弹窗由用户选择主程序，辅助 EXE 与说明文件仅保留不执行；
    - 校验通过后原子移动至 `<GameId>\<TrainerId>\`，计算并钉扎 `SHA-256`；**每次启动前复核 SHA-256（TOCTOU）**，不一致即拒绝启动并提示重新导入。
 6. **本地导入**：拖放/选择 `.exe`/`.zip`/`.rar`/`.7z` 走同一暂存与校验流水线（来源记为 `LocalImport`）；**严禁静默剥离用户导入文件的 `Zone.Identifier`**。只读检测 PE 位数、清单 `requireAdministrator` 与 Authenticode 状态（仅作信息标签）。
-7. **非 ASCII 路径**：沙箱根含非 ASCII 字符时优先尝试 `GetShortPathNameW`（8.3 可用时）作为启动路径，并在设置页提供自定义纯 ASCII 沙箱根（迁移时整体移动并更新 `sandbox_relative_path` 基准）。
+7. **非 ASCII 路径三级兼容与临时纯 ASCII NTFS Junction 兜底**：
+   - `Spawn.TrainerWorker` 完成 `TrainerLaunchValidator` 沙箱边界、反重解析点与 `OpenVerifiedImageLock` TOCTOU 锁定后，通过 `AsciiJunctionLaunchBridge` 按三级顺序确定传给 `CreateProcessW` 的路径：① 路径已为纯 ASCII 时直通；② 优先探测 `GetShortPathNameW` 8.3 短路径（可用且为纯 ASCII 时直接采用）；③ 当卷禁用 8.3 短名导致短路径仍含非 ASCII 字符时，在纯 ASCII 可写本地 NTFS 临时基底（依次探测 `%TEMP%\spawn_tr_j`、`%PUBLIC%\spawn_tr_j`、`CommonDocuments\spawn_tr_j`）内，直接经 Win32 `DeviceIoControl(FSCTL_SET_REPARSE_POINT)`（`IO_REPARSE_TAG_MOUNT_POINT`，零 `cmd.exe`、无需提权）建立临时目录联接 `j_<pid>_<8hex>` 及旁侧 `.lease.json`，穿过联接点复核目标可执行文件 `SHA-256` 一致后才在 `KILL_ON_JOB_CLOSE` 作业内启动；若无法找到纯 ASCII NTFS 基底或创建失败则优雅降级回原路径并提示可在设置页配置自定义纯 ASCII 沙箱根（迁移时整体移动并更新 `sandbox_relative_path` 基准）；修改器 EXE 本体零改动且不重命名。
+   - **非递归摘除与孤立清理红线**：会话正常退出（`ACTIVE_PROCESS_ZERO`）、停止/急停、启动失败回滚以及 Worker 启动期孤立清理（`CleanupStaleJunctions`）摘除任何临时 Junction 前，均强制校验 `FileAttributes.ReparsePoint` 与 `IO_REPARSE_TAG_MOUNT_POINT`，严格调用非递归 `RemoveDirectoryW` 仅卸载重解析点壳本身，严禁递归删除且绝不触碰普通目录或仍在运行 Worker（经 `0x1000` 最小权限核验）持有的联接点，100% 保障沙箱原始文件零损毁；所有 Win32 重解析点互操作严格隔离于 `Spawn.TrainerWorker`，Clean Host 零新增敏感导入。
 
 ### 4.3 结构化热键解析（`REQ-PRG-04`）
 

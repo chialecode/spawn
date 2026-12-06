@@ -55,6 +55,10 @@ UNIFIED_RECEIPT_FIELDS = (
 )
 
 
+def _is_fast_mode() -> bool:
+    return os.environ.get("SPAWN_TEST_FAST", "").strip().lower() in {"1", "true", "yes"}
+
+
 def _zip_bytes(entries: dict[str, bytes]) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
@@ -408,6 +412,8 @@ class InstallerScriptTests(unittest.TestCase):
             self.assertFalse(app_dir.exists(), "temporary dummy app dir must be cleaned up")
 
     def test_check_nsis_script_real_makensis_passes_clean_and_fails_on_warning(self) -> None:
+        if _is_fast_mode():
+            self.skipTest("skipped in --fast mode (full makensis compile runs when packaging files change or in --full/CI)")
         try:
             makensis = pkg.find_makensis({}, fetch=False)
         except FileNotFoundError:
@@ -639,10 +645,15 @@ class IsolatedShortcutReinstallRuntimeTests(unittest.TestCase):
     """
 
     def _require_local_nsis(self) -> Path:
+        if _is_fast_mode():
+            self.skipTest("skipped in --fast mode (NSIS runtime reinstall tests run when packaging files change or in --full/weekly CI)")
         if os.name != "nt":
             self.skipTest("Windows-only NSIS runtime test")
-        if os.environ.get("CI", "").strip().lower() == "true":
-            self.skipTest("CI runs compile-only NSIS verification without executing installers")
+        if (
+            os.environ.get("CI", "").strip().lower() == "true"
+            and os.environ.get("SPAWN_RUN_NSIS_RUNTIME_TESTS", "").strip().lower() not in {"1", "true", "yes"}
+        ):
+            self.skipTest("CI runs compile-only NSIS verification without executing installers (set SPAWN_RUN_NSIS_RUNTIME_TESTS=1 for weekly drill)")
         try:
             return pkg.find_makensis({}, fetch=False)
         except FileNotFoundError:
@@ -877,6 +888,8 @@ class IsolatedShortcutReinstallRuntimeTests(unittest.TestCase):
 
 class GenerateIconsCheckTests(unittest.TestCase):
     def test_check_flag_verifies_committed_assets_and_detects_tampering(self) -> None:
+        if _is_fast_mode():
+            self.skipTest("skipped in --fast mode (1024x1024 icon re-rasterization runs when icon/packaging files change or in --full/CI)")
         # Render the canonical 1024x1024 master assets ONCE and reuse the expected bytes
         # across both the committed-assets check and the tampered-copy negative test.
         expected_icons = generate_icons.render_all_expected_icons()
@@ -911,5 +924,63 @@ class GenerateIconsCheckTests(unittest.TestCase):
             self.assertIn("missing icon.png", cli_err.getvalue())
 
 
+class QuickGateTieringTests(unittest.TestCase):
+    def test_auto_mode_stays_fast_for_regular_code_and_escalates_on_packaging_or_release_paths(self) -> None:
+        import quick_gate as qg  # noqa: E402
+
+        # Regular app/module change -> Tier 1 fast (Category!=Installer + fast Python subsets).
+        plan_regular = qg.resolve_gate_plan(
+            "auto",
+            ["src/Spawn.Core/SpawnDatabase.cs", "tests/Spawn.Core.UnitTests/SaveSchemaAndCasTests.cs"],
+        )
+        self.assertEqual(plan_regular.mode, "auto")
+        self.assertFalse(plan_regular.run_full_package)
+        self.assertFalse(plan_regular.run_full_release)
+        self.assertEqual(plan_regular.dotnet_filter, "Category!=Installer")
+        self.assertEqual(plan_regular.auto_escalated, ())
+
+        # Packaging / host csproj / installer / asset change -> escalates package + Category=Installer.
+        for trigger in (
+            "installer/spawn.nsi",
+            "scripts/package.py",
+            "assets/icon.ico",
+            "src/Spawn.Host/Spawn.Host.csproj",
+            "Directory.Packages.props",
+            ".github/workflows/ci.yml",
+            ".github/workflows/release.yml",
+        ):
+            with self.subTest(packaging_trigger=trigger):
+                plan_pkg = qg.resolve_gate_plan("auto", [trigger])
+                self.assertTrue(plan_pkg.run_full_package)
+                self.assertIsNone(plan_pkg.dotnet_filter)
+                self.assertIn("dotnet_test:Category=Installer", plan_pkg.auto_escalated)
+
+        # Release / signing change -> escalates test_release without forcing installer build.
+        plan_rel = qg.resolve_gate_plan("auto", ["scripts/sign_update.cs"])
+        self.assertTrue(plan_rel.run_full_release)
+        self.assertFalse(plan_rel.run_full_package)
+        self.assertEqual(plan_rel.dotnet_filter, "Category!=Installer")
+
+        # Unknown git state (None) -> fails safe to full.
+        plan_unknown = qg.resolve_gate_plan("auto", None)
+        self.assertTrue(plan_unknown.run_full_package)
+        self.assertTrue(plan_unknown.run_full_release)
+        self.assertIsNone(plan_unknown.dotnet_filter)
+
+        # Explicit --full, --fast, --inner overrides.
+        plan_full = qg.resolve_gate_plan("full", [])
+        self.assertTrue(plan_full.run_full_package and plan_full.run_full_release and plan_full.dotnet_filter is None)
+
+        plan_fast = qg.resolve_gate_plan("fast", ["installer/spawn.nsi"])
+        self.assertFalse(plan_fast.run_full_package or plan_fast.run_full_release)
+        self.assertEqual(plan_fast.dotnet_filter, "Category!=Installer")
+
+        plan_inner = qg.resolve_gate_plan("inner", ["installer/spawn.nsi"])
+        self.assertEqual(plan_inner.dotnet_filter, "Category!=Installer&Category!=SlowIntegration")
+
+
 if __name__ == "__main__":
+    if "--fast" in sys.argv[1:]:
+        os.environ["SPAWN_TEST_FAST"] = "1"
+        sys.argv = [sys.argv[0], *[arg for arg in sys.argv[1:] if arg != "--fast"]]
     unittest.main(verbosity=1)

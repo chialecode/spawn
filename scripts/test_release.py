@@ -42,6 +42,10 @@ INHERITED_GIT_ENV_VARS = (
 )
 
 
+def _is_fast_mode() -> bool:
+    return os.environ.get("SPAWN_TEST_FAST", "").strip().lower() in {"1", "true", "yes"}
+
+
 def _strip_inherited_git_env(env: dict[str, str]) -> dict[str, str]:
     cleaned = dict(env)
     for key in INHERITED_GIT_ENV_VARS:
@@ -427,6 +431,8 @@ class ManifestSigningAndChecksumsTests(unittest.TestCase):
             )
 
     def test_end_to_end_ephemeral_signing_dual_verify_tamper_and_zero_secret_leak(self) -> None:
+        if _is_fast_mode():
+            self.skipTest("skipped in --fast mode (dotnet sign_update.cs E2E runs when release/signing files change or in --full/CI)")
         sign_cs = REPO_ROOT / "scripts" / "sign_update.cs"
         self.assertTrue(sign_cs.is_file())
 
@@ -736,6 +742,9 @@ class ManifestSigningAndChecksumsTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if "--fast" in sys.argv[1:]:
+        os.environ["SPAWN_TEST_FAST"] = "1"
+        sys.argv = [sys.argv[0], *[arg for arg in sys.argv[1:] if arg != "--fast"]]
     _configure_quiet_test_host()
     _scrub_process_git_env()
     unittest.main(verbosity=2)

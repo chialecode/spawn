@@ -33,9 +33,9 @@
 
 1. **开工**：`git status --short --branch`；从最新 `main` 切分支 `<type>/<issue号>-<简短描述>`（`feat`、`fix`、`chore`、`docs`、`refactor`、`test`、`ci`、`build`、`perf`）。跨模块或改公共契约（`Spawn.Contracts`、IPC、`spawn.db` Schema、反作弊联锁）的改动，先在 issue 里写清方案再动手。
 2. **实现**：严守 `Spawn.sln` 项目引用方向与 Clean Host 边界；完整实现正常流程与关键失败恢复路径；同步更新受影响的需求、设计、模块规格、`traceability.json` 与文档登记表。
-3. **验证**：跑[快速门禁](quality-gates.md#gate-tiers) `python -B scripts/quick_gate.py`；发布前以及改到打包、安装、更新、签名或发布链路时跑整套交付门禁。
+3. **验证**：跑[分级快速门禁](quality-gates.md#gate-tiers) `python -B scripts/quick_gate.py`（常规改动默认走 Tier 1 快速子集，改动触及打包/资源/宿主 `.csproj`/发布签名路径时自动升级为全量；另提供 `--inner` 内循环与 `--full` 整套交付门禁）；发布前以及改到打包、安装、更新、签名或发布链路时跑 `python -B scripts/quick_gate.py --full`。
 4. **提交**：Conventional Commits（`feat: …`、`fix(trainer): …`），每个提交 `git commit -s`；用 `git add -u` 或显式路径暂存。一个 PR 只做一件事；PR 合并时 squash 成一个提交，分支里提交几次都可以。
-5. **PR**：push 后建 PR，按模板写关联 issue、做了什么、验证（命令 / 结果 / 未运行项）、风险。碰了高风险清单就加 `risk:high` 标签。
+5. **PR**：push 后建 PR，按模板写关联 issue、做了什么、验证（用普通列表 `- ` 写命令 / 结果 / `not-run`，**不要在 PR 正文使用 `- [ ]` 任务列表复选框**，CI 状态由 GitHub Checks 原生跟踪；若某 PR 确含显式任务项，具备提 PR / 合并授权的 Agent 在收尾前须用 `gh pr edit` 将已完成项勾齐）、风险。碰了高风险清单就加 `risk:high` 标签。
 6. **审查**：CI 通过后，由干净上下文的审查者（新开的子代理，或交给另一个 Agent）按 [REVIEW](../../REVIEW.md) 审查完整改动；作者不能自己审自己。阻塞项修完再审。
 7. **审核前本地预装开发版**：凡需要用户审核或实机测试的 PR（尤其是 `risk:high` 或涉及界面、行为、安装链路改动的 PR），在 CI 与独立审查通过后、请用户审核前，先在该干净 PR 分支执行 `python -B scripts/package.py --install-dev` 更新本机 `SPAWN Dev`，并将安装回执（含版本号、`gitBranch`、`gitCommit`）记入 PR 正文或 `Agent：` 评论，让用户先测试再审核。
 8. **合并**：低风险且无需用户预先实测的 PR 由 Agent `gh pr merge <号> --squash --match-head-commit <头提交>` 合并；`risk:high` 或等待用户实测的 PR 保持打开，等用户测试确认后再合并。不轮询长挂命令（如 `gh pr checks --watch`）。

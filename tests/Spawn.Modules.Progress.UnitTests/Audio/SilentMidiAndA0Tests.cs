@@ -65,6 +65,7 @@ public sealed class SilentMidiAndA0Tests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "SlowIntegration")]
     public void SilentSmf_MciSendStringPlaybackAndReplay_ZeroErrorsAndNoBusyWait()
     {
         string midiPath = Path.Combine(_tempRoot, "TrainerBGM.mid");

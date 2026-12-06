@@ -4,18 +4,30 @@ Requires Python 3.12+ standard library only.
 Executes in strict sequence with BELOW_NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW on Windows
 and isolated temporary data directories (SPAWN_DATA_DIR / SPAWN_VAULT_DIR):
 1. python -B scripts/check_docs.py
-2. python -B scripts/test_release.py (offline release plan, manifest, signing & PDB tests)
-3. python -B scripts/test_package.py (offline NSIS packaging and dev auto-install tests)
+2. python -B scripts/test_release.py [--fast]
+3. python -B scripts/test_package.py [--fast]
 4. dotnet build Spawn.sln -c Release -nologo -v quiet
-5. dotnet test Spawn.sln -c Release --no-build -nologo --verbosity minimal
+5. dotnet test Spawn.sln -c Release --no-build -nologo --verbosity minimal [--filter ...]
    (offline network tripwire: HTTP(S)_PROXY -> dead local port)
-6. git diff --check
+6. git diff --check (and --cached --check)
+
+Modes:
+- Default (auto, used by .githooks/pre-push): Tier 1 fast gate (skips Category=Installer
+  and uses --fast Python subsets) unless packaging/asset/host-csproj/release paths changed
+  vs merge-base origin/main HEAD (or git detection fails, which fails safe to full).
+- --fast: explicit Tier 1 fast gate (Category!=Installer, --fast Python subsets).
+- --inner: inner-loop dev gate (Category!=Installer&Category!=SlowIntegration, --fast Python subsets).
+- --full: full Stage Gate (all tests including Category=Installer + full Python suites).
+
+P0 guards (CleanHostArchitectureGateTests, MainWindow headless STA init, static Pack URI,
+TypeScale, PlayerLanguage, ReleaseWorkflowGateTests) run unconditionally in every mode.
 """
 
 from __future__ import annotations
 
 import argparse
 import ctypes
+from dataclasses import dataclass
 import json
 import locale
 import os
@@ -37,6 +49,199 @@ SEM_NOGPFAULTERRORBOX = 0x0002
 SEM_NOOPENFILEERRORBOX = 0x8000
 
 CREATION_FLAGS = (BELOW_NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW) if sys.platform == "win32" else 0
+
+PACKAGING_EXACT_TRIGGERS = frozenset(
+    {
+        "Directory.Build.props",
+        "Directory.Packages.props",
+        "global.json",
+        "LICENSE",
+        "THIRD-PARTY-NOTICES.txt",
+        "scripts/package.py",
+        "scripts/generate_icons.py",
+        "scripts/test_package.py",
+        "src/Spawn.Host/Spawn.Host.csproj",
+        "src/Spawn.OverlayHost/Spawn.OverlayHost.csproj",
+        "src/Spawn.TrainerWorker/Spawn.TrainerWorker.csproj",
+        ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
+    }
+)
+PACKAGING_PREFIX_TRIGGERS = (
+    "installer/",
+    "assets/icon",
+)
+
+RELEASE_EXACT_TRIGGERS = frozenset(
+    {
+        "global.json",
+        "scripts/release.py",
+        "scripts/sign_update.cs",
+        "scripts/test_release.py",
+        ".github/workflows/release.yml",
+    }
+)
+RELEASE_PREFIX_TRIGGERS = (
+    "release-keys/",
+)
+
+
+@dataclass(frozen=True)
+class GatePlan:
+    mode: str
+    run_full_release: bool
+    run_full_package: bool
+    dotnet_filter: str | None
+    auto_escalated: tuple[str, ...]
+    changed_paths_detected: int | None
+    skipped_by_tier: tuple[str, ...]
+
+
+def _clean_git_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Scrub inherited GIT_* variables so git commands never read hook-injected repo state."""
+    source = base_env if base_env is not None else os.environ
+    return {k: v for k, v in source.items() if not k.upper().startswith("GIT_")}
+
+
+def _normalize_repo_path(raw: str) -> str:
+    rel = raw.strip().replace("\\", "/")
+    while rel.startswith("./"):
+        rel = rel[2:]
+    return rel
+
+
+def collect_changed_paths(repo_root: Path, env: dict[str, str] | None = None) -> list[str] | None:
+    """Return normalized paths changed vs merge-base (origin/main or main) plus working-tree changes.
+
+    Returns None when git state cannot be determined (shallow clone, missing main ref, git error)
+    so callers fail safe by escalating to full checks.
+    """
+    git_env = _clean_git_env(env)
+
+    def run_git(*git_args: str) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(
+            ["git", *git_args],
+            cwd=repo_root,
+            env=git_env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            creationflags=CREATION_FLAGS,
+            check=False,
+        )
+
+    merge_base: str | None = None
+    for base_ref in ("origin/main", "main"):
+        proc = run_git("merge-base", base_ref, "HEAD")
+        if proc.returncode == 0:
+            candidate = decode_child_output(proc.stdout).strip()
+            if candidate:
+                merge_base = candidate
+                break
+
+    if not merge_base:
+        return None
+
+    changed: set[str] = set()
+    queries = (
+        ("diff", "--name-only", f"{merge_base}...HEAD"),
+        ("diff", "--name-only"),
+        ("diff", "--cached", "--name-only"),
+        ("ls-files", "--others", "--exclude-standard"),
+    )
+    for query in queries:
+        proc = run_git(*query)
+        if proc.returncode != 0:
+            return None
+        for line in decode_child_output(proc.stdout).splitlines():
+            norm = _normalize_repo_path(line)
+            if norm:
+                changed.add(norm)
+
+    return sorted(changed)
+
+
+def classify_changed_paths(paths: list[str] | None) -> tuple[bool, bool]:
+    """Classify whether changed paths require full packaging/installer or release/signing checks."""
+    if paths is None:
+        return True, True
+
+    packaging_touched = False
+    release_touched = False
+    for raw in paths:
+        rel = _normalize_repo_path(raw)
+        if not rel:
+            continue
+        if rel in PACKAGING_EXACT_TRIGGERS or any(rel.startswith(prefix) for prefix in PACKAGING_PREFIX_TRIGGERS):
+            packaging_touched = True
+        if rel in RELEASE_EXACT_TRIGGERS or any(rel.startswith(prefix) for prefix in RELEASE_PREFIX_TRIGGERS):
+            release_touched = True
+    return packaging_touched, release_touched
+
+
+def resolve_gate_plan(mode: str, changed_paths: list[str] | None = None) -> GatePlan:
+    """Build an explicit execution plan for auto, fast, inner, or full mode."""
+    if mode == "full":
+        return GatePlan(
+            mode="full",
+            run_full_release=True,
+            run_full_package=True,
+            dotnet_filter=None,
+            auto_escalated=(),
+            changed_paths_detected=len(changed_paths) if changed_paths is not None else None,
+            skipped_by_tier=(),
+        )
+    if mode == "fast":
+        return GatePlan(
+            mode="fast",
+            run_full_release=False,
+            run_full_package=False,
+            dotnet_filter="Category!=Installer",
+            auto_escalated=(),
+            changed_paths_detected=len(changed_paths) if changed_paths is not None else None,
+            skipped_by_tier=("test_release:sign_update_e2e", "test_package:nsis_and_icons", "dotnet_test:Category=Installer"),
+        )
+    if mode == "inner":
+        return GatePlan(
+            mode="inner",
+            run_full_release=False,
+            run_full_package=False,
+            dotnet_filter="Category!=Installer&Category!=SlowIntegration",
+            auto_escalated=(),
+            changed_paths_detected=len(changed_paths) if changed_paths is not None else None,
+            skipped_by_tier=(
+                "test_release:sign_update_e2e",
+                "test_package:nsis_and_icons",
+                "dotnet_test:Category=Installer",
+                "dotnet_test:Category=SlowIntegration",
+            ),
+        )
+
+    # Default auto mode: Tier 1 fast unless packaging/release triggers changed (or git failed -> fail-safe full).
+    packaging_touched, release_touched = classify_changed_paths(changed_paths)
+    escalated: list[str] = []
+    skipped: list[str] = []
+    if changed_paths is None:
+        escalated.append("git-base-unavailable:full-fallback")
+    if release_touched:
+        escalated.append("test_release:full")
+    else:
+        skipped.append("test_release:sign_update_e2e")
+    if packaging_touched:
+        escalated.append("test_package:full")
+        escalated.append("dotnet_test:Category=Installer")
+    else:
+        skipped.append("test_package:nsis_and_icons")
+        skipped.append("dotnet_test:Category=Installer")
+
+    return GatePlan(
+        mode="auto",
+        run_full_release=release_touched,
+        run_full_package=packaging_touched,
+        dotnet_filter=None if packaging_touched else "Category!=Installer",
+        auto_escalated=tuple(escalated),
+        changed_paths_detected=len(changed_paths) if changed_paths is not None else None,
+        skipped_by_tier=tuple(skipped),
+    )
 
 
 def configure_silent_process_host() -> None:
@@ -167,7 +372,7 @@ def sanitize_output(text: str) -> str:
     return text.replace("\x07", "")
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--root",
@@ -175,7 +380,23 @@ def main() -> int:
         default=ROOT,
         help="Repository root directory.",
     )
-    args = parser.parse_args()
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument(
+        "--full",
+        action="store_true",
+        help="Run the full Stage Gate (all tests including Category=Installer + full Python suites).",
+    )
+    mode_group.add_argument(
+        "--fast",
+        action="store_true",
+        help="Force Tier 1 fast mode (skip Category=Installer + --fast Python subsets) regardless of changed paths.",
+    )
+    mode_group.add_argument(
+        "--inner",
+        action="store_true",
+        help="Run inner-loop dev gate (skip Category=Installer & Category=SlowIntegration + --fast Python subsets).",
+    )
+    args = parser.parse_args(argv)
     repo_root = args.root.resolve()
 
     configure_silent_process_host()
@@ -184,37 +405,87 @@ def main() -> int:
     steps: list[dict[str, object]] = []
     test_summary: dict[str, int] = {}
 
-    commands: tuple[tuple[str, list[str]], ...] = (
-        ("check_docs", [sys.executable, "-B", "scripts/check_docs.py"]),
-        ("test_release", [sys.executable, "-B", "scripts/test_release.py"]),
-        ("test_package", [sys.executable, "-B", "scripts/test_package.py"]),
-        ("dotnet_build", ["dotnet", "build", "Spawn.sln", "-c", "Release", "-nologo", "-v", "quiet"]),
-        (
-            "dotnet_test",
-            [
-                "dotnet",
-                "test",
-                "Spawn.sln",
-                "-c",
-                "Release",
-                "--no-build",
-                "-nologo",
-                "--verbosity",
-                "minimal",
-            ],
-        ),
-        ("git_diff_check", ["git", "diff", "--check"]),
-    )
+    requested_mode = "full" if args.full else ("fast" if args.fast else ("inner" if args.inner else "auto"))
 
     with tempfile.TemporaryDirectory(prefix="spawn-gate-") as tmp_dir_str:
-        env = build_isolated_env(Path(tmp_dir_str))
+        tmp_dir = Path(tmp_dir_str)
+        env = build_isolated_env(tmp_dir)
+        changed_paths = collect_changed_paths(repo_root, env) if requested_mode == "auto" else None
+        plan = resolve_gate_plan(requested_mode, changed_paths)
+
+        print(
+            f"[quick-gate] mode={plan.mode} dotnetFilter={plan.dotnet_filter or '<all>'} "
+            f"autoEscalated={list(plan.auto_escalated)} skippedByTier={list(plan.skipped_by_tier)}",
+            flush=True,
+        )
+
+        release_cmd = [sys.executable, "-B", "scripts/test_release.py"]
+        if not plan.run_full_release:
+            release_cmd.append("--fast")
+
+        package_cmd = [sys.executable, "-B", "scripts/test_package.py"]
+        if not plan.run_full_package:
+            package_cmd.append("--fast")
+
+        results_dir = tmp_dir / "test-results"
+        hang_timeout = "120s" if plan.dotnet_filter is None else "60s"
+        dotnet_test_cmd = [
+            "dotnet",
+            "test",
+            "Spawn.sln",
+            "-c",
+            "Release",
+            "--no-build",
+            "-nologo",
+            "--verbosity",
+            "minimal",
+            "--results-directory",
+            str(results_dir),
+            "--blame-hang-timeout",
+            hang_timeout,
+            "--blame-hang-dump-type",
+            "none",
+        ]
+        if plan.dotnet_filter:
+            dotnet_test_cmd.extend(["--filter", plan.dotnet_filter])
+
+        commands: tuple[tuple[str, list[str]], ...] = (
+            ("check_docs", [sys.executable, "-B", "scripts/check_docs.py"]),
+            ("test_release", release_cmd),
+            ("test_package", package_cmd),
+            ("dotnet_build", ["dotnet", "build", "Spawn.sln", "-c", "Release", "-nologo", "-v", "quiet"]),
+            ("dotnet_test", dotnet_test_cmd),
+            ("git_diff_check", ["git", "diff", "--check"]),
+        )
+
+        def build_summary(status: str) -> dict[str, object]:
+            total_elapsed = round(time.perf_counter() - started, 2)
+            return {
+                "status": status,
+                "gate": "quick-gate",
+                "mode": plan.mode,
+                "autoEscalated": list(plan.auto_escalated),
+                "dotnetTestFilter": plan.dotnet_filter,
+                "skippedByTier": list(plan.skipped_by_tier),
+                "seconds": total_elapsed,
+                "budgetSeconds": BUDGET_SECONDS,
+                "overBudget": total_elapsed > BUDGET_SECONDS,
+                "tests": test_summary,
+                "steps": steps,
+            }
 
         for step_name, cmd in commands:
             step_start = time.perf_counter()
             shown_cmd = " ".join(cmd if cmd[0] != sys.executable else ["python", *cmd[1:]])
             print(f"[quick-gate] -> {step_name}: {shown_cmd}", flush=True)
 
-            step_env = build_network_tripwire_env(env) if step_name in {"dotnet_test", "test_release", "test_package"} else env
+            if step_name in {"dotnet_test", "test_release", "test_package"}:
+                step_env = build_network_tripwire_env(env)
+            elif step_name == "git_diff_check":
+                step_env = _clean_git_env(env)
+            else:
+                step_env = env
+
             proc = subprocess.run(
                 cmd,
                 cwd=repo_root,
@@ -234,7 +505,7 @@ def main() -> int:
                 staged = subprocess.run(
                     ["git", "diff", "--cached", "--check"],
                     cwd=repo_root,
-                    env=env,
+                    env=_clean_git_env(env),
                     stdin=subprocess.DEVNULL,
                     capture_output=True,
                     creationflags=CREATION_FLAGS,
@@ -271,30 +542,10 @@ def main() -> int:
             print(f"[quick-gate] <- {step_name}: {status_word} ({elapsed:.2f}s)", flush=True)
 
             if not ok:
-                total_elapsed = round(time.perf_counter() - started, 2)
-                summary = {
-                    "status": "failed",
-                    "gate": "quick-gate",
-                    "seconds": total_elapsed,
-                    "budgetSeconds": BUDGET_SECONDS,
-                    "overBudget": total_elapsed > BUDGET_SECONDS,
-                    "tests": test_summary,
-                    "steps": steps,
-                }
-                print(json.dumps(summary, ensure_ascii=False), flush=True)
+                print(json.dumps(build_summary("failed"), ensure_ascii=False), flush=True)
                 return exit_code or 1
 
-    total_elapsed = round(time.perf_counter() - started, 2)
-    summary = {
-        "status": "passed",
-        "gate": "quick-gate",
-        "seconds": total_elapsed,
-        "budgetSeconds": BUDGET_SECONDS,
-        "overBudget": total_elapsed > BUDGET_SECONDS,
-        "tests": test_summary,
-        "steps": steps,
-    }
-    print(json.dumps(summary, ensure_ascii=False), flush=True)
+    print(json.dumps(build_summary("passed"), ensure_ascii=False), flush=True)
     return 0
 
 

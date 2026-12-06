@@ -34,6 +34,7 @@ public sealed class TrainerSandboxJobAndWorkerTests
     }
 
     [Fact]
+    [Trait("Category", "SlowIntegration")]
     public async Task TrainerSandboxJob_TestStubProcessTree_AtomicallyEnrolledAndPurgedOnDispose()
     {
         using var temp = new TempWorkerSandbox();
@@ -77,6 +78,7 @@ public sealed class TrainerSandboxJobAndWorkerTests
     }
 
     [Fact]
+    [Trait("Category", "SlowIntegration")]
     public async Task TrainerSandboxJob_RootExitsEarlyWhileChildRuns_ActiveProcessZeroWaitsForChild()
     {
         using var temp = new TempWorkerSandbox();
@@ -834,6 +836,7 @@ public sealed class TrainerSandboxJobAndWorkerTests
 /// Real <c>Spawn.TrainerWorker.exe</c> process-tree kill &amp; pipe-drop tests separated into a
 /// dedicated xUnit test class so they run in parallel with in-process JobObject tests.
 /// </summary>
+[Trait("Category", "SlowIntegration")]
 public sealed class RealWorkerProcessTreeTests
 {
     [NonElevatedFact]

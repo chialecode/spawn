@@ -211,11 +211,13 @@ public sealed class ReleaseWorkflowGateTests
             Assert.Matches(new Regex(@"^\s+global-json-file:\s*global\.json\s*$", RegexOptions.Multiline), dotnetStep.RawBlock);
         }
 
-        // NuGet and NSIS caches must use exact pinned actions/cache SHA.
-        Assert.Contains(workflow.Jobs["audit"].Steps, s => string.Equals(s.Uses, ExpectedCacheActionRef, StringComparison.Ordinal) && s.RawBlock.Contains("nuget-packages", StringComparison.Ordinal));
-        Assert.Contains(workflow.Jobs["check"].Steps, s => string.Equals(s.Uses, ExpectedCacheActionRef, StringComparison.Ordinal) && s.RawBlock.Contains("nuget-packages", StringComparison.Ordinal));
+        // NuGet and NSIS caches must use exact pinned actions/cache SHA (and job-level env must never reference runner.*).
+        Assert.DoesNotContain("NUGET_PACKAGES: ${{ runner.", File.ReadAllText(Path.Combine(repoRoot, ".github", "workflows", "release.yml")), StringComparison.Ordinal);
+        Assert.DoesNotContain("NUGET_PACKAGES: ${{ runner.", ciText, StringComparison.Ordinal);
+        Assert.Contains(workflow.Jobs["audit"].Steps, s => string.Equals(s.Uses, ExpectedCacheActionRef, StringComparison.Ordinal) && s.RawBlock.Contains("~/.nuget/packages", StringComparison.Ordinal));
+        Assert.Contains(workflow.Jobs["check"].Steps, s => string.Equals(s.Uses, ExpectedCacheActionRef, StringComparison.Ordinal) && s.RawBlock.Contains("~/.nuget/packages", StringComparison.Ordinal));
         Assert.Contains(workflow.Jobs["check"].Steps, s => string.Equals(s.Uses, ExpectedCacheActionRef, StringComparison.Ordinal) && s.RawBlock.Contains(".tools/nsis-3.13", StringComparison.Ordinal));
-        Assert.Contains(workflow.Jobs["build"].Steps, s => string.Equals(s.Uses, ExpectedCacheActionRef, StringComparison.Ordinal) && s.RawBlock.Contains("nuget-packages", StringComparison.Ordinal));
+        Assert.Contains(workflow.Jobs["build"].Steps, s => string.Equals(s.Uses, ExpectedCacheActionRef, StringComparison.Ordinal) && s.RawBlock.Contains("~/.nuget/packages", StringComparison.Ordinal));
         Assert.Contains(workflow.Jobs["build"].Steps, s => string.Equals(s.Uses, ExpectedCacheActionRef, StringComparison.Ordinal) && s.RawBlock.Contains(".tools/nsis-3.13", StringComparison.Ordinal));
 
         // Artifact upload action must use exact 7-day-cooldown verified commit SHA; download-artifact is forbidden.
@@ -445,7 +447,7 @@ public sealed class ReleaseWorkflowGateTests
             s => (s.Run ?? string.Empty).Contains("python -B scripts/check_docs.py", StringComparison.Ordinal));
         int nugetCacheIndex = steps.FindIndex(
             s => string.Equals(s.Uses, ExpectedCacheActionRef, StringComparison.Ordinal)
-                && s.RawBlock.Contains("nuget-packages", StringComparison.Ordinal));
+                && s.RawBlock.Contains("~/.nuget/packages", StringComparison.Ordinal));
         int restoreIndex = steps.FindIndex(
             s => (s.Run ?? string.Empty).Contains("dotnet restore Spawn.sln", StringComparison.Ordinal));
         int dotnetTestIndex = steps.FindIndex(

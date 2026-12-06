@@ -31,7 +31,6 @@ jobs:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
       DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
-      NUGET_PACKAGES: ${{ runner.temp }}/nuget-packages
       PYTHONDONTWRITEBYTECODE: "1"
       PYTHONIOENCODING: utf-8
     # pwsh only reports the last command of a multi-line step; bash runs with -eo pipefail.
@@ -154,7 +153,7 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/nuget-packages
+          path: ~/.nuget/packages
           key: ${{ runner.os }}-nuget-${{ hashFiles('Directory.Packages.props', '**/*.csproj', 'global.json') }}
           restore-keys: |
             ${{ runner.os }}-nuget-

@@ -38,15 +38,6 @@ public sealed partial class FlingCleanRoomDiscoveryClient : IDisposable
     private readonly SemaphoreSlim _requestGate = new(1, 1);
     private readonly TimeSpan _requestTimeout;
 
-    [GeneratedRegex(@"\b(?:Trainer|Plus\s*\d+|v\d+(?:\.\d+)*|Early\s*Access|Updated|FLiNG)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex TrainerSuffixNoiseRegex();
-
-    [GeneratedRegex(@"[^a-z0-9\s]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex NonAlphaNumRegex();
-
-    [GeneratedRegex(@"\s{2,}", RegexOptions.CultureInvariant)]
-    private static partial Regex MultiSpaceRegex();
-
     public FlingCleanRoomDiscoveryClient(
         SpawnPaths paths,
         HttpClient httpClient,
@@ -84,6 +75,7 @@ public sealed partial class FlingCleanRoomDiscoveryClient : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(canonicalEnglishQuery);
 
         string trimmedQuery = canonicalEnglishQuery.Trim();
+        TrainerQueryMatcher.PreparedQuery preparedQuery = TrainerQueryMatcher.PrepareQuery(trimmedQuery, stripTrainerNoise: true);
         var candidatesByUrl = new Dictionary<string, TrainerCandidate>(StringComparer.OrdinalIgnoreCase);
         bool sawChallenge = false;
         string? challengeFallbackUrl = null;
@@ -112,7 +104,7 @@ public sealed partial class FlingCleanRoomDiscoveryClient : IDisposable
 
             foreach (var entry in entries)
             {
-                double score = ComputeTitleMatchScore(trimmedQuery, entry.Title);
+                double score = TrainerQueryMatcher.ComputeDiscoveryScore(preparedQuery, entry.Title);
                 if (score < MinMatchScoreThreshold)
                 {
                     continue;
@@ -147,7 +139,7 @@ public sealed partial class FlingCleanRoomDiscoveryClient : IDisposable
         // 2. Single wp-json/wp/v2/posts?search=<query>&per_page=<n> request (no pagination crawl).
         if (!sawChallenge)
         {
-            var wpResult = await QueryWpJsonPostsAsync(trimmedQuery, localFingerprint, ct).ConfigureAwait(false);
+            var wpResult = await QueryWpJsonPostsAsync(trimmedQuery, preparedQuery, localFingerprint, ct).ConfigureAwait(false);
             if (wpResult.ChallengeDetected)
             {
                 sawChallenge = true;
@@ -191,7 +183,7 @@ public sealed partial class FlingCleanRoomDiscoveryClient : IDisposable
 
                 foreach (var entry in archiveEntries)
                 {
-                    double score = ComputeTitleMatchScore(trimmedQuery, entry.Title);
+                    double score = TrainerQueryMatcher.ComputeDiscoveryScore(preparedQuery, entry.Title);
                     if (score < MinMatchScoreThreshold)
                     {
                         continue;
@@ -430,6 +422,7 @@ public sealed partial class FlingCleanRoomDiscoveryClient : IDisposable
 
     private async Task<(List<TrainerCandidate> Candidates, bool ChallengeDetected, string? ErrorMessage)> QueryWpJsonPostsAsync(
         string query,
+        TrainerQueryMatcher.PreparedQuery preparedQuery,
         GameVersionFingerprint? localFingerprint,
         CancellationToken ct)
     {
@@ -487,7 +480,7 @@ public sealed partial class FlingCleanRoomDiscoveryClient : IDisposable
                     continue;
                 }
 
-                double score = ComputeTitleMatchScore(query, rawTitle);
+                double score = TrainerQueryMatcher.ComputeDiscoveryScore(preparedQuery, rawTitle);
                 if (score < MinMatchScoreThreshold)
                 {
                     continue;
@@ -782,122 +775,10 @@ public sealed partial class FlingCleanRoomDiscoveryClient : IDisposable
     }
 
     /// <summary>
-    /// Clean-room title matcher combining normalized token overlap and Jaro-Winkler similarity.
+    /// Clean-room title matcher delegating to <see cref="TrainerQueryMatcher.ComputeDiscoveryScore(string?, string?)"/>
+    /// with full Arabic ↔ Roman (<c>1..20</c>) numeral normalization, punctuation/diacritic folding,
+    /// English acronym matching, token overlap, and Jaro-Winkler similarity.
     /// </summary>
-    public static double ComputeTitleMatchScore(string query, string candidateTitle)
-    {
-        string normQ = NormalizeTitleForSearch(query);
-        string normC = NormalizeTitleForSearch(candidateTitle);
-        if (string.IsNullOrEmpty(normQ) || string.IsNullOrEmpty(normC))
-        {
-            return 0.0;
-        }
-
-        if (string.Equals(normQ, normC, StringComparison.Ordinal))
-        {
-            return 1.0;
-        }
-
-        string[] qTokens = normQ.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        string[] cTokens = normC.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (qTokens.Length == 0 || cTokens.Length == 0)
-        {
-            return 0.0;
-        }
-
-        var cSet = new HashSet<string>(cTokens, StringComparer.Ordinal);
-        int matched = qTokens.Count(t => cSet.Contains(t));
-        double queryCoverage = (double)matched / qTokens.Length;
-        double jaccard = (double)matched / (qTokens.Length + cTokens.Length - matched);
-
-        string compactQ = normQ.Replace(" ", string.Empty, StringComparison.Ordinal);
-        string compactC = normC.Replace(" ", string.Empty, StringComparison.Ordinal);
-        double jw = ComputeJaroWinkler(compactQ, compactC);
-
-        double bonus = 0.0;
-        if (normC.Contains(normQ, StringComparison.Ordinal) || normQ.Contains(normC, StringComparison.Ordinal))
-        {
-            bonus = 0.12;
-        }
-
-        double combined = (queryCoverage * 0.48) + (jaccard * 0.22) + (jw * 0.30) + bonus;
-        return Math.Clamp(combined, 0.0, 1.0);
-    }
-
-    private static string NormalizeTitleForSearch(string raw)
-    {
-        string cleaned = TrainerSuffixNoiseRegex().Replace(raw, " ");
-        cleaned = NonAlphaNumRegex().Replace(cleaned.ToLowerInvariant(), " ");
-        cleaned = MultiSpaceRegex().Replace(cleaned, " ").Trim();
-
-        if (cleaned.StartsWith("the ", StringComparison.Ordinal))
-        {
-            cleaned = cleaned[4..].Trim();
-        }
-
-        // Normalize common Roman numeral sequel tokens to Arabic digits for consistent matching.
-        string[] tokens = cleaned.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        for (int i = 0; i < tokens.Length; i++)
-        {
-            tokens[i] = tokens[i] switch
-            {
-                "ii" => "2",
-                "iii" => "3",
-                "iv" => "4",
-                "vi" => "6",
-                "vii" => "7",
-                "viii" => "8",
-                _ => tokens[i],
-            };
-        }
-
-        return string.Join(' ', tokens);
-    }
-
-    private static double ComputeJaroWinkler(string s1, string s2)
-    {
-        if (s1.Length == 0 && s2.Length == 0) return 1.0;
-        if (s1.Length == 0 || s2.Length == 0) return 0.0;
-        if (string.Equals(s1, s2, StringComparison.Ordinal)) return 1.0;
-
-        int matchDist = Math.Max(Math.Max(s1.Length, s2.Length) / 2 - 1, 0);
-        bool[] m1 = new bool[s1.Length];
-        bool[] m2 = new bool[s2.Length];
-
-        int matches = 0;
-        for (int i = 0; i < s1.Length; i++)
-        {
-            int start = Math.Max(0, i - matchDist);
-            int end = Math.Min(i + matchDist + 1, s2.Length);
-            for (int j = start; j < end; j++)
-            {
-                if (!m2[j] && s1[i] == s2[j])
-                {
-                    m1[i] = true;
-                    m2[j] = true;
-                    matches++;
-                    break;
-                }
-            }
-        }
-
-        if (matches == 0) return 0.0;
-
-        double transpositions = 0;
-        int k = 0;
-        for (int i = 0; i < s1.Length; i++)
-        {
-            if (!m1[i]) continue;
-            while (!m2[k]) k++;
-            if (s1[i] != s2[k]) transpositions++;
-            k++;
-        }
-
-        double m = matches;
-        double jaro = ((m / s1.Length) + (m / s2.Length) + ((m - (transpositions / 2.0)) / m)) / 3.0;
-        int prefix = 0;
-        int maxPrefix = Math.Min(4, Math.Min(s1.Length, s2.Length));
-        while (prefix < maxPrefix && s1[prefix] == s2[prefix]) prefix++;
-        return jaro + (prefix * 0.1 * (1.0 - jaro));
-    }
+    public static double ComputeTitleMatchScore(string query, string candidateTitle) =>
+        TrainerQueryMatcher.ComputeDiscoveryScore(query, candidateTitle);
 }

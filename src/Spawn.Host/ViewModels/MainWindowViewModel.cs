@@ -13,6 +13,7 @@ using Spawn.Host.Helpers;
 using Spawn.Host.Services;
 using Spawn.Host.ViewModels.Saves;
 using Spawn.Modules.Launcher;
+using Spawn.Modules.Progress.Catalog;
 
 namespace Spawn.Host.ViewModels;
 
@@ -202,6 +203,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private IReadOnlyList<TrainerCatalogRecord> _allTrainerCatalogRecords = [];
     private readonly List<TrainerSidebarGameItemViewModel> _allTrainerSidebarGames = [];
     private readonly Dictionary<string, (bool IsSafetyLocked, bool IsHybridSinglePlayer)> _trainerSidebarSafetyCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (string? EnglishTitle, string? UserSearchOverride)> _trainerSidebarTitleMapCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (string Fingerprint, TrainerQueryMatcher.IndexedDocument Document)> _trainerSidebarSearchIndexCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<SaveSidebarGameItemViewModel> _allSaveSidebarGames = [];
     private int _saveHubRefreshGeneration;
     private bool _isReloadLoopActive;
@@ -5789,6 +5792,23 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             }
 
             safetyByGameId[gameVm.GameId] = safety;
+
+            TrainerTitleMapRecord? titleMap = await _db
+                .GetTrainerTitleMapAsync(gameVm.GameId, cancellationToken)
+                .ConfigureAwait(true);
+            if (generation != Volatile.Read(ref _trainerHubRefreshGeneration))
+            {
+                return;
+            }
+
+            if (titleMap is not null)
+            {
+                _trainerSidebarTitleMapCache[gameVm.GameId] = (titleMap.EnglishTitle, titleMap.UserSearchOverride);
+            }
+            else
+            {
+                _trainerSidebarTitleMapCache.Remove(gameVm.GameId);
+            }
         }
 
         _allTrainerCatalogRecords = allRecords;
@@ -5845,6 +5865,24 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         _allTrainerSidebarGames.Clear();
         _allTrainerSidebarGames.AddRange(SortTrainerSidebarGames(sidebarItems));
+
+        var liveGameIds = new HashSet<string>(gamesSnapshot.Select(g => g.GameId), StringComparer.OrdinalIgnoreCase);
+        foreach (string cachedId in _trainerSidebarSearchIndexCache.Keys.ToList())
+        {
+            if (!liveGameIds.Contains(cachedId))
+            {
+                _trainerSidebarSearchIndexCache.Remove(cachedId);
+            }
+        }
+
+        foreach (string cachedId in _trainerSidebarTitleMapCache.Keys.ToList())
+        {
+            if (!liveGameIds.Contains(cachedId))
+            {
+                _trainerSidebarTitleMapCache.Remove(cachedId);
+            }
+        }
+
         RebuildFilteredTrainerSidebarGames();
 
         var gamesById = gamesSnapshot.ToDictionary(g => g.GameId, StringComparer.OrdinalIgnoreCase);
@@ -5896,8 +5934,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         await Trainer.LoadForGameAsync(game).ConfigureAwait(true);
 
-        // Sync authoritative safety classification back into Column 2 sidebar cache immediately.
+        // Sync authoritative safety classification and cached canonical title back into Column 2 sidebar cache immediately.
         _trainerSidebarSafetyCache[game.GameId] = (Trainer.IsProtectedOnlineGameBlocked, Trainer.IsHybridSinglePlayerGame);
+        TrainerTitleMapRecord? refreshedTitleMap = await _db.GetTrainerTitleMapAsync(game.GameId).ConfigureAwait(true);
+        if (refreshedTitleMap is not null)
+        {
+            _trainerSidebarTitleMapCache[game.GameId] = (refreshedTitleMap.EnglishTitle, refreshedTitleMap.UserSearchOverride);
+        }
+        else
+        {
+            _trainerSidebarTitleMapCache.Remove(game.GameId);
+        }
         var sidebarItem = _allTrainerSidebarGames.FirstOrDefault(s => string.Equals(s.GameId, game.GameId, StringComparison.OrdinalIgnoreCase));
         if (sidebarItem is not null)
         {
@@ -5960,22 +6007,151 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private void RebuildFilteredTrainerSidebarGames()
     {
         string keyword = TrainerSidebarSearchText.Trim();
-        var desired = new List<TrainerSidebarGameItemViewModel>(_allTrainerSidebarGames.Count);
-
-        foreach (var item in _allTrainerSidebarGames)
+        if (string.IsNullOrEmpty(keyword))
         {
-            if (string.IsNullOrEmpty(keyword)
-                || item.Title.Contains(keyword, StringComparison.OrdinalIgnoreCase)
-                || item.Game.PlatformShortLabel.Contains(keyword, StringComparison.OrdinalIgnoreCase)
-                || item.BoundTrainerNamesSummary.Contains(keyword, StringComparison.OrdinalIgnoreCase)
-                || item.StatusPillText.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+            SyncCollectionInPlace(TrainerSidebarGames, _allTrainerSidebarGames);
+            OnPropertyChanged(nameof(HasFilteredTrainerSidebarGames));
+            return;
+        }
+
+        TrainerQueryMatcher.PreparedQuery preparedQuery = TrainerQueryMatcher.PrepareQuery(keyword);
+        if (preparedQuery.IsEmpty)
+        {
+            // Non-whitespace punctuation-only query (e.g. "!!!") falls back to literal check instead of matching all games.
+            var literalMatches = _allTrainerSidebarGames
+                .Where(item => item.Title.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+                    || item.BoundTrainerNamesSummary.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            SyncCollectionInPlace(TrainerSidebarGames, literalMatches);
+            OnPropertyChanged(nameof(HasFilteredTrainerSidebarGames));
+            return;
+        }
+
+        var scoredMatches = new List<(TrainerSidebarGameItemViewModel Item, double Score, int OriginalIndex)>(_allTrainerSidebarGames.Count);
+        string trimmedDigits = preparedQuery.NormalizedCompact;
+        bool isPureDigitQuery = trimmedDigits.Length > 0 && trimmedDigits.All(static ch => ch is >= '0' and <= '9');
+
+        for (int i = 0; i < _allTrainerSidebarGames.Count; i++)
+        {
+            TrainerSidebarGameItemViewModel item = _allTrainerSidebarGames[i];
+            TrainerQueryMatcher.IndexedDocument doc = GetOrBuildTrainerSidebarSearchDocument(item);
+            TrainerQueryMatchResult result = TrainerQueryMatcher.MatchFields(preparedQuery, doc);
+
+            double bestScore = result.IsMatch ? result.Score : 0.0;
+            bool matched = result.IsMatch;
+
+            // Match Steam AppId / GOG GameId on exact match or 4+ digit prefix so single sequel digits like "3"
+            // do not falsely match unrelated games whose numeric store ID happens to contain "3".
+            if (isPureDigitQuery)
             {
-                desired.Add(item);
+                double idScore = MatchStoreNumericId(trimmedDigits, item.Game.Record.SteamAppId, item.Game.Record.GogGameId);
+                if (idScore > bestScore)
+                {
+                    bestScore = idScore;
+                    matched = true;
+                }
             }
+
+            if (matched)
+            {
+                scoredMatches.Add((item, bestScore, i));
+            }
+        }
+
+        // Preserve existing group priority (Running -> Bound -> Ready -> SafetyLocked) while ranking by relevance inside each group.
+        scoredMatches.Sort(static (a, b) =>
+        {
+            int priorityCmp = a.Item.SortPriority.CompareTo(b.Item.SortPriority);
+            if (priorityCmp != 0)
+            {
+                return priorityCmp;
+            }
+
+            int scoreCmp = b.Score.CompareTo(a.Score);
+            if (scoreCmp != 0)
+            {
+                return scoreCmp;
+            }
+
+            return a.OriginalIndex.CompareTo(b.OriginalIndex);
+        });
+
+        var desired = new List<TrainerSidebarGameItemViewModel>(scoredMatches.Count);
+        foreach (var match in scoredMatches)
+        {
+            desired.Add(match.Item);
         }
 
         SyncCollectionInPlace(TrainerSidebarGames, desired);
         OnPropertyChanged(nameof(HasFilteredTrainerSidebarGames));
+    }
+
+    private TrainerQueryMatcher.IndexedDocument GetOrBuildTrainerSidebarSearchDocument(TrainerSidebarGameItemViewModel item)
+    {
+        _trainerSidebarTitleMapCache.TryGetValue(item.GameId, out var titleMap);
+        string englishTitle = titleMap.EnglishTitle ?? string.Empty;
+        string userOverride = titleMap.UserSearchOverride ?? string.Empty;
+        string platformLabel = item.Game.PlatformShortLabel;
+        string statusPill = item.StatusPillText;
+        string boundSummary = item.BoundTrainerNamesSummary;
+
+        string fingerprint = string.Join(
+            '\u001F',
+            item.Title,
+            englishTitle,
+            userOverride,
+            boundSummary,
+            platformLabel,
+            statusPill);
+
+        if (_trainerSidebarSearchIndexCache.TryGetValue(item.GameId, out var cached)
+            && string.Equals(cached.Fingerprint, fingerprint, StringComparison.Ordinal))
+        {
+            return cached.Document;
+        }
+
+        TrainerQueryMatcher.IndexedDocument document = TrainerQueryMatcher.IndexDocument(
+            (item.Title, 1.00, true),
+            (englishTitle, 0.98, true),
+            (userOverride, 0.96, true),
+            (boundSummary, 0.94, true),
+            (platformLabel, 0.85, false),
+            (statusPill, 0.85, true));
+
+        _trainerSidebarSearchIndexCache[item.GameId] = (fingerprint, document);
+        return document;
+    }
+
+    private static double MatchStoreNumericId(string digitQuery, int? steamAppId, string? gogGameId)
+    {
+        double best = 0.0;
+        if (steamAppId is > 0)
+        {
+            string appIdText = steamAppId.Value.ToString(CultureInfo.InvariantCulture);
+            if (string.Equals(digitQuery, appIdText, StringComparison.Ordinal))
+            {
+                best = Math.Max(best, 0.95);
+            }
+            else if (digitQuery.Length >= 4 && appIdText.StartsWith(digitQuery, StringComparison.Ordinal))
+            {
+                best = Math.Max(best, 0.88);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(gogGameId))
+        {
+            string trimmedGog = gogGameId.Trim();
+            if (string.Equals(digitQuery, trimmedGog, StringComparison.Ordinal))
+            {
+                best = Math.Max(best, 0.94);
+            }
+            else if (digitQuery.Length >= 4 && trimmedGog.StartsWith(digitQuery, StringComparison.Ordinal))
+            {
+                best = Math.Max(best, 0.87);
+            }
+        }
+
+        return best;
     }
 
     private void SyncTrainerSidebarSelectionFlags()

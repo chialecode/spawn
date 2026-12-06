@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -437,167 +438,189 @@ class ManifestSigningAndChecksumsTests(unittest.TestCase):
             priv_key_2 = root / "secrets" / "other-key.pem"
             pub_key_2 = root / "pub2.pem"
 
-            for priv, pub in ((priv_key_1, pub_key_1), (priv_key_2, pub_key_2)):
-                kg = _run_silent(
-                    ["dotnet", "run", str(sign_cs), "--", "keygen", str(priv), str(pub)],
-                    cwd=REPO_ROOT,
-                )
-                self.assertEqual(kg.returncode, 0, f"keygen failed:\n{kg.stdout}\n{kg.stderr}")
-                self.assertNotIn(secret_sentinel, kg.stdout + kg.stderr)
-
-            # Build synthetic packaged release inputs
-            pkg_dir = root / "pkg"
-            pkg_dir.mkdir(parents=True, exist_ok=True)
-            version = "0.1.1"
-            installer_name = f"spawn-setup-{version}-x64.exe"
-            symbols_name = f"spawn-symbols-{version}-x64.zip"
-            (pkg_dir / installer_name).write_bytes(b"MZ-synthetic-release-installer-payload" * 128)
-            with zipfile.ZipFile(pkg_dir / symbols_name, "w", zipfile.ZIP_DEFLATED) as zf:
-                zf.writestr("Spawn.Core.pdb", b"BSJB-test")
-                zf.writestr("Workers/Trainer/Spawn.TrainerWorker.pdb", b"BSJB-worker")
-            (pkg_dir / "VERSION.txt").write_text(
-                "product=SPAWN\nidentity=spawn\nchannel=release\nversion=0.1.1\ncommit=abcdef123456\nbuiltUtc=2026-11-22T14:00:00Z\n",
-                encoding="utf-8",
-                newline="\n",
-            )
-            (pkg_dir / "THIRD-PARTY-NOTICES.txt").write_text("MIT / Apache-2.0 third-party notices\n", encoding="utf-8", newline="\n")
-
-            out_dir = root / "dist" / "spawn"
-            # Verify signing works via default %APPDATA%\spawn-release\update-signing.key when SPAWN_UPDATE_SIGNING_KEY is unset
-            appdata_dir = root / "appdata-e2e"
-            appdata_key = appdata_dir / "spawn-release" / "update-signing.key"
-            appdata_key.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(priv_key_1, appdata_key)
-            sign_env = os.environ.copy()
-            sign_env.pop(rel.SIGNING_KEY_ENV_VAR, None)
-            sign_env["APPDATA"] = str(appdata_dir)
-
-            assembled = rel.assemble_release_from_package(
-                REPO_ROOT,
-                version=version,
-                package_dir=pkg_dir,
-                output_dir=out_dir,
-                public_key_path=pub_key_1,
-                published_utc="2026-11-22T14:00:00Z",
-                previous_tag="",
-                env=sign_env,
-            )
-            self.assertEqual(assembled, out_dir.resolve())
-
-            # 1. Exact 8 output files
-            expected_files = sorted(rel.expected_release_dist_files(version))
-            self.assertEqual(sorted(p.name for p in out_dir.iterdir()), expected_files)
-
-            manifest_path = out_dir / "update-windows-x64.json"
-            sig_path = out_dir / "update-windows-x64.json.sig"
-            sums_path = out_dir / "SHA256SUMS"
-
-            manifest_raw = manifest_path.read_bytes()
-            self.assertFalse(manifest_raw.startswith(b"\xef\xbb\xbf"))
-            self.assertNotIn(b"\r", manifest_raw)
-            manifest = json.loads(manifest_raw.decode("utf-8"))
-            self.assertEqual(manifest["schemaVersion"], 1)
-            self.assertEqual(manifest["channel"], "release")
-            self.assertEqual(manifest["version"], version)
-            self.assertEqual(
-                manifest["installer"]["url"],
-                f"https://github.com/chialecode/spawn/releases/download/v{version}/{installer_name}",
-            )
-            self.assertEqual(manifest["installer"]["size"], (out_dir / installer_name).stat().st_size)
-            self.assertEqual(manifest["installer"]["sha256"], hashlib.sha256((out_dir / installer_name).read_bytes()).hexdigest())
-
-            # 2. .NET verification succeeds
-            rel.verify_manifest_signature(REPO_ROOT, manifest_path, sig_path, pub_key_1)
-
-            # 3. OpenSSL independent cross-verification succeeds (when openssl is installed)
-            openssl = _find_openssl()
-            if openssl:
-                ossl_ok = _run_silent(
-                    [openssl, "dgst", "-sha256", "-verify", str(pub_key_1), "-signature", str(sig_path), str(manifest_path)],
-                    cwd=REPO_ROOT,
-                )
-                self.assertEqual(ossl_ok.returncode, 0, f"openssl verify failed: {ossl_ok.stdout}\n{ossl_ok.stderr}")
-                self.assertIn("Verified OK", ossl_ok.stdout)
-
-            # 4. Wrong public key fails (.NET + OpenSSL)
-            with self.assertRaises(RuntimeError):
-                rel.verify_manifest_signature(REPO_ROOT, manifest_path, sig_path, pub_key_2)
-            with self.assertRaises(RuntimeError):
-                rel.verify_manifest_signature(
-                    REPO_ROOT, manifest_path, sig_path, REPO_ROOT / rel.DEFAULT_PUBLIC_KEY_REL
-                )
-            if openssl:
-                ossl_wrong = _run_silent(
-                    [openssl, "dgst", "-sha256", "-verify", str(pub_key_2), "-signature", str(sig_path), str(manifest_path)],
-                    cwd=REPO_ROOT,
-                )
-                self.assertNotEqual(ossl_wrong.returncode, 0)
-
-            # 5. Tampering a single byte of manifest fails (.NET + OpenSSL)
-            tampered_manifest = root / "tampered-update-windows-x64.json"
-            tampered_bytes = bytearray(manifest_raw)
-            tampered_bytes[0] ^= 0x01
-            tampered_manifest.write_bytes(bytes(tampered_bytes))
-            with self.assertRaises(RuntimeError):
-                rel.verify_manifest_signature(REPO_ROOT, tampered_manifest, sig_path, pub_key_1)
-            if openssl:
-                ossl_tampered = _run_silent(
-                    [openssl, "dgst", "-sha256", "-verify", str(pub_key_1), "-signature", str(sig_path), str(tampered_manifest)],
-                    cwd=REPO_ROOT,
-                )
-                self.assertNotEqual(ossl_tampered.returncode, 0)
-
-            # 6. SHA256SUMS (LF-only, no BOM, for Linux sha256sum -c) passes intact and fails on tamper
-            sums_raw = sums_path.read_bytes()
-            self.assertFalse(sums_raw.startswith(b"\xef\xbb\xbf"))
-            self.assertNotIn(b"\r", sums_raw)
-            ver_raw = (out_dir / "VERSION.txt").read_bytes()
-            self.assertFalse(ver_raw.startswith(b"\xef\xbb\xbf"))
-            self.assertNotIn(b"\r", ver_raw)
-            verified_map = rel.verify_sha256sums(sums_path)
-            self.assertEqual(sorted(verified_map.keys()), sorted(rel.expected_release_download_assets(version)))
-            (out_dir / "VERSION.txt").write_text("tampered\n", encoding="utf-8")
-            with self.assertRaises(RuntimeError):
-                rel.verify_sha256sums(sums_path)
-
-            # 7. Zero private key path or private key content in logs, error outputs, or artifacts
-            priv_key_lines = [
-                ln.strip()
-                for ln in priv_key_1.read_text(encoding="utf-8").splitlines()
-                if ln.strip() and not ln.startswith("-----")
-            ]
-            for artifact in out_dir.iterdir():
-                if artifact.suffix in {".json", ".txt", ".md"} or artifact.name == "SHA256SUMS":
-                    text = artifact.read_text(encoding="utf-8", errors="replace")
-                    self.assertNotIn(secret_sentinel, text)
-                    self.assertNotIn("PRIVATE KEY", text)
-                    for secret_line in priv_key_lines:
-                        self.assertNotIn(secret_line, text)
-
-            # Error paths must also NEVER leak SPAWN_UPDATE_SIGNING_KEY path
-            missing_secret_path = str(root / "DO_NOT_LEAK_MISSING_KEY_99123.pem")
-            bad_env = os.environ.copy()
-            bad_env[rel.SIGNING_KEY_ENV_VAR] = missing_secret_path
-            bad_proc = _run_silent(
-                ["dotnet", "run", str(sign_cs), "--", "sign", str(manifest_path), str(root / "bad.sig")],
+            # 1. Smoke-test the file-based `dotnet run scripts/sign_update.cs` entrypoint once (keygen #1),
+            #    then compile sign_update.cs once into a temp dir so the remaining ~9 sign/verify/error
+            #    invocations execute directly without repeated MSBuild/SDK startup overhead.
+            kg1 = _run_silent(
+                ["dotnet", "run", str(sign_cs), "--", "keygen", str(priv_key_1), str(pub_key_1)],
                 cwd=REPO_ROOT,
-                env=bad_env,
             )
-            self.assertNotEqual(bad_proc.returncode, 0)
-            self.assertNotIn("DO_NOT_LEAK_MISSING_KEY_99123", bad_proc.stdout + bad_proc.stderr)
+            self.assertEqual(kg1.returncode, 0, f"keygen #1 failed:\n{kg1.stdout}\n{kg1.stderr}")
+            self.assertNotIn(secret_sentinel, kg1.stdout + kg1.stderr)
 
-            corrupt_key_path = root / "DO_NOT_LEAK_CORRUPT_KEY_77312.pem"
-            corrupt_key_path.write_text("not-a-valid-pem-key\n", encoding="utf-8")
-            corrupt_env = os.environ.copy()
-            corrupt_env[rel.SIGNING_KEY_ENV_VAR] = str(corrupt_key_path)
-            corrupt_proc = _run_silent(
-                ["dotnet", "run", str(sign_cs), "--", "sign", str(manifest_path), str(root / "bad2.sig")],
+            sign_bin_dir = root / "sign-bin"
+            build_sign = _run_silent(
+                ["dotnet", "build", str(sign_cs), "-c", "Release", "-o", str(sign_bin_dir), "-nologo"],
                 cwd=REPO_ROOT,
-                env=corrupt_env,
             )
-            self.assertNotEqual(corrupt_proc.returncode, 0)
-            self.assertNotIn("DO_NOT_LEAK_CORRUPT_KEY_77312", corrupt_proc.stdout + corrupt_proc.stderr)
-            self.assertNotIn("not-a-valid-pem-key", corrupt_proc.stdout + corrupt_proc.stderr)
+            self.assertEqual(build_sign.returncode, 0, f"sign_update.cs build failed:\n{build_sign.stdout}\n{build_sign.stderr}")
+            sign_dll = sign_bin_dir / "sign_update.dll"
+            self.assertTrue(sign_dll.is_file(), f"Missing compiled sign_update.dll in {sign_bin_dir}")
+
+            def compiled_sign_cmd(_repo_root: Path, *subargs: str) -> list[str]:
+                return ["dotnet", str(sign_dll), *subargs]
+
+            kg2 = _run_silent(
+                compiled_sign_cmd(REPO_ROOT, "keygen", str(priv_key_2), str(pub_key_2)),
+                cwd=REPO_ROOT,
+            )
+            self.assertEqual(kg2.returncode, 0, f"keygen #2 failed:\n{kg2.stdout}\n{kg2.stderr}")
+            self.assertNotIn(secret_sentinel, kg2.stdout + kg2.stderr)
+
+            with mock.patch.object(rel, "_build_sign_update_command", side_effect=compiled_sign_cmd):
+                # Build synthetic packaged release inputs
+                pkg_dir = root / "pkg"
+                pkg_dir.mkdir(parents=True, exist_ok=True)
+                version = "0.1.1"
+                installer_name = f"spawn-setup-{version}-x64.exe"
+                symbols_name = f"spawn-symbols-{version}-x64.zip"
+                (pkg_dir / installer_name).write_bytes(b"MZ-synthetic-release-installer-payload" * 128)
+                with zipfile.ZipFile(pkg_dir / symbols_name, "w", zipfile.ZIP_DEFLATED) as zf:
+                    zf.writestr("Spawn.Core.pdb", b"BSJB-test")
+                    zf.writestr("Workers/Trainer/Spawn.TrainerWorker.pdb", b"BSJB-worker")
+                (pkg_dir / "VERSION.txt").write_text(
+                    "product=SPAWN\nidentity=spawn\nchannel=release\nversion=0.1.1\ncommit=abcdef123456\nbuiltUtc=2026-11-22T14:00:00Z\n",
+                    encoding="utf-8",
+                    newline="\n",
+                )
+                (pkg_dir / "THIRD-PARTY-NOTICES.txt").write_text("MIT / Apache-2.0 third-party notices\n", encoding="utf-8", newline="\n")
+
+                out_dir = root / "dist" / "spawn"
+                # Verify signing works via default %APPDATA%\spawn-release\update-signing.key when SPAWN_UPDATE_SIGNING_KEY is unset
+                appdata_dir = root / "appdata-e2e"
+                appdata_key = appdata_dir / "spawn-release" / "update-signing.key"
+                appdata_key.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(priv_key_1, appdata_key)
+                sign_env = os.environ.copy()
+                sign_env.pop(rel.SIGNING_KEY_ENV_VAR, None)
+                sign_env["APPDATA"] = str(appdata_dir)
+
+                assembled = rel.assemble_release_from_package(
+                    REPO_ROOT,
+                    version=version,
+                    package_dir=pkg_dir,
+                    output_dir=out_dir,
+                    public_key_path=pub_key_1,
+                    published_utc="2026-11-22T14:00:00Z",
+                    previous_tag="",
+                    env=sign_env,
+                )
+                self.assertEqual(assembled, out_dir.resolve())
+
+                # 1. Exact 8 output files
+                expected_files = sorted(rel.expected_release_dist_files(version))
+                self.assertEqual(sorted(p.name for p in out_dir.iterdir()), expected_files)
+
+                manifest_path = out_dir / "update-windows-x64.json"
+                sig_path = out_dir / "update-windows-x64.json.sig"
+                sums_path = out_dir / "SHA256SUMS"
+
+                manifest_raw = manifest_path.read_bytes()
+                self.assertFalse(manifest_raw.startswith(b"\xef\xbb\xbf"))
+                self.assertNotIn(b"\r", manifest_raw)
+                manifest = json.loads(manifest_raw.decode("utf-8"))
+                self.assertEqual(manifest["schemaVersion"], 1)
+                self.assertEqual(manifest["channel"], "release")
+                self.assertEqual(manifest["version"], version)
+                self.assertEqual(
+                    manifest["installer"]["url"],
+                    f"https://github.com/chialecode/spawn/releases/download/v{version}/{installer_name}",
+                )
+                self.assertEqual(manifest["installer"]["size"], (out_dir / installer_name).stat().st_size)
+                self.assertEqual(manifest["installer"]["sha256"], hashlib.sha256((out_dir / installer_name).read_bytes()).hexdigest())
+
+                # 2. .NET verification succeeds
+                rel.verify_manifest_signature(REPO_ROOT, manifest_path, sig_path, pub_key_1)
+
+                # 3. OpenSSL independent cross-verification succeeds (when openssl is installed)
+                openssl = _find_openssl()
+                if openssl:
+                    ossl_ok = _run_silent(
+                        [openssl, "dgst", "-sha256", "-verify", str(pub_key_1), "-signature", str(sig_path), str(manifest_path)],
+                        cwd=REPO_ROOT,
+                    )
+                    self.assertEqual(ossl_ok.returncode, 0, f"openssl verify failed: {ossl_ok.stdout}\n{ossl_ok.stderr}")
+                    self.assertIn("Verified OK", ossl_ok.stdout)
+
+                # 4. Wrong public key fails (.NET + OpenSSL)
+                with self.assertRaises(RuntimeError):
+                    rel.verify_manifest_signature(REPO_ROOT, manifest_path, sig_path, pub_key_2)
+                with self.assertRaises(RuntimeError):
+                    rel.verify_manifest_signature(
+                        REPO_ROOT, manifest_path, sig_path, REPO_ROOT / rel.DEFAULT_PUBLIC_KEY_REL
+                    )
+                if openssl:
+                    ossl_wrong = _run_silent(
+                        [openssl, "dgst", "-sha256", "-verify", str(pub_key_2), "-signature", str(sig_path), str(manifest_path)],
+                        cwd=REPO_ROOT,
+                    )
+                    self.assertNotEqual(ossl_wrong.returncode, 0)
+
+                # 5. Tampering a single byte of manifest fails (.NET + OpenSSL)
+                tampered_manifest = root / "tampered-update-windows-x64.json"
+                tampered_bytes = bytearray(manifest_raw)
+                tampered_bytes[0] ^= 0x01
+                tampered_manifest.write_bytes(bytes(tampered_bytes))
+                with self.assertRaises(RuntimeError):
+                    rel.verify_manifest_signature(REPO_ROOT, tampered_manifest, sig_path, pub_key_1)
+                if openssl:
+                    ossl_tampered = _run_silent(
+                        [openssl, "dgst", "-sha256", "-verify", str(pub_key_1), "-signature", str(sig_path), str(tampered_manifest)],
+                        cwd=REPO_ROOT,
+                    )
+                    self.assertNotEqual(ossl_tampered.returncode, 0)
+
+                # 6. SHA256SUMS (LF-only, no BOM, for Linux sha256sum -c) passes intact and fails on tamper
+                sums_raw = sums_path.read_bytes()
+                self.assertFalse(sums_raw.startswith(b"\xef\xbb\xbf"))
+                self.assertNotIn(b"\r", sums_raw)
+                ver_raw = (out_dir / "VERSION.txt").read_bytes()
+                self.assertFalse(ver_raw.startswith(b"\xef\xbb\xbf"))
+                self.assertNotIn(b"\r", ver_raw)
+                verified_map = rel.verify_sha256sums(sums_path)
+                self.assertEqual(sorted(verified_map.keys()), sorted(rel.expected_release_download_assets(version)))
+                (out_dir / "VERSION.txt").write_text("tampered\n", encoding="utf-8")
+                with self.assertRaises(RuntimeError):
+                    rel.verify_sha256sums(sums_path)
+
+                # 7. Zero private key path or private key content in logs, error outputs, or artifacts
+                priv_key_lines = [
+                    ln.strip()
+                    for ln in priv_key_1.read_text(encoding="utf-8").splitlines()
+                    if ln.strip() and not ln.startswith("-----")
+                ]
+                for artifact in out_dir.iterdir():
+                    if artifact.suffix in {".json", ".txt", ".md"} or artifact.name == "SHA256SUMS":
+                        text = artifact.read_text(encoding="utf-8", errors="replace")
+                        self.assertNotIn(secret_sentinel, text)
+                        self.assertNotIn("PRIVATE KEY", text)
+                        for secret_line in priv_key_lines:
+                            self.assertNotIn(secret_line, text)
+
+                # Error paths must also NEVER leak SPAWN_UPDATE_SIGNING_KEY path
+                missing_secret_path = str(root / "DO_NOT_LEAK_MISSING_KEY_99123.pem")
+                bad_env = os.environ.copy()
+                bad_env[rel.SIGNING_KEY_ENV_VAR] = missing_secret_path
+                bad_proc = _run_silent(
+                    compiled_sign_cmd(REPO_ROOT, "sign", str(manifest_path), str(root / "bad.sig")),
+                    cwd=REPO_ROOT,
+                    env=bad_env,
+                )
+                self.assertNotEqual(bad_proc.returncode, 0)
+                self.assertNotIn("DO_NOT_LEAK_MISSING_KEY_99123", bad_proc.stdout + bad_proc.stderr)
+
+                corrupt_key_path = root / "DO_NOT_LEAK_CORRUPT_KEY_77312.pem"
+                corrupt_key_path.write_text("not-a-valid-pem-key\n", encoding="utf-8")
+                corrupt_env = os.environ.copy()
+                corrupt_env[rel.SIGNING_KEY_ENV_VAR] = str(corrupt_key_path)
+                corrupt_proc = _run_silent(
+                    compiled_sign_cmd(REPO_ROOT, "sign", str(manifest_path), str(root / "bad2.sig")),
+                    cwd=REPO_ROOT,
+                    env=corrupt_env,
+                )
+                self.assertNotEqual(corrupt_proc.returncode, 0)
+                self.assertNotIn("DO_NOT_LEAK_CORRUPT_KEY_77312", corrupt_proc.stdout + corrupt_proc.stderr)
+                self.assertNotIn("not-a-valid-pem-key", corrupt_proc.stdout + corrupt_proc.stderr)
 
     def test_signing_key_resolution_defaults_to_appdata_and_rejects_in_repo_keys(self) -> None:
         with tempfile.TemporaryDirectory(prefix="spawn-key-resolve-") as td:

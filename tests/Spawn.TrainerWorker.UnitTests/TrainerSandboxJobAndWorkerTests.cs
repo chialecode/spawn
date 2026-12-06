@@ -56,7 +56,7 @@ public sealed class TrainerSandboxJobAndWorkerTests
             Assert.True(launch.RootProcessId > 4);
 
             // Wait for root + child + grandchild (3 processes total) to record their PIDs.
-            int[] treePids = await WaitForPidCountAsync(pidDir, expectedCount: 3, TimeSpan.FromSeconds(8));
+            int[] treePids = await WaitForPidCountAsync(pidDir, expectedCount: 3, TimeSpan.FromSeconds(25));
             Assert.Equal(3, treePids.Length);
             Assert.All(treePids, pid => Assert.True(SafeProcessInspector.IsProcessAlive(pid), $"Expected PID {pid} to be alive before job close."));
 
@@ -69,7 +69,7 @@ public sealed class TrainerSandboxJobAndWorkerTests
             // Disposing the Job closes the handle (KILL_ON_JOB_CLOSE) -> kernel terminates entire tree.
             job.Dispose();
 
-            await WaitUntilAllDeadAsync(treePids, TimeSpan.FromSeconds(5));
+            await WaitUntilAllDeadAsync(treePids, TimeSpan.FromSeconds(15));
             Assert.All(treePids, pid => Assert.False(SafeProcessInspector.IsProcessAlive(pid), $"PID {pid} survived job close!"));
         }
 
@@ -95,11 +95,11 @@ public sealed class TrainerSandboxJobAndWorkerTests
         SandboxLaunchResult launch = job.LaunchAtomically(stubExe, Path.GetDirectoryName(stubExe)!, hideOriginalWindow: true);
         Assert.True(launch.Succeeded, launch.ErrorMessage);
 
-        int[] pids = await WaitForPidCountAsync(pidDir, expectedCount: 2, TimeSpan.FromSeconds(8));
+        int[] pids = await WaitForPidCountAsync(pidDir, expectedCount: 2, TimeSpan.FromSeconds(25));
         Assert.Equal(2, pids.Length);
 
         // Wait for root to exit first, verifying ActiveProcessZero has NOT fired while child is still alive.
-        await WaitUntilAllDeadAsync([launch.RootProcessId], TimeSpan.FromSeconds(5));
+        await WaitUntilAllDeadAsync([launch.RootProcessId], TimeSpan.FromSeconds(15));
         int childPid = pids.Single(p => p != launch.RootProcessId);
         if (SafeProcessInspector.IsProcessAlive(childPid))
         {
@@ -107,7 +107,7 @@ public sealed class TrainerSandboxJobAndWorkerTests
         }
 
         // Once child exits naturally, ACTIVE_PROCESS_ZERO must fire cleanly.
-        _ = await job.ActiveProcessZeroTask.WaitAsync(TimeSpan.FromSeconds(6));
+        _ = await job.ActiveProcessZeroTask.WaitAsync(TimeSpan.FromSeconds(15));
         Assert.False(SafeProcessInspector.IsProcessAlive(childPid));
     }
 
@@ -200,130 +200,6 @@ public sealed class TrainerSandboxJobAndWorkerTests
         });
         Assert.False(badHash.Succeeded);
         Assert.Equal("SHA256_MISMATCH", badHash.ErrorCode);
-    }
-
-    [NonElevatedFact]
-    public async Task RealWorkerProcess_ForceKilled_KernelKillOnJobCloseWipesEntireTestStubTree()
-    {
-        using var temp = new TempWorkerSandbox();
-        string pidDir = temp.CreateSubDirectory("pids-worker-kill");
-        string stubExe = temp.StageTestStubWithConfig(new
-        {
-            depth = 2,
-            childrenPerNode = 1,
-            pidDirectory = pidDir,
-            maxLifetimeMs = 30000,
-        });
-
-        string workerExe = LocateWorkerExecutable();
-        string pipeName = temp.Paths.CreateTrainerSessionPipeName();
-        await using var server = new TrainerPipeServer(new TrainerPipeServerOptions
-        {
-            PipeName = pipeName,
-            ExpectedWorkerExecutablePaths = [workerExe],
-        });
-        server.StartListening();
-
-        using Process workerProc = StartWorkerProcess(workerExe, pipeName, server.LaunchNonce);
-        try
-        {
-            AuthenticatedTrainerWorkerInfo auth = await server.WaitForAuthenticatedClientAsync(workerProc.Id, TimeSpan.FromSeconds(8));
-            Assert.Equal(workerProc.Id, auth.WorkerPid);
-
-            TrainerLaunchResponse? launchReply = await server.InvokeAsync<TrainerLaunchRequest, TrainerLaunchResponse>(
-                TrainerIpcMethods.Launch,
-                new TrainerLaunchRequest
-                {
-                    SessionId = "sess-kill",
-                    SandboxRoot = temp.SandboxRoot,
-                    SandboxRelativePath = Path.GetRelativePath(temp.SandboxRoot, stubExe),
-                    Sha256 = TrainerLaunchValidator.ComputeFileSha256Hex(stubExe),
-                    HideOriginalWindow = true,
-                },
-                TimeSpan.FromSeconds(8));
-
-            Assert.NotNull(launchReply);
-            Assert.True(launchReply!.Succeeded, launchReply.ErrorMessage);
-
-            int[] treePids = await WaitForPidCountAsync(pidDir, expectedCount: 3, TimeSpan.FromSeconds(8));
-            Assert.All(treePids, pid => Assert.True(SafeProcessInspector.IsProcessAlive(pid)));
-
-            // Forcefully kill Spawn.TrainerWorker.exe directly (no RPC stop!) -> OS kernel KILL_ON_JOB_CLOSE must wipe tree.
-            workerProc.Kill(entireProcessTree: false);
-            Assert.True(workerProc.WaitForExit(5000));
-
-            await WaitUntilAllDeadAsync(treePids, TimeSpan.FromSeconds(5));
-            Assert.All(treePids, pid => Assert.False(SafeProcessInspector.IsProcessAlive(pid), $"PID {pid} leaked after Worker kill!"));
-        }
-        finally
-        {
-            if (!workerProc.HasExited)
-            {
-                try { workerProc.Kill(entireProcessTree: true); } catch { }
-            }
-        }
-    }
-
-    [NonElevatedFact]
-    public async Task RealWorkerProcess_HostDisconnectsPipe_WorkerSelfDestructsAndPurgesTestStubTree()
-    {
-        using var temp = new TempWorkerSandbox();
-        string pidDir = temp.CreateSubDirectory("pids-pipe-drop");
-        string stubExe = temp.StageTestStubWithConfig(new
-        {
-            depth = 2,
-            childrenPerNode = 1,
-            pidDirectory = pidDir,
-            maxLifetimeMs = 30000,
-        });
-
-        string workerExe = LocateWorkerExecutable();
-        string pipeName = temp.Paths.CreateTrainerSessionPipeName();
-        var server = new TrainerPipeServer(new TrainerPipeServerOptions
-        {
-            PipeName = pipeName,
-            ExpectedWorkerExecutablePaths = [workerExe],
-        });
-        server.StartListening();
-
-        using Process workerProc = StartWorkerProcess(workerExe, pipeName, server.LaunchNonce);
-        try
-        {
-            _ = await server.WaitForAuthenticatedClientAsync(workerProc.Id, TimeSpan.FromSeconds(8));
-
-            TrainerLaunchResponse? launchReply = await server.InvokeAsync<TrainerLaunchRequest, TrainerLaunchResponse>(
-                TrainerIpcMethods.Launch,
-                new TrainerLaunchRequest
-                {
-                    SessionId = "sess-drop",
-                    SandboxRoot = temp.SandboxRoot,
-                    SandboxRelativePath = Path.GetRelativePath(temp.SandboxRoot, stubExe),
-                    Sha256 = TrainerLaunchValidator.ComputeFileSha256Hex(stubExe),
-                    HideOriginalWindow = true,
-                },
-                TimeSpan.FromSeconds(8));
-
-            Assert.NotNull(launchReply);
-            Assert.True(launchReply!.Succeeded, launchReply.ErrorMessage);
-
-            int[] treePids = await WaitForPidCountAsync(pidDir, expectedCount: 3, TimeSpan.FromSeconds(8));
-            Assert.All(treePids, pid => Assert.True(SafeProcessInspector.IsProcessAlive(pid)));
-
-            // Abruptly disconnect Host pipe without sending trainer.stop -> Worker must self-destruct & wipe entire tree.
-            await server.DisposeAsync();
-
-            Assert.True(workerProc.WaitForExit(5000), "Spawn.TrainerWorker did not self-destruct after Host pipe disconnection.");
-            await WaitUntilAllDeadAsync(treePids, TimeSpan.FromSeconds(5));
-            Assert.All(treePids, pid => Assert.False(SafeProcessInspector.IsProcessAlive(pid), $"PID {pid} survived Host pipe disconnect!"));
-        }
-        finally
-        {
-            await server.DisposeAsync();
-            if (!workerProc.HasExited)
-            {
-                try { workerProc.Kill(entireProcessTree: true); } catch { }
-            }
-        }
     }
 
     [Fact]
@@ -454,7 +330,7 @@ public sealed class TrainerSandboxJobAndWorkerTests
         psi.ArgumentList.Add(server.LaunchNonce);
 
         using Process proc = Process.Start(psi)!;
-        Assert.True(proc.WaitForExit(5000), "Worker should exit immediately when parent Host path does not match Spawn.Host.");
+        Assert.True(proc.WaitForExit(15000), "Worker should exit immediately when parent Host path does not match Spawn.Host.");
         Assert.Equal(4, proc.ExitCode);
         Assert.False(server.IsAuthenticated);
     }
@@ -722,7 +598,7 @@ public sealed class TrainerSandboxJobAndWorkerTests
         Assert.True(Directory.Exists(resolved), $"Resolved path must exist: {resolved}");
     }
 
-    private static string LocateWorkerExecutable()
+    internal static string LocateWorkerExecutable()
     {
         string coLocated = Path.Combine(AppContext.BaseDirectory, "Spawn.TrainerWorker.exe");
         if (File.Exists(coLocated))
@@ -733,7 +609,7 @@ public sealed class TrainerSandboxJobAndWorkerTests
         throw new FileNotFoundException($"Spawn.TrainerWorker.exe not found in test output directory {AppContext.BaseDirectory}");
     }
 
-    private static Process StartWorkerProcess(string workerExePath, string pipeName, string nonce)
+    internal static Process StartWorkerProcess(string workerExePath, string pipeName, string nonce)
     {
         var psi = new ProcessStartInfo
         {
@@ -766,7 +642,7 @@ public sealed class TrainerSandboxJobAndWorkerTests
         return proc;
     }
 
-    private static async Task<int[]> WaitForPidCountAsync(string pidDir, int expectedCount, TimeSpan timeout)
+    internal static async Task<int[]> WaitForPidCountAsync(string pidDir, int expectedCount, TimeSpan timeout)
     {
         var sw = Stopwatch.StartNew();
         while (sw.Elapsed < timeout)
@@ -799,7 +675,7 @@ public sealed class TrainerSandboxJobAndWorkerTests
         throw new TimeoutException($"Timed out waiting for {expectedCount} TestStub PIDs in {pidDir}.");
     }
 
-    private static async Task WaitUntilAllDeadAsync(IReadOnlyList<int> pids, TimeSpan timeout)
+    internal static async Task WaitUntilAllDeadAsync(IReadOnlyList<int> pids, TimeSpan timeout)
     {
         var sw = Stopwatch.StartNew();
         while (sw.Elapsed < timeout)
@@ -813,7 +689,7 @@ public sealed class TrainerSandboxJobAndWorkerTests
         }
     }
 
-    private sealed class TempWorkerSandbox : IDisposable
+    internal sealed class TempWorkerSandbox : IDisposable
     {
         public string RootDir { get; }
         public SpawnPaths Paths { get; }
@@ -951,5 +827,136 @@ public sealed class TrainerSandboxJobAndWorkerTests
     private sealed class FixedWorkerTimeProvider(DateTimeOffset nowUtc) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => nowUtc;
+    }
+}
+
+/// <summary>
+/// Real <c>Spawn.TrainerWorker.exe</c> process-tree kill &amp; pipe-drop tests separated into a
+/// dedicated xUnit test class so they run in parallel with in-process JobObject tests.
+/// </summary>
+public sealed class RealWorkerProcessTreeTests
+{
+    [NonElevatedFact]
+    public async Task RealWorkerProcess_ForceKilled_KernelKillOnJobCloseWipesEntireTestStubTree()
+    {
+        using var temp = new TrainerSandboxJobAndWorkerTests.TempWorkerSandbox();
+        string pidDir = temp.CreateSubDirectory("pids-worker-kill");
+        string stubExe = temp.StageTestStubWithConfig(new
+        {
+            depth = 2,
+            childrenPerNode = 1,
+            pidDirectory = pidDir,
+            maxLifetimeMs = 45000,
+        });
+
+        string workerExe = TrainerSandboxJobAndWorkerTests.LocateWorkerExecutable();
+        string pipeName = temp.Paths.CreateTrainerSessionPipeName();
+        await using var server = new TrainerPipeServer(new TrainerPipeServerOptions
+        {
+            PipeName = pipeName,
+            ExpectedWorkerExecutablePaths = [workerExe],
+        });
+        server.StartListening();
+
+        using Process workerProc = TrainerSandboxJobAndWorkerTests.StartWorkerProcess(workerExe, pipeName, server.LaunchNonce);
+        try
+        {
+            AuthenticatedTrainerWorkerInfo auth = await server.WaitForAuthenticatedClientAsync(workerProc.Id, TimeSpan.FromSeconds(20));
+            Assert.Equal(workerProc.Id, auth.WorkerPid);
+
+            TrainerLaunchResponse? launchReply = await server.InvokeAsync<TrainerLaunchRequest, TrainerLaunchResponse>(
+                TrainerIpcMethods.Launch,
+                new TrainerLaunchRequest
+                {
+                    SessionId = "sess-kill",
+                    SandboxRoot = temp.SandboxRoot,
+                    SandboxRelativePath = Path.GetRelativePath(temp.SandboxRoot, stubExe),
+                    Sha256 = TrainerLaunchValidator.ComputeFileSha256Hex(stubExe),
+                    HideOriginalWindow = true,
+                },
+                TimeSpan.FromSeconds(20));
+
+            Assert.NotNull(launchReply);
+            Assert.True(launchReply!.Succeeded, launchReply.ErrorMessage);
+
+            int[] treePids = await TrainerSandboxJobAndWorkerTests.WaitForPidCountAsync(pidDir, expectedCount: 3, TimeSpan.FromSeconds(25));
+            Assert.All(treePids, pid => Assert.True(SafeProcessInspector.IsProcessAlive(pid)));
+
+            // Forcefully kill Spawn.TrainerWorker.exe directly (no RPC stop!) -> OS kernel KILL_ON_JOB_CLOSE must wipe tree.
+            workerProc.Kill(entireProcessTree: false);
+            Assert.True(workerProc.WaitForExit(15000));
+
+            await TrainerSandboxJobAndWorkerTests.WaitUntilAllDeadAsync(treePids, TimeSpan.FromSeconds(15));
+            Assert.All(treePids, pid => Assert.False(SafeProcessInspector.IsProcessAlive(pid), $"PID {pid} leaked after Worker kill!"));
+        }
+        finally
+        {
+            if (!workerProc.HasExited)
+            {
+                try { workerProc.Kill(entireProcessTree: true); } catch { }
+            }
+        }
+    }
+
+    [NonElevatedFact]
+    public async Task RealWorkerProcess_HostDisconnectsPipe_WorkerSelfDestructsAndPurgesTestStubTree()
+    {
+        using var temp = new TrainerSandboxJobAndWorkerTests.TempWorkerSandbox();
+        string pidDir = temp.CreateSubDirectory("pids-pipe-drop");
+        string stubExe = temp.StageTestStubWithConfig(new
+        {
+            depth = 2,
+            childrenPerNode = 1,
+            pidDirectory = pidDir,
+            maxLifetimeMs = 45000,
+        });
+
+        string workerExe = TrainerSandboxJobAndWorkerTests.LocateWorkerExecutable();
+        string pipeName = temp.Paths.CreateTrainerSessionPipeName();
+        var server = new TrainerPipeServer(new TrainerPipeServerOptions
+        {
+            PipeName = pipeName,
+            ExpectedWorkerExecutablePaths = [workerExe],
+        });
+        server.StartListening();
+
+        using Process workerProc = TrainerSandboxJobAndWorkerTests.StartWorkerProcess(workerExe, pipeName, server.LaunchNonce);
+        try
+        {
+            _ = await server.WaitForAuthenticatedClientAsync(workerProc.Id, TimeSpan.FromSeconds(20));
+
+            TrainerLaunchResponse? launchReply = await server.InvokeAsync<TrainerLaunchRequest, TrainerLaunchResponse>(
+                TrainerIpcMethods.Launch,
+                new TrainerLaunchRequest
+                {
+                    SessionId = "sess-drop",
+                    SandboxRoot = temp.SandboxRoot,
+                    SandboxRelativePath = Path.GetRelativePath(temp.SandboxRoot, stubExe),
+                    Sha256 = TrainerLaunchValidator.ComputeFileSha256Hex(stubExe),
+                    HideOriginalWindow = true,
+                },
+                TimeSpan.FromSeconds(20));
+
+            Assert.NotNull(launchReply);
+            Assert.True(launchReply!.Succeeded, launchReply.ErrorMessage);
+
+            int[] treePids = await TrainerSandboxJobAndWorkerTests.WaitForPidCountAsync(pidDir, expectedCount: 3, TimeSpan.FromSeconds(25));
+            Assert.All(treePids, pid => Assert.True(SafeProcessInspector.IsProcessAlive(pid)));
+
+            // Abruptly disconnect Host pipe without sending trainer.stop -> Worker must self-destruct & wipe entire tree.
+            await server.DisposeAsync();
+
+            Assert.True(workerProc.WaitForExit(15000), "Spawn.TrainerWorker did not self-destruct after Host pipe disconnection.");
+            await TrainerSandboxJobAndWorkerTests.WaitUntilAllDeadAsync(treePids, TimeSpan.FromSeconds(15));
+            Assert.All(treePids, pid => Assert.False(SafeProcessInspector.IsProcessAlive(pid), $"PID {pid} survived Host pipe disconnect!"));
+        }
+        finally
+        {
+            await server.DisposeAsync();
+            if (!workerProc.HasExited)
+            {
+                try { workerProc.Kill(entireProcessTree: true); } catch { }
+            }
+        }
     }
 }

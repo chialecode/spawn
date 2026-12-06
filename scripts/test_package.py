@@ -877,9 +877,13 @@ class IsolatedShortcutReinstallRuntimeTests(unittest.TestCase):
 
 class GenerateIconsCheckTests(unittest.TestCase):
     def test_check_flag_verifies_committed_assets_and_detects_tampering(self) -> None:
+        # Render the canonical 1024x1024 master assets ONCE and reuse the expected bytes
+        # across both the committed-assets check and the tampered-copy negative test.
+        expected_icons = generate_icons.render_all_expected_icons()
+
         out = io.StringIO()
         with mock.patch("sys.stdout", out):
-            self.assertEqual(generate_icons.main(["--check"]), 0)
+            self.assertTrue(generate_icons.check_all_icons(REPO_ROOT / "assets", expected_files=expected_icons))
         self.assertIn("check passed", out.getvalue())
 
         assets_dir = REPO_ROOT / "assets"
@@ -895,8 +899,16 @@ class GenerateIconsCheckTests(unittest.TestCase):
 
             err = io.StringIO()
             with mock.patch("sys.stderr", err):
-                self.assertEqual(generate_icons.main(["--check", "--assets-dir", str(tmp_assets)]), 1)
+                self.assertFalse(generate_icons.check_all_icons(tmp_assets, expected_files=expected_icons))
             self.assertIn("icon-dev.ico", err.getvalue())
+
+            # Exercise CLI --check exit code on an empty directory without re-rasterizing.
+            empty_dir = tmp_assets / "empty"
+            empty_dir.mkdir()
+            cli_err = io.StringIO()
+            with mock.patch("sys.stderr", cli_err):
+                self.assertEqual(generate_icons.main(["--check", "--assets-dir", str(empty_dir)]), 1)
+            self.assertIn("missing icon.png", cli_err.getvalue())
 
 
 if __name__ == "__main__":

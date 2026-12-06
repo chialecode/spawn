@@ -16,10 +16,10 @@ using Xunit;
 namespace Spawn.Architecture.GateTests;
 
 /// <summary>
-/// Readability gates for the desktop shell (issue #82, decision D-37): a fixed type scale,
-/// readable text contrast in both themes, and the persisted "显示技术细节" switch.
+/// Readability gates for the desktop shell (issue #82, decision D-37): a fixed type scale
+/// and readable text contrast in both themes (pure static checks run in parallel outside
+/// <see cref="WpfStaHeadlessCollection"/>).
 /// </summary>
-[Collection(WpfStaHeadlessCollection.Name)]
 public sealed class TypeScaleAndReadabilityGateTests
 {
     private static readonly string RepoRoot = LocateRepositoryRoot();
@@ -124,6 +124,92 @@ public sealed class TypeScaleAndReadabilityGateTests
     }
 
     [Fact]
+    public void HostXaml_MetaSizeIsOnlyUsedForShortLiteralBadges()
+    {
+        // 12 DIPs is reserved for digits, hashes and short badges; Chinese sentences start at 13.
+        var offenders = new List<string>();
+        foreach (string file in EnumerateHostFiles("*.xaml"))
+        {
+            string text = File.ReadAllText(file, Encoding.UTF8);
+            foreach (Match tag in Regex.Matches(text, "<[A-Za-z][^<>]*FontSizeMeta[^<>]*>"))
+            {
+                Match literal = Regex.Match(tag.Value, @"\b(?:Text|Content)=""([^""{][^""]*)""");
+                if (literal.Success && Regex.Count(literal.Groups[1].Value, @"\p{IsCJKUnifiedIdeographs}") > 6)
+                {
+                    offenders.Add($"{Path.GetRelativePath(RepoRoot, file)}:{LineOf(text, tag.Index)} \"{literal.Groups[1].Value}\"");
+                }
+            }
+        }
+
+        Assert.True(offenders.Count == 0, "Chinese text longer than a short badge must use FontSizeCaption (13) or larger:\n" + string.Join('\n', offenders));
+    }
+
+    [Fact]
+    public void AppearanceSettings_ExposeTechnicalDetailsSwitchBoundToSettings()
+    {
+        string mainWindow = File.ReadAllText(Path.Combine(HostRoot, "Views", "MainWindow.xaml"), Encoding.UTF8);
+        Assert.Contains("IsChecked=\"{Binding ShowTechnicalDetails, Mode=TwoWay}\"", mainWindow, StringComparison.Ordinal);
+        Assert.Contains("Text=\"显示技术细节\"", mainWindow, StringComparison.Ordinal);
+    }
+
+    private static readonly HashSet<string> TypeScaleResourceKeys =
+    [
+        "FontSizeDisplay", "FontSizeTitle", "FontSizeSection", "FontSizeBody", "FontSizeCaption", "FontSizeMeta",
+    ];
+
+    private static IEnumerable<string> EnumerateHostFiles(string pattern) =>
+        Directory.EnumerateFiles(HostRoot, pattern, SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal));
+
+    private static int LineOf(string text, int index) => text.AsSpan(0, index).Count('\n') + 1;
+
+    private static double ContrastRatio(string hexA, string hexB)
+    {
+        double la = RelativeLuminance(hexA);
+        double lb = RelativeLuminance(hexB);
+        return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
+    }
+
+    private static double RelativeLuminance(string hex)
+    {
+        static double Channel(int value)
+        {
+            double c = value / 255.0;
+            return c <= 0.03928 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+        }
+
+        int r = Convert.ToInt32(hex[..2], 16);
+        int g = Convert.ToInt32(hex[2..4], 16);
+        int b = Convert.ToInt32(hex[4..6], 16);
+        return (0.2126 * Channel(r)) + (0.7152 * Channel(g)) + (0.0722 * Channel(b));
+    }
+
+    private static string LocateRepositoryRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "Spawn.sln")))
+            {
+                return dir.FullName;
+            }
+
+            dir = dir.Parent;
+        }
+
+        throw new DirectoryNotFoundException("Could not locate repository root containing Spawn.sln.");
+    }
+}
+
+/// <summary>
+/// Stateful <see cref="UiPreferences.Instance"/> and WPF STA tests for the "显示技术细节" switch,
+/// kept inside <see cref="WpfStaHeadlessCollection"/> so shared singleton state never races sibling UI tests.
+/// </summary>
+[Collection(WpfStaHeadlessCollection.Name)]
+public sealed class TypeScaleUiPreferencesGateTests
+{
+    [Fact]
     public async Task ShowTechnicalDetails_DefaultsOff_PersistsAndMirrorsToUiPreferences()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), $"spawn-tech-details-{Guid.NewGuid():N}");
@@ -192,27 +278,6 @@ public sealed class TypeScaleAndReadabilityGateTests
     }
 
     [Fact]
-    public void HostXaml_MetaSizeIsOnlyUsedForShortLiteralBadges()
-    {
-        // 12 DIPs is reserved for digits, hashes and short badges; Chinese sentences start at 13.
-        var offenders = new List<string>();
-        foreach (string file in EnumerateHostFiles("*.xaml"))
-        {
-            string text = File.ReadAllText(file, Encoding.UTF8);
-            foreach (Match tag in Regex.Matches(text, "<[A-Za-z][^<>]*FontSizeMeta[^<>]*>"))
-            {
-                Match literal = Regex.Match(tag.Value, @"\b(?:Text|Content)=""([^""{][^""]*)""");
-                if (literal.Success && Regex.Count(literal.Groups[1].Value, @"\p{IsCJKUnifiedIdeographs}") > 6)
-                {
-                    offenders.Add($"{Path.GetRelativePath(RepoRoot, file)}:{LineOf(text, tag.Index)} \"{literal.Groups[1].Value}\"");
-                }
-            }
-        }
-
-        Assert.True(offenders.Count == 0, "Chinese text longer than a short badge must use FontSizeCaption (13) or larger:\n" + string.Join('\n', offenders));
-    }
-
-    [Fact]
     public void TechnicalDetailMarkers_FollowTheSwitchInBothDirections()
     {
         Exception? staException = null;
@@ -256,62 +321,5 @@ public sealed class TypeScaleAndReadabilityGateTests
         {
             ExceptionDispatchInfo.Capture(staException).Throw();
         }
-    }
-
-    [Fact]
-    public void AppearanceSettings_ExposeTechnicalDetailsSwitchBoundToSettings()
-    {
-        string mainWindow = File.ReadAllText(Path.Combine(HostRoot, "Views", "MainWindow.xaml"), Encoding.UTF8);
-        Assert.Contains("IsChecked=\"{Binding ShowTechnicalDetails, Mode=TwoWay}\"", mainWindow, StringComparison.Ordinal);
-        Assert.Contains("Text=\"显示技术细节\"", mainWindow, StringComparison.Ordinal);
-    }
-
-    private static readonly HashSet<string> TypeScaleResourceKeys =
-    [
-        "FontSizeDisplay", "FontSizeTitle", "FontSizeSection", "FontSizeBody", "FontSizeCaption", "FontSizeMeta",
-    ];
-
-    private static IEnumerable<string> EnumerateHostFiles(string pattern) =>
-        Directory.EnumerateFiles(HostRoot, pattern, SearchOption.AllDirectories)
-            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
-                && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal));
-
-    private static int LineOf(string text, int index) => text.AsSpan(0, index).Count('\n') + 1;
-
-    private static double ContrastRatio(string hexA, string hexB)
-    {
-        double la = RelativeLuminance(hexA);
-        double lb = RelativeLuminance(hexB);
-        return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
-    }
-
-    private static double RelativeLuminance(string hex)
-    {
-        static double Channel(int value)
-        {
-            double c = value / 255.0;
-            return c <= 0.03928 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
-        }
-
-        int r = Convert.ToInt32(hex[..2], 16);
-        int g = Convert.ToInt32(hex[2..4], 16);
-        int b = Convert.ToInt32(hex[4..6], 16);
-        return (0.2126 * Channel(r)) + (0.7152 * Channel(g)) + (0.0722 * Channel(b));
-    }
-
-    private static string LocateRepositoryRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            if (File.Exists(Path.Combine(dir.FullName, "Spawn.sln")))
-            {
-                return dir.FullName;
-            }
-
-            dir = dir.Parent;
-        }
-
-        throw new DirectoryNotFoundException("Could not locate repository root containing Spawn.sln.");
     }
 }

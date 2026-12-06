@@ -106,7 +106,7 @@ VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "ProductVersion" "${SPAWN_VERSION}"
 VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "FileVersion" "${SPAWN_FILE_VERSION}"
 VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "FileDescription" "${SPAWN_DISPLAY_NAME} Per-User Installer"
 VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "CompanyName" "SPAWN Contributors"
-VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "LegalCopyright" "Copyright (C) SPAWN Contributors. Licensed under Apache-2.0."
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "LegalCopyright" "Copyright (c) 2026 ChialeCode. MIT."
 
 ; Deletes one installed file. A file the kernel still maps after SPAWN exited cannot be deleted
 ; but can be renamed: it moves to .retired in the same folder (same volume), which the next

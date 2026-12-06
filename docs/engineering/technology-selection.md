@@ -1,7 +1,7 @@
 # SPAWN 工程技术选型、开源参考矩阵与开发环境全表（Technology Selection & Environment）
 
 > **文档状态**：Active（M1 基线锁定 — `.NET 10 LTS`；M3 v1.0 规划同步：移除 `Reloaded.Memory` 家族，登记 `SharpCompress 0.50.9` / `AngleSharp 1.10.3` / `CsWin32 0.3.371`，IPC 对齐 `NamedPipeJsonRpc`）
-> **适用范围**：38+ 活跃开源项目调研与 `Apache-2.0` 许可证合规矩阵、按进程隔离域划分的 `.NET 10` NuGet 包清单、`CsWin32` 原生 API 映射表、正式编码前本机必备与可选环境安装全表及 `gbe_fork` 资源准备规范
+> **适用范围**：38+ 活跃开源项目调研与 `MIT` 许可证合规矩阵、按进程隔离域划分的 `.NET 10` NuGet 包清单、`CsWin32` 原生 API 映射表、正式编码前本机必备与可选环境安装全表及 `gbe_fork` 资源准备规范
 > **关联文档**：[ADR-0002 UI 技术栈](../decisions/0002-pure-native-wpf-and-nodify-ui-stack.md) · [ADR-0003 反作弊隔离](../decisions/0003-anti-cheat-guard-and-process-isolation.md) · [系统顶层架构](../design/system-architecture.md) · [开源与架构规范](../dev-rules/architecture-and-open-source.md)
 
 ---
@@ -22,10 +22,10 @@
 
 ---
 
-## 2. 经查证的 38+ 开源项目参考与 `Apache-2.0` 合规性矩阵
+## 2. 经查证的 38+ 开源项目参考与 `MIT` 合规性矩阵
 
-SPAWN 核心仓库采用 **`Apache-2.0`** 开源许可证。所有外部开源项目严格划分为四种合规接入模式：
-- **模式 A（宽松协议 NuGet 直接编译引用）**：`MIT` / `Apache-2.0` / `BSD`，与 `Apache-2.0` 100% 天然兼容。
+SPAWN 核心仓库采用 **`MIT`** 开源许可证。所有外部开源项目严格划分为四种合规接入模式：
+- **模式 A（宽松协议 NuGet 直接编译引用）**：`MIT` / `Apache-2.0` / `BSD`，与 `MIT` 100% 兼容（随包分发 `Apache-2.0` 依赖时须在 `THIRD-PARTY-NOTICES.txt` 中附带完整 Apache-2.0 许可证全文及上游 `NOTICE`，如有）。
 - **模式 B（`LGPL-3.0` 独立 DLL 动态链接）**：仅在独立 Worker 或可选赋能层以未修改动态库（`.dll`）加载，随发行包附带 `THIRD-PARTY-NOTICES` 并保障用户自由替换同 ABI 动态库权利，不传染宿主源码。
 - **模式 C（纯外部独立进程 CLI / RPC 互操作）**：针对 `GPL-3.0` / `AGPL-3.0` 生态工具，仅通过命令行参数、标准输入输出、公开配置文件（JSON/YAML）或本地 Socket RPC 编排用户自行下载的独立可执行文件，**零源码复制、零静态/动态库链接**，严格处于操作系统进程隔离边界之外。
 - **模式 D（仅架构思想或公开格式规范参考，100% 纯 C# 从零自研）**：仅调研其公开文件格式或系统 API 用法，完全独立编写代码。

@@ -11,7 +11,8 @@
     <NoWarn>$(NoWarn);NU1701;CA1416</NoWarn>
     <Authors>SPAWN Contributors</Authors>
     <Product>SPAWN</Product>
-    <Copyright>Copyright (c) SPAWN Contributors. Licensed under Apache-2.0.</Copyright>
+    <Copyright>Copyright (c) 2026 ChialeCode. MIT.</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
 
     <!-- Build, Channel & Identity Metadata (injected by scripts/package.py for dev/release installers) -->
     <SpawnChannel Condition="'$(SpawnChannel)' == ''">source</SpawnChannel>

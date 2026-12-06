@@ -460,7 +460,7 @@ class ManifestSigningAndChecksumsTests(unittest.TestCase):
                 encoding="utf-8",
                 newline="\n",
             )
-            (pkg_dir / "THIRD-PARTY-NOTICES.txt").write_text("Apache-2.0 / MIT notices\n", encoding="utf-8", newline="\n")
+            (pkg_dir / "THIRD-PARTY-NOTICES.txt").write_text("MIT / Apache-2.0 third-party notices\n", encoding="utf-8", newline="\n")
 
             out_dir = root / "dist" / "spawn"
             # Verify signing works via default %APPDATA%\spawn-release\update-signing.key when SPAWN_UPDATE_SIGNING_KEY is unset

@@ -37,7 +37,8 @@
                     Visibility="Visible"
                     CornerRadius="0"
                     BorderThickness="0"
-                    ClipToBounds="True">
+                    ClipToBounds="True"
+                    TextElement.FontFamily="Motiva Sans, Inter, Segoe UI, Microsoft YaHei">
                 <Border.Background>
                     <RadialGradientBrush MappingMode="RelativeToBoundingBox"
                                          Center="0,0"
@@ -235,7 +236,7 @@
                             </Border>
                         </Grid>
 
-                        <!-- 2 TextBlocks ONLY: Name (#FFFFFF 12px) + Description (#8B929A 12px), dynamic 3-line (48px) budget -->
+                        <!-- 2 TextBlocks ONLY: Name (#FFFFFF 12px Normal) + Description (#8B929A 12px Light), dynamic 3-line (48px) budget -->
                         <StackPanel Grid.Column="2" VerticalAlignment="Center">
                             <TextBlock x:Name="SteamTitleText"
                                        Text="成就名称"
@@ -251,7 +252,7 @@
                                        Text="成就解锁条件说明"
                                        Foreground="#FF8B929A"
                                        FontSize="12"
-                                       FontWeight="Normal"
+                                       FontWeight="Light"
                                        LineHeight="16"
                                        LineStackingStrategy="BlockLineHeight"
                                        MaxHeight="32"

@@ -4,10 +4,12 @@ using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using System.Xml.Linq;
 using SkiaSharp;
 using Spawn.Contracts;
 using Spawn.Core;
@@ -30,6 +32,7 @@ namespace Spawn.Architecture.GateTests;
 [Collection(WpfStaHeadlessCollection.Name)]
 public sealed class OverlayAndSoundUxTests
 {
+    private static readonly double[] SteamDpiTestScales = [1.0, 1.25, 1.5, 2.0];
     [Fact]
     public void OverlayToastWindow_XboxTheme_NonRareUsesGreenPaletteWithoutPurpleDiamond_AndRareShowsPurpleDiamond()
     {
@@ -186,11 +189,16 @@ public sealed class OverlayAndSoundUxTests
                 int commonGoldenPixels = CountGoldenHaloPixels(stage, steamW, steamH);
 
                 // Typography & 1-line title -> 2-line description (MaxHeight = 32, total <= 48px inside 50px content area).
+                Assert.Equal(OverlayToastWindow.SteamDesktopFontStack, TextElement.GetFontFamily(steamCard).Source);
+                Assert.Equal(OverlayToastWindow.SteamDesktopFontStack, steamTitle.FontFamily.Source);
+                Assert.Equal(OverlayToastWindow.SteamDesktopFontStack, steamDesc.FontFamily.Source);
                 Assert.Equal(12.0, steamTitle.FontSize);
+                Assert.Equal(FontWeights.Normal, steamTitle.FontWeight);
                 Assert.Equal(16.0, steamTitle.LineHeight);
                 Assert.Equal(Color.FromRgb(0xFF, 0xFF, 0xFF), Assert.IsType<SolidColorBrush>(steamTitle.Foreground).Color);
                 Assert.Equal(TextTrimming.CharacterEllipsis, steamTitle.TextTrimming);
                 Assert.Equal(12.0, steamDesc.FontSize);
+                Assert.Equal(FontWeights.Light, steamDesc.FontWeight);
                 Assert.Equal(16.0, steamDesc.LineHeight);
                 Assert.Equal(Color.FromRgb(0x8B, 0x92, 0x9A), Assert.IsType<SolidColorBrush>(steamDesc.Foreground).Color);
                 Assert.Equal(TextTrimming.CharacterEllipsis, steamDesc.TextTrimming);
@@ -274,6 +282,175 @@ public sealed class OverlayAndSoundUxTests
                 Assert.Equal(TextTrimming.CharacterEllipsis, xboxHeader.TextTrimming);
                 Assert.Equal(TextWrapping.Wrap, ps5Desc.TextWrapping);
                 Assert.Equal(TextWrapping.Wrap, xboxDesc.TextWrapping);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void OverlayToastWindow_SteamDesktopFontStackAndLightDescription_AlignsChineseFallbackPreservesRootAndClampsAcrossDpi()
+    {
+        const string canonicalUiFontStack =
+            "Inter, Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI, Microsoft YaHei";
+        const string canonicalMonoFontStack =
+            "JetBrains Mono, Cascadia Mono, Consolas, Microsoft YaHei UI, Microsoft YaHei";
+        const string expectedSteamFontStack =
+            "Motiva Sans, Inter, Segoe UI, Microsoft YaHei";
+
+        Assert.Equal(expectedSteamFontStack, OverlayToastWindow.SteamDesktopFontStack);
+
+        string repoRoot = LocateRepositoryRoot();
+        XNamespace xamlNs = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        XNamespace xNs = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+        // 1. Static XAML & source hygiene guards: SteamCard declares Steam font stack, root preserves CanonicalUiFontStack,
+        //    SteamDescText uses Light (300), MeasureSteamTitleLineCount never falls back to window root FontFamily,
+        //    and zero proprietary Motiva Sans font binaries are bundled in the repository.
+        XDocument overlayDoc = XDocument.Load(Path.Combine(repoRoot, "src", "Spawn.OverlayHost", "Views", "OverlayToastWindow.xaml"));
+        XElement overlayRoot = overlayDoc.Root!;
+        Assert.Equal(canonicalUiFontStack, (string?)overlayRoot.Attribute("FontFamily"));
+        Assert.Equal("Tabular", (string?)overlayRoot.Attribute("Typography.NumeralAlignment"));
+
+        XElement steamCardEl = overlayDoc.Descendants(xamlNs + "Border")
+            .Single(el => string.Equals((string?)el.Attribute(xNs + "Name"), "SteamCard", StringComparison.Ordinal));
+        Assert.Equal(expectedSteamFontStack, (string?)steamCardEl.Attribute("TextElement.FontFamily"));
+
+        XElement steamTitleEl = overlayDoc.Descendants(xamlNs + "TextBlock")
+            .Single(el => string.Equals((string?)el.Attribute(xNs + "Name"), "SteamTitleText", StringComparison.Ordinal));
+        Assert.Equal("Normal", (string?)steamTitleEl.Attribute("FontWeight"));
+
+        XElement steamDescEl = overlayDoc.Descendants(xamlNs + "TextBlock")
+            .Single(el => string.Equals((string?)el.Attribute(xNs + "Name"), "SteamDescText", StringComparison.Ordinal));
+        Assert.Equal("Light", (string?)steamDescEl.Attribute("FontWeight"));
+
+        string windowCsSource = File.ReadAllText(
+            Path.Combine(repoRoot, "src", "Spawn.OverlayHost", "Views", "OverlayToastWindow.xaml.cs"),
+            Encoding.UTF8);
+        Assert.DoesNotContain("SteamTitleText.FontFamily ?? FontFamily", windowCsSource, StringComparison.Ordinal);
+
+        foreach (string searchDir in new[] { Path.Combine(repoRoot, "assets"), Path.Combine(repoRoot, "src") })
+        {
+            if (Directory.Exists(searchDir))
+            {
+                string[] bundledMotivaFiles = Directory.GetFiles(searchDir, "*motiva*", SearchOption.AllDirectories);
+                Assert.Empty(bundledMotivaFiles);
+            }
+        }
+
+        // 2. Headless STA runtime verification: font inheritance, weights, PS5/Xbox non-regression, and dynamic 3-line clamping across DPIs.
+        RunOnSta(() =>
+        {
+            using var silentPlayer = new SynthesizedUnlockSoundPlayer(forceSilent: true);
+            var window = new OverlayToastWindow(silentPlayer);
+            try
+            {
+                var steamCard = Assert.IsType<Border>(window.FindName("SteamCard"));
+                var steamTitle = Assert.IsType<TextBlock>(window.FindName("SteamTitleText"));
+                var steamDesc = Assert.IsType<TextBlock>(window.FindName("SteamDescText"));
+                var ps5Grade = Assert.IsType<TextBlock>(window.FindName("Ps5GradeLabel"));
+                var ps5Title = Assert.IsType<TextBlock>(window.FindName("Ps5TitleText"));
+                var ps5Desc = Assert.IsType<TextBlock>(window.FindName("Ps5DescText"));
+                var xboxHeader = Assert.IsType<TextBlock>(window.FindName("XboxHeaderText"));
+                var xboxTitle = Assert.IsType<TextBlock>(window.FindName("XboxTitleText"));
+                var xboxDesc = Assert.IsType<TextBlock>(window.FindName("XboxDescText"));
+                var xboxPercent = Assert.IsType<TextBlock>(window.FindName("XboxPercentText"));
+
+                // Window root and PS5/Xbox cards preserve CanonicalUiFontStack (+ mono badge), while SteamCard resolves SteamDesktopFontStack.
+                Assert.Equal(canonicalUiFontStack, window.FontFamily.Source);
+                Assert.Equal(FontNumeralAlignment.Tabular, Typography.GetNumeralAlignment(window));
+                Assert.Equal(expectedSteamFontStack, TextElement.GetFontFamily(steamCard).Source);
+                Assert.Equal(expectedSteamFontStack, steamTitle.FontFamily.Source);
+                Assert.Equal(expectedSteamFontStack, steamDesc.FontFamily.Source);
+                Assert.Equal(expectedSteamFontStack, window.ResolveSteamFontFamily().Source);
+
+                Assert.Equal(FontWeights.Normal, steamTitle.FontWeight);
+                Assert.Equal(400, steamTitle.FontWeight.ToOpenTypeWeight());
+                Assert.Equal(FontWeights.Light, steamDesc.FontWeight);
+                Assert.Equal(300, steamDesc.FontWeight.ToOpenTypeWeight());
+
+                Assert.Equal(canonicalUiFontStack, ps5Grade.FontFamily.Source);
+                Assert.Equal(canonicalUiFontStack, ps5Title.FontFamily.Source);
+                Assert.Equal(canonicalUiFontStack, ps5Desc.FontFamily.Source);
+                Assert.Equal(canonicalUiFontStack, xboxHeader.FontFamily.Source);
+                Assert.Equal(canonicalUiFontStack, xboxTitle.FontFamily.Source);
+                Assert.Equal(canonicalUiFontStack, xboxDesc.FontFamily.Source);
+                Assert.Equal(canonicalMonoFontStack, xboxPercent.FontFamily.Source);
+
+                // FormattedText title line measurement stays consistent across 100%, 125%, 150%, and 200% DPI for both CJK and English strings.
+                const string shortCjkTitle = "方向错误";
+                const string longCjkTitle = "超长两行标题成就验证条目名称确保动态收紧描述行高不溢出";
+                const string shortEnTitle = "Wrong Way";
+                const string longEnTitle = "Master of Every Hidden Realm and Secret Trial in the Citadel";
+
+                foreach (double pixelsPerDip in SteamDpiTestScales)
+                {
+                    Assert.Equal(1, window.MeasureSteamTitleLineCount(shortCjkTitle, pixelsPerDip));
+                    Assert.Equal(2, window.MeasureSteamTitleLineCount(longCjkTitle, pixelsPerDip));
+                    Assert.Equal(1, window.MeasureSteamTitleLineCount(shortEnTitle, pixelsPerDip));
+                    Assert.Equal(2, window.MeasureSteamTitleLineCount(longEnTitle, pixelsPerDip));
+                }
+
+                // Dynamic 3-line (48px) clamping with zero overflow for both English and CJK payloads under the Steam font stack and Light description.
+                const int steamW = 283;
+                const int steamH = 70;
+                const string longEnDesc = "Complete every hidden gauntlet across the entire campaign without taking damage or activating any checkpoints.";
+                const string longCjkDesc = "在不死亡超过五次且不触发任何隐藏机关的前提下连续完成全部核心章节并开启最终秘境终点大门";
+                FrameworkElement stage = window.VisualStage;
+
+                var layoutCases = new (string Title, string Desc, bool ExpectTwoLineTitle)[]
+                {
+                    (shortEnTitle, longEnDesc, false),
+                    (longEnTitle, longEnDesc, true),
+                    (shortCjkTitle, longCjkDesc, false),
+                    (longCjkTitle, longCjkDesc, true),
+                };
+
+                foreach (var (title, desc, expectTwoLineTitle) in layoutCases)
+                {
+                    window.PrepareForHeadlessRender(new OverlayToastRequest
+                    {
+                        GameTitle = "LIMBO",
+                        AchievementApiName = expectTwoLineTitle ? "ACH_TWO_LINE" : "ACH_ONE_LINE",
+                        DisplayName = title,
+                        Description = desc,
+                        Theme = OverlayThemeKind.Steam,
+                        IsRare = false,
+                        GlobalPercent = 35.0,
+                        MuteSound = true,
+                        SoundVolume = 0.0,
+                    });
+
+                    stage.Measure(new Size(steamW, steamH));
+                    stage.Arrange(new Rect(0, 0, steamW, steamH));
+                    stage.UpdateLayout();
+
+                    if (expectTwoLineTitle)
+                    {
+                        Assert.True(steamTitle.ActualHeight > 20.0 && steamTitle.ActualHeight <= 32.5, $"Expected 2-line title for '{title}', got {steamTitle.ActualHeight}");
+                        Assert.Equal(16.0, steamDesc.MaxHeight);
+                        Assert.Equal(TextWrapping.NoWrap, steamDesc.TextWrapping);
+                        Assert.True(steamDesc.ActualHeight <= 16.5, $"Expected 1-line clamped desc for '{title}', got {steamDesc.ActualHeight}");
+                    }
+                    else
+                    {
+                        Assert.True(steamTitle.ActualHeight <= 16.5, $"Expected 1-line title for '{title}', got {steamTitle.ActualHeight}");
+                        Assert.Equal(32.0, steamDesc.MaxHeight);
+                        Assert.Equal(TextWrapping.Wrap, steamDesc.TextWrapping);
+                        Assert.True(steamDesc.ActualHeight > 20.0 && steamDesc.ActualHeight <= 32.5, $"Expected 2-line desc for '{title}', got {steamDesc.ActualHeight}");
+                    }
+
+                    Assert.True(
+                        steamTitle.ActualHeight + steamDesc.ActualHeight <= 48.5,
+                        $"Combined Steam text height overflowed 48px budget for '{title}': {steamTitle.ActualHeight + steamDesc.ActualHeight}");
+
+                    Point descBottomLeft = steamDesc.TransformToAncestor(stage).Transform(new Point(0, steamDesc.ActualHeight));
+                    Assert.True(
+                        descBottomLeft.Y <= steamH,
+                        $"Steam description overflowed 70px card height for '{title}': {descBottomLeft.Y} > {steamH}");
+                }
             }
             finally
             {

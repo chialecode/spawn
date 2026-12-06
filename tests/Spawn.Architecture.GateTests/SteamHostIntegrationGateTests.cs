@@ -211,6 +211,81 @@ public sealed class SteamHostIntegrationGateTests
     }
 
     [Fact]
+    public async Task MainWindowViewModel_MissingInstallFolder_DisablesAlternateLaunchAndRechecksBeforeSteamLaunch()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), $"spawn-steam-missing-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var paths = new SpawnPaths(explicitDataDir: Path.Combine(tempRoot, "data"), explicitIdentity: "spawn-dev-test");
+            paths.EnsureDirectoriesExist();
+
+            string missingGameDir = Path.Combine(tempRoot, "games", "MovedSteamGame");
+            var stubLocator = new StubSteamClientLocator();
+            var gatedShortcutService = new GatedPreparationSteamShortcutService();
+            gatedShortcutService.ReleasePrepare.TrySetResult(new SteamLaunchPreparationResult
+            {
+                Status = SteamLaunchPreparationStatus.BlockedSteamNotFound,
+                ErrorMessage = "Simulated post-recheck stop.",
+            });
+
+            var services = new ServiceCollection();
+            App.RegisterHostCoreAndModuleServices(services, paths);
+            services.Replace(ServiceDescriptor.Singleton<ISteamClientLocator>(stubLocator));
+            services.Replace(ServiceDescriptor.Singleton<ISteamShortcutService>(gatedShortcutService));
+
+            await using ServiceProvider sp = services.BuildServiceProvider();
+            var db = sp.GetRequiredService<SpawnDatabase>();
+            await db.InitializeAsync();
+
+            var gameRecord = new GameRecord
+            {
+                GameId = SpawnId.NewUlid(),
+                Title = "Moved Steam Game",
+                InstallDir = missingGameDir,
+                ExecutableRelPath = "game.exe",
+                PlatformSource = PlatformSource.Standalone,
+                AntiCheatTier = AntiCheatTier.Tier0,
+            };
+            await db.UpsertGameAsync(gameRecord);
+
+            var mainVm = sp.GetRequiredService<MainWindowViewModel>();
+            await mainVm.InitializeAsync();
+            await mainVm.MissingInstallRefreshTask;
+
+            GameListItemViewModel gameVm = Assert.Single(mainVm.AllGames, g => g.GameId == gameRecord.GameId);
+            mainVm.SelectLibraryGameCommand.Execute(gameVm);
+
+            Assert.True(gameVm.IsInstallMissing);
+            Assert.False(mainVm.IsPrimaryLaunchButtonEnabled);
+            Assert.False(mainVm.CanExecuteAlternateLaunchForSelected);
+            Assert.Contains("找不到游戏文件", mainVm.AlternateLaunchMenuItemToolTip, StringComparison.Ordinal);
+
+            // Alternate Steam launch MUST NOT bypass the missing-folder guard.
+            await mainVm.LaunchGameWithModeAsync(gameVm, GameLaunchMode.Steam);
+            Assert.Equal(0, gatedShortcutService.PrepareCallCount);
+            Assert.True(mainVm.IsStatusBannerError);
+            Assert.True(gameVm.IsInstallMissing);
+
+            // Once the folder comes back on disk, LaunchGameWithModeAsync rechecks, clears IsInstallMissing, and proceeds.
+            Directory.CreateDirectory(missingGameDir);
+            File.WriteAllBytes(Path.Combine(missingGameDir, "game.exe"), [0x4D, 0x5A]);
+
+            await mainVm.LaunchGameWithModeAsync(gameVm, GameLaunchMode.Steam);
+            await mainVm.MissingInstallRefreshTask;
+
+            Assert.False(gameVm.IsInstallMissing);
+            Assert.Equal(1, gatedShortcutService.PrepareCallCount);
+            Assert.True(mainVm.IsPrimaryLaunchButtonEnabled);
+            Assert.True(mainVm.CanExecuteAlternateLaunchForSelected);
+        }
+        finally
+        {
+            TryDeleteTempDirectory(tempRoot);
+        }
+    }
+
+    [Fact]
     public void SynthesizedUnlockSoundPlayer_SteamAuthentic_ForwardsSteamInstallDirectoryOverrideAndReprobesOnChange()
     {
         string tempRoot = Path.Combine(Path.GetTempPath(), $"spawn-steam-sound-{Guid.NewGuid():N}");

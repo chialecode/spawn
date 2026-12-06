@@ -209,11 +209,11 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
 
     public string RollbackConfirmPromptText => PendingRollbackSnapshot is null
         ? string.Empty
-        : $"确认将存档回滚至 {PendingRollbackSnapshot.CreatedAtText} 的快照（{PendingRollbackSnapshot.MetricsText}）？回滚前会自动创建安全点备份。";
+        : $"把存档恢复到 {PendingRollbackSnapshot.CreatedAtText} 的备份（{PendingRollbackSnapshot.MetricsText}）？恢复前会先自动备份当前存档。";
 
     public string RemoveConfirmPromptText => ActiveTrainer is null
         ? string.Empty
-        : $"确认从沙箱移除修改器「{TrainerDisplayTitle}」及其热键配置？已备份的存档快照不会被删除。";
+        : $"移除修改器「{TrainerDisplayTitle}」和它的热键设置？已有的存档备份不会被删除。";
 
     public bool IsRunningForCurrentGame =>
         _runtimeService.ActiveSession is { } active
@@ -226,7 +226,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             || !string.Equals(active.GameId, _currentGame.GameId, StringComparison.OrdinalIgnoreCase));
 
     public string OtherRunningTrainerConflictText => IsRunningForOtherGame
-        ? $"游戏「{(string.IsNullOrWhiteSpace(OtherRunningTrainerGameTitle) ? _runtimeService.ActiveSession?.GameId : OtherRunningTrainerGameTitle)}」的修改器正在运行中，同一时间仅支持托管一个修改器会话。"
+        ? $"游戏「{(string.IsNullOrWhiteSpace(OtherRunningTrainerGameTitle) ? _runtimeService.ActiveSession?.GameId : OtherRunningTrainerGameTitle)}」的修改器正在运行，同一时间只能运行一个修改器。"
         : string.Empty;
 
     public bool HasExternalGameLaunchNotice => !string.IsNullOrWhiteSpace(ExternalGameLaunchNotice);
@@ -238,13 +238,13 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
     public string GuardLockBannerText => GuardPhase switch
     {
         AntiCheatGuardPhase.ProtectedRunning => !string.IsNullOrWhiteSpace(GuardActiveProtectedGameTitle)
-            ? $"反作弊守卫已锁定：检测到受保护网游「{GuardActiveProtectedGameTitle}」正在运行，已禁止所有修改器启动与热键代理。"
-            : "反作弊守卫已锁定：检测到受保护网游正在运行，已禁止所有修改器启动与热键代理。",
+            ? $"网游「{GuardActiveProtectedGameTitle}」正在运行，为保护你的账号，修改器和热键已停用。"
+            : "有网游正在运行，为保护你的账号，修改器和热键已停用。",
         AntiCheatGuardPhase.ResidualGuardWatch => _guardDetectedResidualProcesses.Count > 0
-            ? $"反作弊守卫监测中：检测到残余反作弊进程/内核驱动（{string.Join("、", _guardDetectedResidualProcesses)}），请等待彻底退出后完成 15 秒冷却…"
-            : "反作弊守卫监测中：等待反作弊伴生守护进程与会话内核驱动彻底退出…",
+            ? $"等待网游完全退出（还在运行：{string.Join("、", _guardDetectedResidualProcesses)}），退出 15 秒后恢复…"
+            : "等待网游的反作弊程序完全退出…",
         AntiCheatGuardPhase.CooldownLocked =>
-            string.Create(CultureInfo.InvariantCulture, $"反作弊 15s 余温冷却中 · 剩余 {GuardCooldownRemainingSeconds:0.0}s · 修改器与热键控件已置灰锁定"),
+            string.Create(CultureInfo.InvariantCulture, $"网游刚退出，{Math.Max(1, Math.Ceiling(GuardCooldownRemainingSeconds)):0} 秒后修改器和热键可用"),
         _ => string.Empty,
     };
 
@@ -286,7 +286,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         && AntiCheatFeatureCatalog.IsAntiCheatLauncherExecutable(_currentGame.Record.ExecutableRelPath);
 
     public string HybridAntiCheatLauncherWarningText => IsHybridExecutableAntiCheatLauncher
-        ? $"当前配置启动程序「{Path.GetFileName(_currentGame!.Record.ExecutableRelPath)}」为反作弊引导器：从 SPAWN 直接启动仍会拉起反作弊，请配置或使用离线无 AC 主程序。"
+        ? $"当前配置启动程序「{Path.GetFileName(_currentGame!.Record.ExecutableRelPath)}」会同时启动反作弊。请在游戏属性里改用离线模式的主程序。"
         : string.Empty;
 
     public bool ShowVanguardIdleWarning =>
@@ -300,18 +300,22 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         AllowanceDecision?.Outcome == TrainerAllowanceOutcome.BlockedByVanguardStrictMode;
 
     public string VanguardWarningSummaryText => IsBlockedByVanguardStrictMode
-        ? "检测到 Riot Vanguard (vgk.sys) 驱动驻留，且已开启「vgk.sys 严格模式」— 修改器启动已被禁止。"
-        : "检测到本机驻留 Riot Vanguard 内核驱动 (vgk.sys 空闲状态，vgc.exe 未活跃) — 建议游玩单机前确认未开启 Valorant/LoL。";
+        ? "电脑上装有 Riot Vanguard，且开启了 Vanguard 严格模式，修改器不会启动。"
+        : "电脑上装有 Riot Vanguard（Valorant / LoL 的反作弊），目前没在运行。用修改器前请确认没开 Valorant 或 LoL。";
 
     public string ProtectedFenceTitleText => _currentGame is null
         ? string.Empty
         : (IsOfflineSinglePlayerVerificationPending
-            ? $"{_currentGame.AntiCheatBadgeText} · 离线核验保守拦截"
-            : $"{_currentGame.AntiCheatBadgeText} · 修改器安全围栏已启用");
+            ? "暂时无法确认这个游戏有没有单人模式"
+            : "网游 · 不能用修改器");
 
-    public string ProtectedFenceDescriptionText =>
-        AllowanceDecision?.Message
-        ?? "该游戏属于受反作弊保护的联网/竞技游戏（Tier 1/3 或无单人模式的 Tier 2）。为防止账号误封，SPAWN 已物理禁用此游戏的修改器检索、下载、启动与热键代理。";
+    /// <summary>Player explanation of the fence; the safety gate's own reason is in <see cref="ProtectedFenceTechnicalText"/>.</summary>
+    public string ProtectedFenceDescriptionText => IsOfflineSinglePlayerVerificationPending
+        ? "联网后点「重新检查」。确认有单人模式后，可以在离线模式下使用修改器；在那之前，为保护你的账号，不能搜索、下载或启动修改器。"
+        : "这是有反作弊保护的网游。为防止账号被封，SPAWN 不会为它搜索、下载或启动修改器，也不会发送热键。";
+
+    /// <summary>Raw reason from the trainer safety gate (Tier, signature, fallback); technical details only.</summary>
+    public string ProtectedFenceTechnicalText => AllowanceDecision?.Message ?? string.Empty;
 
     public string LiveAntiCheatStatusText
     {
@@ -320,13 +324,13 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             if (LiveAntiCheatProbe is null)
             {
                 return IsLiveAntiCheatClear
-                    ? "实时 AC 进程与会话驱动：0 活跃（清零就绪）"
-                    : "检测到活跃反作弊进程或会话驱动，禁止启动修改器";
+                    ? "反作弊没在运行"
+                    : "反作弊正在运行，不能启动修改器";
             }
 
             if (LiveAntiCheatProbe.IsClearForTrainer)
             {
-                return "实时核验通过：反作弊进程 0 · 会话内核驱动 0（清零就绪）";
+                return "检查通过：反作弊没在运行";
             }
 
             var indicators = LiveAntiCheatProbe.ActiveAntiCheatProcesses
@@ -337,14 +341,14 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
                 indicators.Add("vgc.exe");
             }
 
-            return $"检测到活跃反作弊组件（{string.Join("、", indicators)}），请以离线/无 AC 模式重启游戏后再试。";
+            return $"反作弊还在运行（{string.Join("、", indicators)}），请用离线模式重新启动游戏后再试。";
         }
     }
 
     public string HybridOfflineStatusBadgeText =>
         IsOfflineBypassConfirmed && IsLiveAntiCheatClear
-            ? "离线无 AC 就绪"
-            : (IsOfflineBypassConfirmed ? "等待 AC 清零" : "需确认离线模式");
+            ? "离线模式 · 可用修改器"
+            : (IsOfflineBypassConfirmed ? "等待反作弊退出" : "需确认离线模式");
 
     // 3-State Single Primary Button Machine
     public string PrimaryActionButtonText => IsRunningForCurrentGame
@@ -356,6 +360,26 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
     public bool ShowReadyMoreMenuButton => ShowTrainerWorkspaceControls && HasBoundTrainer;
     public bool CanModifyBoundTrainer => HasBoundTrainer && !IsRunningForCurrentGame && !IsBusy;
     public bool ShowRunningWindowToggleButton => ShowTrainerWorkspaceControls && IsRunningForCurrentGame;
+
+    /// <summary>Header keeps one primary button (#84); every other action lives in the ⋯ menu, available in all states.</summary>
+    public bool ShowMoreMenuButton => ShowTrainerWorkspaceControls;
+
+    /// <summary>
+    /// The English search-term strip shows before a trainer is installed, while search results or the browser fallback
+    /// are on screen, or after the player picks 「换个词重新搜索…」 in ⋯ (#84 review).
+    /// </summary>
+    public bool ShowSearchOverrideStrip => ShowUnboundSecondaryImportButton
+        || (ShowTrainerWorkspaceControls
+            && !IsRunningForCurrentGame
+            && (IsSearchOverrideRequested || HasMatchCandidates || RuntimeState == TrainerRuntimeState.FallbackBrowser));
+
+    [ObservableProperty]
+    private bool _isSearchOverrideRequested;
+
+    partial void OnIsSearchOverrideRequestedChanged(bool value) => OnPropertyChanged(nameof(ShowSearchOverrideStrip));
+
+    [RelayCommand]
+    private void OpenSearchOverride() => IsSearchOverrideRequested = true;
 
     public string OriginalWindowToggleButtonText => IsOriginalWindowVisible ? "隐藏原窗口" : "显示原窗口";
 
@@ -381,6 +405,17 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
     public bool HasGameUpdateDriftNotice => !string.IsNullOrWhiteSpace(GameUpdateDriftNotice);
     public bool HasLatestSnapshotNotice => !string.IsNullOrWhiteSpace(LatestSnapshotNoticeText);
     public bool IsDownloading => RuntimeState == TrainerRuntimeState.Downloading;
+
+    /// <summary>Settings key remembering that the user confirmed the trainer source disclosure once (D-37).</summary>
+    public const string SettingKeySourceDisclosureAcknowledged = "trainer.source_disclosure_acknowledged";
+
+    private bool _sourceDisclosureAcknowledged;
+
+    /// <summary>
+    /// Shows a confirmation dialog and returns whether the user accepted. Wired by the shell to its native dialog;
+    /// when unset (headless tests), the disclosure is treated as accepted but not persisted.
+    /// </summary>
+    public Func<ShellConfirmPrompt, bool>? ConfirmPromptHandler { get; set; }
 
     // Provenance disclosures & active trainer metadata summary
     public string OnlineDiscoveryDisclosureTitle { get; } = TrainerSourceProvenance.OnlineDiscoveryDisclosureTitle;
@@ -413,8 +448,8 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
     public string TrainerPinnedSha256Full => ActiveTrainer?.FileSha256 ?? string.Empty;
 
     public string HotkeyProxyDisclaimerText => IsFreeHostedMode
-        ? "自由托管模式：热键代理通过前台模拟按键发送，您可在下方手动添加常用快捷键；列表开关仅显示代理触发状态。"
-        : "热键代理通过前台模拟按键发送；若游戏自身绑定了相同键位将同时触发。列表开关仅显示代理触发状态，若与游戏内实际状态不一致，可在右上角 ⋯ 菜单点击「重置开关显示」。";
+        ? "SPAWN 会替你按下修改器的热键。可以在下方手动添加常用热键；开关只表示 SPAWN 按过的状态。"
+        : "SPAWN 会替你按下修改器的热键；如果游戏本身也用了相同的键，会一起触发。开关只表示 SPAWN 按过的状态，和游戏里不一致时，可以在右上角 ⋯ 菜单点「重置开关状态」。";
 
     public TrainerWorkbenchViewModel(
         SpawnPaths paths,
@@ -506,6 +541,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             LatestSnapshotNoticeText = string.Empty;
             ExternalGameLaunchNotice = string.Empty;
             MatchCandidates.Clear();
+            IsSearchOverrideRequested = false;
         }
 
         PendingRollbackSnapshot = null;
@@ -755,7 +791,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         }
 
         StatusFeedbackRequested?.Invoke(
-            IsGuardLocked ? GuardLockBannerText : "反作弊守卫重检完成：当前处于安全空闲状态。",
+            IsGuardLocked ? GuardLockBannerText : "检查完成：修改器可以使用。",
             IsGuardLocked);
     }
 
@@ -768,7 +804,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         }
 
         IsBusy = true;
-        BusyMessage = "正在重新核验单人模式资格与实时反作弊状态…";
+        BusyMessage = "正在重新检查这个游戏能不能用修改器…";
         NotifyAllDerivedStates();
         try
         {
@@ -776,7 +812,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             StatusFeedbackRequested?.Invoke(
                 IsProtectedOnlineGameBlocked
                     ? ProtectedFenceDescriptionText
-                    : "单人模式与安全状态重新核验完成。",
+                    : "检查完成：可以在离线模式下使用修改器。",
                 IsProtectedOnlineGameBlocked);
         }
         finally
@@ -844,7 +880,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         }
 
         await RefreshLiveAntiCheatProbeAsync().ConfigureAwait(true);
-        StatusFeedbackRequested?.Invoke("已记录离线无 AC 模式确认（静态安全分级不变，启动修改器前仍会实时校验零反作弊）", false);
+        StatusFeedbackRequested?.Invoke("已确认离线模式。每次启动修改器前仍会检查反作弊是否在运行", false);
     }
 
     [RelayCommand]
@@ -874,7 +910,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         }
 
         await RefreshLiveAntiCheatProbeAsync().ConfigureAwait(true);
-        StatusFeedbackRequested?.Invoke("已撤销该游戏的离线无 AC 放行确认", false);
+        StatusFeedbackRequested?.Invoke("已撤销离线模式确认", false);
     }
 
     [RelayCommand]
@@ -894,6 +930,57 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         }
     }
 
+    /// <summary>
+    /// Before the first online search, download or local import, explain once where trainers come from.
+    /// The confirmation is remembered in settings; afterwards pages only keep short source labels.
+    /// </summary>
+    public async Task<bool> EnsureSourceDisclosureAcknowledgedAsync()
+    {
+        if (_sourceDisclosureAcknowledged)
+        {
+            return true;
+        }
+
+        string? stored = await _db.GetSettingAsync(SettingKeySourceDisclosureAcknowledged).ConfigureAwait(true);
+        if (string.Equals(stored, "true", StringComparison.OrdinalIgnoreCase))
+        {
+            _sourceDisclosureAcknowledged = true;
+            return true;
+        }
+
+        if (ConfirmPromptHandler is null)
+        {
+            return true;
+        }
+
+        // Let the caller's input event (e.g. a drag-drop from Explorer) finish before showing a modal prompt,
+        // otherwise the drag source stays blocked while the dialog is open.
+        await Task.Yield();
+
+        bool accepted = ConfirmPromptHandler(new ShellConfirmPrompt(
+            TrainerSourceProvenance.FirstUseDisclosureTitle,
+            TrainerSourceProvenance.FirstUseDisclosureMessage,
+            ConfirmLabel: TrainerSourceProvenance.FirstUseDisclosureConfirmLabel,
+            CancelLabel: "取消"));
+        if (!accepted)
+        {
+            return false;
+        }
+
+        _sourceDisclosureAcknowledged = true;
+        try
+        {
+            await _db.SetSettingAsync(SettingKeySourceDisclosureAcknowledged, "true").ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            // The answer still holds for this session; we only fail to remember it for the next launch.
+            StatusFeedbackRequested?.Invoke($"没能保存「已了解修改器来源」的设置，下次启动会再提示一次：{ex.Message}", true);
+        }
+
+        return true;
+    }
+
     [RelayCommand]
     public async Task MatchTrainersAsync()
     {
@@ -902,8 +989,13 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             return;
         }
 
+        if (!await EnsureSourceDisclosureAcknowledgedAsync().ConfigureAwait(true))
+        {
+            return;
+        }
+
         IsBusy = true;
-        BusyMessage = "正在按英文标准名检索第三方外部网站 FLiNG Trainer (flingtrainer.com)…";
+        BusyMessage = "正在第三方网站 FLiNG Trainer 搜索修改器…";
         RuntimeState = TrainerRuntimeState.Matching;
         ShowBrowserFallbackCard = false;
         ShowQuarantineCard = false;
@@ -915,7 +1007,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             TrainerMatchResult result = await _catalogService.MatchAsync(_currentGame.GameId, overrideQuery).ConfigureAwait(true);
             EffectiveSearchQueryLabel = string.IsNullOrWhiteSpace(result.EffectiveQuery)
                 ? string.Empty
-                : $"检索词：{result.EffectiveQuery}（来源：{UiFormatters.FormatTrainerTitleSource(result.QuerySource)}）";
+                : $"搜索词：{result.EffectiveQuery}（{UiFormatters.FormatTrainerTitleSource(result.QuerySource)}）";
 
             MatchCandidates.Clear();
             foreach (TrainerCandidate cand in result.Candidates)
@@ -933,7 +1025,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
                 RuntimeState = TrainerRuntimeState.FallbackBrowser;
                 ShowBrowserFallbackCard = true;
                 FallbackBrowserUrl = result.FallbackBrowserUrl ?? "https://flingtrainer.com/";
-                BrowserFallbackMessage = result.Message ?? "外部源站触发人机验证（403/Challenge），已停止自动请求。请在默认浏览器打开该外部网页下载后直接拖放至本窗口导入。";
+                BrowserFallbackMessage = "网站要求人工验证，已停止自动搜索。请在浏览器打开网页下载，再把文件拖进这个窗口。";
                 StatusFeedbackRequested?.Invoke(BrowserFallbackMessage, true);
             }
             else
@@ -941,15 +1033,15 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
                 RuntimeState = HasBoundTrainer ? TrainerRuntimeState.Ready : TrainerRuntimeState.Unbound;
                 StatusFeedbackRequested?.Invoke(
                     result.Candidates.Count > 0
-                        ? $"已在第三方外部网站检索到 {result.Candidates.Count} 个候选条目，请核对来源后查看版本或下载"
-                        : (result.Message ?? "未匹配到候选修改器，可调整英文搜索词或直接手动导入本机修改器文件"),
+                        ? $"在第三方网站找到 {result.Candidates.Count} 个结果，确认来源后再下载"
+                        : (result.Message ?? "没找到修改器，可以换个英文搜索词，或导入电脑上的修改器文件"),
                     result.Candidates.Count == 0);
             }
         }
         catch (Exception ex)
         {
             RuntimeState = HasBoundTrainer ? TrainerRuntimeState.Ready : TrainerRuntimeState.Unbound;
-            StatusFeedbackRequested?.Invoke($"匹配修改器失败：{ex.Message}", true);
+            StatusFeedbackRequested?.Invoke($"搜索修改器失败：{ex.Message}", true);
         }
         finally
         {
@@ -969,13 +1061,18 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
 
         if (IsRunningForCurrentGame)
         {
-            StatusFeedbackRequested?.Invoke("修改器正在运行中，请先停止后再执行导入或覆盖。", true);
+            StatusFeedbackRequested?.Invoke("修改器正在运行，请先停止再导入。", true);
+            return;
+        }
+
+        if (!await EnsureSourceDisclosureAcknowledgedAsync().ConfigureAwait(true))
+        {
             return;
         }
 
         var dialog = new OpenFileDialog
         {
-            Title = HasBoundTrainer ? "选择本地修改器文件以覆盖当前版本" : "选择本地外部修改器可执行文件或压缩包",
+            Title = HasBoundTrainer ? "选择新的修改器文件替换当前版本" : "选择修改器文件或压缩包",
             Filter = "修改器文件 (*.exe;*.zip;*.rar;*.7z)|*.exe;*.zip;*.rar;*.7z|所有文件 (*.*)|*.*",
             CheckFileExists = true,
             Multiselect = false,
@@ -1033,8 +1130,13 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             return;
         }
 
+        if (!await EnsureSourceDisclosureAcknowledgedAsync().ConfigureAwait(true))
+        {
+            return;
+        }
+
         IsBusy = true;
-        BusyMessage = "正在校验魔数、安全解压并钉扎 SHA-256…";
+        BusyMessage = "正在检查并导入修改器…";
         RuntimeState = TrainerRuntimeState.Importing;
         ShowBrowserFallbackCard = false;
         ShowQuarantineCard = false;
@@ -1079,13 +1181,18 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             return;
         }
 
+        if (!await EnsureSourceDisclosureAcknowledgedAsync().ConfigureAwait(true))
+        {
+            return;
+        }
+
         string? targetReplaceId = string.IsNullOrWhiteSpace(replaceTrainerId)
             ? ActiveTrainer?.TrainerId
             : replaceTrainerId;
         bool shouldInheritManual = inheritManualHotkeys ?? InheritManualHotkeysOnReplace;
 
         IsBusy = true;
-        BusyMessage = "正在校验新修改器、安全替换旧版本并钉扎 SHA-256…";
+        BusyMessage = "正在检查新版本并替换旧版本…";
         RuntimeState = TrainerRuntimeState.Importing;
         ShowBrowserFallbackCard = false;
         ShowQuarantineCard = false;
@@ -1174,7 +1281,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         }
 
         IsBusy = true;
-        BusyMessage = "正在执行反作弊硬验票、启动前存档快照与沙箱托管…";
+        BusyMessage = "正在检查安全、备份存档并启动修改器…";
         ShowQuarantineCard = false;
         ExternalGameLaunchNotice = string.Empty;
         NotifyAllDerivedStates();
@@ -1208,8 +1315,8 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
                     PreTrainerSnapshotStatus.Completed => !string.IsNullOrWhiteSpace(outcome.PreSnapshot.Message)
                         ? outcome.PreSnapshot.Message!
                         : $"启动前已自动备份存档（{outcome.PreSnapshot.Snapshot?.FileCount ?? 0} 个文件）",
-                    PreTrainerSnapshotStatus.Skipped => $"启动前快照已跳过（不阻断启动）：{outcome.PreSnapshot.Message ?? (string.IsNullOrWhiteSpace(skipLabel) ? "已跳过" : skipLabel)}",
-                    _ => $"启动前快照未完成（不阻断启动）：{outcome.PreSnapshot.Message ?? "备份异常"}",
+                    PreTrainerSnapshotStatus.Skipped => $"这次没有备份存档（修改器照常启动）：{outcome.PreSnapshot.Message ?? (string.IsNullOrWhiteSpace(skipLabel) ? "已跳过" : skipLabel)}",
+                    _ => $"存档没备份成功（修改器照常启动）：{outcome.PreSnapshot.Message ?? "备份异常"}",
                 };
                 await RefreshSnapshotsOnlyAsync(_currentGame.GameId).ConfigureAwait(true);
             }
@@ -1247,7 +1354,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             string elevationText = UiFormatters.FormatTrainerElevationLevel(outcome.Session?.ElevationLevel);
             string externalSuffix = outcome.IsTargetGameLaunchedExternally ? " · 检测到游戏非 SPAWN 启动，退出游戏后请手动停止" : string.Empty;
             StatusFeedbackRequested?.Invoke(
-                $"修改器已在隔离沙箱中运行（{elevationText} · 已启用零注入静音与防残留作业对象{externalSuffix}）",
+                $"修改器已启动（{elevationText}{externalSuffix}）",
                 false);
         }
         catch (Exception ex)
@@ -1275,7 +1382,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             && !string.Equals(otherSession.GameId, _currentGame.GameId, StringComparison.OrdinalIgnoreCase))
         {
             IsBusy = true;
-            BusyMessage = "正在停止另一个游戏的修改器会话…";
+            BusyMessage = "正在停止另一个游戏的修改器…";
             NotifyAllDerivedStates();
             try
             {
@@ -1323,7 +1430,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             OtherRunningTrainerGameTitle = string.Empty;
             RuntimeState = HasBoundTrainer ? TrainerRuntimeState.Ready : TrainerRuntimeState.Unbound;
             await NotifyTrainerCatalogChangedAsync(session.GameId).ConfigureAwait(true);
-            StatusFeedbackRequested?.Invoke("修改器会话已停止，沙箱进程树已清零", false);
+            StatusFeedbackRequested?.Invoke("修改器已停止", false);
         }
         catch (Exception ex)
         {
@@ -1390,7 +1497,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         }
         catch (Exception ex)
         {
-            StatusFeedbackRequested?.Invoke($"打开沙箱目录失败：{ex.Message}", true);
+            StatusFeedbackRequested?.Invoke($"打开修改器文件夹失败：{ex.Message}", true);
         }
     }
 
@@ -1411,17 +1518,17 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
 
         if (report.IsValid)
         {
-            StatusFeedbackRequested?.Invoke($"SHA-256 完整性校验通过：{report.ActualSha256?[..16]}…", false);
+            StatusFeedbackRequested?.Invoke("文件检查通过，和导入时一样", false);
         }
         else
         {
             if (report.Win32ErrorCode is 225 or 226 || !report.FileExists)
             {
                 ShowQuarantineCard = true;
-                QuarantineDiagnosticMessage = report.FailureMessage ?? "沙箱内的修改器主程序缺失或被安全软件隔离。";
+                QuarantineDiagnosticMessage = report.FailureMessage ?? "修改器文件不见了，可能被杀毒软件隔离。";
             }
 
-            StatusFeedbackRequested?.Invoke(report.FailureMessage ?? "SHA-256 校验未通过，禁止启动该文件", true);
+            StatusFeedbackRequested?.Invoke(report.FailureMessage ?? "文件和导入时不一样，已阻止启动", true);
         }
 
         NotifyAllDerivedStates();
@@ -1441,7 +1548,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             row.ProxyState = false;
         }
 
-        StatusFeedbackRequested?.Invoke("已重置所有热键代理开关显示状态", false);
+        StatusFeedbackRequested?.Invoke("已重置所有开关状态", false);
     }
 
     [RelayCommand]
@@ -1455,7 +1562,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         // Strict privacy rule: ONLY open the SHA-256 lookup URL on explicit user click; NEVER upload any file.
         string url = UiFormatters.BuildVirusTotalFileUrl(ActiveTrainer.FileSha256);
         OpenExternalUrlSafe(url);
-        StatusFeedbackRequested?.Invoke("已在默认浏览器打开 VirusTotal 哈希查询页面（未上传任何本地文件）", false);
+        StatusFeedbackRequested?.Invoke("已在浏览器打开 VirusTotal（没有上传任何文件）", false);
     }
 
     [RelayCommand]
@@ -1527,7 +1634,8 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
                 RuntimeState = TrainerRuntimeState.FallbackBrowser;
                 ShowBrowserFallbackCard = true;
                 FallbackBrowserUrl = details.FallbackBrowserUrl ?? safeHttpsUrl;
-                BrowserFallbackMessage = details.ErrorMessage ?? "外部源站触发人机验证（403/Challenge），请在默认浏览器重新下载后拖放导入。";
+                // Player wording; the site's own reason (HTTP status, Cloudflare) is not actionable for players.
+                BrowserFallbackMessage = "网站要求人工验证，请在浏览器里下载后，把文件拖进窗口导入。";
                 StatusFeedbackRequested?.Invoke(BrowserFallbackMessage, true);
                 NotifyAllDerivedStates();
                 return;
@@ -1589,7 +1697,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         await RefreshBoundTrainerAndSnapshotsAsync(gameId, preferredTrainerId: null, CancellationToken.None).ConfigureAwait(true);
         NotifyAllDerivedStates();
         await NotifyTrainerCatalogChangedAsync(gameId).ConfigureAwait(true);
-        StatusFeedbackRequested?.Invoke("已从沙箱移除该修改器及其目录记录", false);
+        StatusFeedbackRequested?.Invoke("已移除修改器", false);
     }
 
     [RelayCommand]
@@ -1651,7 +1759,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         NewManualHotkeyLabel = string.Empty;
         OnPropertyChanged(nameof(HasHotkeys));
         string kindText = record.EntryKind == TrainerHotkeyEntryKind.Trigger ? "单次触发" : "开关";
-        StatusFeedbackRequested?.Invoke($"已添加手动代理热键（{kindText}）：{label} ({chord})", false);
+        StatusFeedbackRequested?.Invoke($"已添加热键（{kindText}）：{label} ({chord})", false);
     }
 
     public async Task SaveHotkeyMappedChordAsync(TrainerHotkeyRowViewModel row, string? rawMappedChord)
@@ -1684,7 +1792,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         StatusFeedbackRequested?.Invoke(
             normalized is null
                 ? $"已恢复「{row.Label}」默认热键（{row.OriginalChord}）"
-                : $"已将「{row.Label}」代理热键更新为 {normalized}",
+                : $"已把「{row.Label}」的热键改为 {normalized}",
             false);
     }
 
@@ -1717,10 +1825,10 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
                     if (tmRes.Succeeded)
                     {
                         LatestSnapshotNoticeText = string.IsNullOrWhiteSpace(tmRes.Message)
-                            ? $"已通过存档时光机创建手动快照（{tmRes.Snapshot?.FileCount ?? 0} 个文件）"
+                            ? $"已备份存档（{tmRes.Snapshot?.FileCount ?? 0} 个文件）"
                             : (tmRes.Message.Contains("时光机", StringComparison.Ordinal)
                                 ? tmRes.Message
-                                : $"已通过存档时光机创建手动快照：{tmRes.Message}");
+                                : $"已备份存档：{tmRes.Message}");
                         await RefreshSnapshotsOnlyAsync(_currentGame.GameId).ConfigureAwait(true);
                         StatusFeedbackRequested?.Invoke(LatestSnapshotNoticeText, false);
                         return;
@@ -1730,7 +1838,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
                     {
                         string reasonText = UiFormatters.FormatPreTrainerSnapshotSkipReason(tmRes.SkipReason.ToString());
                         LatestSnapshotNoticeText = string.IsNullOrWhiteSpace(tmRes.Message)
-                            ? $"存档快照已跳过（{reasonText}）"
+                            ? $"这次没有备份（{reasonText}）"
                             : tmRes.Message;
                         await RefreshSnapshotsOnlyAsync(_currentGame.GameId).ConfigureAwait(true);
                         StatusFeedbackRequested?.Invoke(LatestSnapshotNoticeText, false);
@@ -1761,7 +1869,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
     {
         if (_runtimeService.ActiveSession is not { } session || !IsRunningForCurrentGame || IsGuardLocked)
         {
-            StatusFeedbackRequested?.Invoke("请先启动修改器并确保反作弊守卫处于安全空闲态后再触发热键", true);
+            StatusFeedbackRequested?.Invoke("请先启动修改器（并确认没有网游在运行）再使用热键", true);
             return;
         }
 
@@ -1814,8 +1922,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
                 RuntimeState = TrainerRuntimeState.FallbackBrowser;
                 ShowBrowserFallbackCard = true;
                 FallbackBrowserUrl = details.FallbackBrowserUrl ?? item.PageUrl;
-                BrowserFallbackMessage = details.ErrorMessage
-                    ?? "外部源站详情页触发人机验证（403/Challenge），已停止自动请求。请在默认浏览器打开该网页下载后直接拖放至本窗口导入。";
+                BrowserFallbackMessage = "网站要求人工验证，已停止自动搜索。请在浏览器里打开网页下载，再把文件拖进窗口导入。";
                 StatusFeedbackRequested?.Invoke(BrowserFallbackMessage, true);
                 NotifyAllDerivedStates();
                 return;
@@ -1850,6 +1957,11 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
     private async Task DownloadCandidateCoreAsync(TrainerCandidate candidate, string? selectedExecutableRelPath)
     {
         if (_currentGame is null || IsProtectedOnlineGameBlocked || IsBusy)
+        {
+            return;
+        }
+
+        if (!await EnsureSourceDisclosureAcknowledgedAsync().ConfigureAwait(true))
         {
             return;
         }
@@ -1922,7 +2034,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
 
             await NotifyTrainerCatalogChangedAsync(ActiveTrainer.GameId).ConfigureAwait(true);
             StatusFeedbackRequested?.Invoke(
-                $"已校验并导入修改器「{ActiveTrainer.DisplayName}」（{TrainerSourceDomainText} · SHA-256 已钉扎 · 共 {Hotkeys.Count} 条热键）",
+                $"已导入修改器「{ActiveTrainer.DisplayName}」（{TrainerSourceDomainText} · {Hotkeys.Count} 个热键）",
                 false);
             return;
         }
@@ -1937,14 +2049,14 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
                 SelectedExecutableChoice = PendingExecutableChoices.FirstOrDefault();
                 ShowMultiExecutablePicker = true;
                 RuntimeState = TrainerRuntimeState.Verifying;
-                StatusFeedbackRequested?.Invoke("压缩包内包含多个可执行文件，请选择要托管的主修改器程序（辅助 EXE 绝不自动执行）", false);
+                StatusFeedbackRequested?.Invoke("压缩包里有多个程序，请选择修改器主程序（其他程序不会运行）", false);
                 break;
 
             case TrainerImportFailureKind.ChallengeOrHtmlFallback:
                 RuntimeState = TrainerRuntimeState.FallbackBrowser;
                 ShowBrowserFallbackCard = true;
                 FallbackBrowserUrl = result.FallbackBrowserUrl ?? pendingCandidate?.PageUrl ?? "https://flingtrainer.com/";
-                BrowserFallbackMessage = result.Message ?? "源站触发人机验证（403/Challenge），已中止自动下载。请在默认浏览器打开原页下载并拖放到窗口导入。";
+                BrowserFallbackMessage = "网站要求人工验证，已停止自动下载。请在浏览器里打开网页下载，再把文件拖进窗口导入。";
                 StatusFeedbackRequested?.Invoke(BrowserFallbackMessage, true);
                 break;
 
@@ -1955,8 +2067,8 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
                 IsSmartAppControlBlocked = result.FailureKind == TrainerImportFailureKind.SmartAppControlBlocked;
                 QuarantineDiagnosticMessage = result.Message
                     ?? (IsSmartAppControlBlocked
-                        ? "文件被 Windows 11 Smart App Control 拦截（Win32 4551）。"
-                        : "修改器文件已被安全软件隔离或删除（Win32 225/226 或解压后文件缺失）。建议前往「设置 → 修改器与安全沙箱」配置单一沙箱目录排除。");
+                        ? "文件被 Windows 智能应用控制拦截了。"
+                        : "修改器文件被杀毒软件隔离或删除了。可以到「设置 → 修改器」把修改器文件夹加入白名单。");
                 StatusFeedbackRequested?.Invoke(QuarantineDiagnosticMessage, true);
                 break;
 
@@ -2093,12 +2205,12 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         if (IsGameRunningIncludingExternal(_currentGame))
         {
             UpdateSelectedGameRunningState(true);
-            StatusFeedbackRequested?.Invoke("检测到游戏正在运行中，为防止存档损坏已禁用回滚；请先退出游戏后再恢复快照", true);
+            StatusFeedbackRequested?.Invoke("游戏正在运行，恢复存档可能损坏进度。请先退出游戏再恢复", true);
             return;
         }
 
         PendingRollbackSnapshot = item;
-        StatusFeedbackRequested?.Invoke($"{RollbackConfirmPromptText} 请点击确认或再次点击该快照的「一键回滚」执行。", false);
+        StatusFeedbackRequested?.Invoke($"{RollbackConfirmPromptText} 点确认，或再点一次这个备份的「恢复」。", false);
     }
 
     [RelayCommand]
@@ -2135,12 +2247,12 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         if (IsGameRunningIncludingExternal(_currentGame))
         {
             UpdateSelectedGameRunningState(true);
-            StatusFeedbackRequested?.Invoke("游戏正在运行中，为防止存档损坏已禁用回滚；请先退出游戏后再恢复快照", true);
+            StatusFeedbackRequested?.Invoke("游戏正在运行，恢复存档可能损坏进度。请先退出游戏再恢复", true);
             return;
         }
 
         IsBusy = true;
-        BusyMessage = "正在创建回滚前安全点并原子还原存档快照…";
+        BusyMessage = "正在备份当前存档并恢复…";
         NotifyAllDerivedStates();
 
         try
@@ -2161,7 +2273,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
                 StatusFeedbackRequested?.Invoke(
                     !string.IsNullOrWhiteSpace(tmRestore.Message)
                         ? tmRestore.Message
-                        : (tmRestore.Succeeded ? $"已从存档时光机恢复快照（还原 {tmRestore.RestoredFileCount} 个文件）" : "回滚存档时光机快照失败"),
+                        : (tmRestore.Succeeded ? $"已恢复存档（{tmRestore.RestoredFileCount} 个文件）" : "恢复存档失败"),
                     !tmRestore.Succeeded);
                 return;
             }
@@ -2169,12 +2281,12 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             PreTrainerRestoreResult result = await _snapshotService.RestoreAsync(item.SnapshotId).ConfigureAwait(true);
             await RefreshSnapshotsOnlyAsync(_currentGame.GameId).ConfigureAwait(true);
             StatusFeedbackRequested?.Invoke(
-                result.Message ?? (result.Succeeded ? $"已恢复存档快照（还原 {result.RestoredFileCount} 个文件）" : "回滚存档快照失败"),
+                result.Message ?? (result.Succeeded ? $"已恢复存档（{result.RestoredFileCount} 个文件）" : "恢复存档失败"),
                 !result.Succeeded);
         }
         catch (Exception ex)
         {
-            StatusFeedbackRequested?.Invoke($"回滚快照异常：{ex.Message}", true);
+            StatusFeedbackRequested?.Invoke($"恢复存档出错：{ex.Message}", true);
         }
         finally
         {
@@ -2528,6 +2640,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         OnPropertyChanged(nameof(VanguardWarningSummaryText));
         OnPropertyChanged(nameof(ProtectedFenceTitleText));
         OnPropertyChanged(nameof(ProtectedFenceDescriptionText));
+        OnPropertyChanged(nameof(ProtectedFenceTechnicalText));
         OnPropertyChanged(nameof(LiveAntiCheatStatusText));
         OnPropertyChanged(nameof(HybridOfflineStatusBadgeText));
         OnPropertyChanged(nameof(PrimaryActionButtonText));
@@ -2536,6 +2649,8 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         OnPropertyChanged(nameof(ShowReadyMoreMenuButton));
         OnPropertyChanged(nameof(CanModifyBoundTrainer));
         OnPropertyChanged(nameof(ShowRunningWindowToggleButton));
+        OnPropertyChanged(nameof(ShowMoreMenuButton));
+        OnPropertyChanged(nameof(ShowSearchOverrideStrip));
         OnPropertyChanged(nameof(OriginalWindowToggleButtonText));
         OnPropertyChanged(nameof(CanLaunchOrRunTrainer));
         OnPropertyChanged(nameof(IsPrimaryActionButtonEnabled));

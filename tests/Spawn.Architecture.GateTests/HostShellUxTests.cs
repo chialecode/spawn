@@ -2,6 +2,8 @@ using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Threading;
 using Microsoft.Extensions.Logging.Abstractions;
 using Spawn.Contracts;
@@ -59,11 +61,11 @@ public sealed class HostShellUxTests
 
         Assert.NotNull(capturedPrompt);
         Assert.True(capturedPrompt!.IsDanger);
-        Assert.Contains("5 份快照", capturedPrompt.Message, StringComparison.Ordinal);
-        Assert.Contains("2 条分支", capturedPrompt.Message, StringComparison.Ordinal);
+        Assert.Contains("5 个备份", capturedPrompt.Message, StringComparison.Ordinal);
+        Assert.Contains("2 条路线", capturedPrompt.Message, StringComparison.Ordinal);
         Assert.Contains("1 项", capturedPrompt.Message, StringComparison.Ordinal);
         Assert.Contains("完好保留", capturedPrompt.Message, StringComparison.Ordinal);
-        Assert.Contains("gbe_fork", capturedPrompt.Message, StringComparison.Ordinal);
+        Assert.Contains("离线成就补丁", capturedPrompt.Message, StringComparison.Ordinal);
         Assert.Single(env.MainVm.AllGames);
 
         env.MainVm.ConfirmPromptHandler = _ => true;
@@ -187,7 +189,7 @@ public sealed class HostShellUxTests
         Assert.Equal(GameLaunchButtonPhase.GuardCooldownLocked, env.MainVm.PrimaryLaunchButtonPhase);
         Assert.False(env.MainVm.IsPrimaryLaunchButtonEnabled);
         Assert.Contains("12s", env.MainVm.PrimaryLaunchButtonText, StringComparison.Ordinal);
-        Assert.Contains("11.4", env.MainVm.PrimaryLaunchButtonToolTip, StringComparison.Ordinal);
+        Assert.Contains("12 秒", env.MainVm.PrimaryLaunchButtonToolTip, StringComparison.Ordinal);
         Assert.True(env.SettingsVm.IsAntiCheatGuardWarning);
 
         // Return to idle -> launch transitions cleanly.
@@ -277,8 +279,9 @@ public sealed class HostShellUxTests
 
         await env.MainVm.ActivateGbeForkPatchCommand.ExecuteAsync(null);
         Assert.NotNull(activatePrompt);
-        Assert.Contains("GSE Saves", activatePrompt!.Message, StringComparison.Ordinal);
-        Assert.Contains(".spawn_vanilla_bak", activatePrompt.Message, StringComparison.Ordinal);
+        Assert.Contains("存档位置", activatePrompt!.Message, StringComparison.Ordinal);
+        Assert.Contains("备份", activatePrompt.Message, StringComparison.Ordinal);
+        Assert.Contains("还原原版", activatePrompt.Message, StringComparison.Ordinal);
         Assert.Equal(0, env.Achievements.ActivateGbeCallCount);
 
         env.MainVm.ConfirmPromptHandler = _ => true;
@@ -287,6 +290,184 @@ public sealed class HostShellUxTests
 
         await env.MainVm.RestoreOriginalDllCommand.ExecuteAsync(null);
         Assert.Equal(1, env.Achievements.RestoreDllCallCount);
+    }
+
+    [Fact]
+    public async Task GbeForkVisibilityMatrix_ShowsTopBannerOnlyForPendingActivation_AndPreventsCrossGameLeak()
+    {
+        await using var env = await TestShellHarness.CreateAsync();
+
+        string pendingDir = env.CreateFakeGameDirectory("PendingFlt", "PendingFlt.exe");
+        string codexDir = env.CreateFakeGameDirectory("CodexReady", "CodexReady.exe");
+        string activatedDir = env.CreateFakeGameDirectory("GbeDone", "GbeDone.exe");
+        string noDllSteamripDir = env.CreateFakeGameDirectory("NoDllSteamrip", "NoDllSteamrip.exe");
+        string standaloneDir = env.CreateFakeGameDirectory("PureIndie", "PureIndie.exe");
+        string gogDir = env.CreateFakeGameDirectory("GogOffline", "GogOffline.exe");
+        string tier2Dir = env.CreateFakeGameDirectory("Tier2Online", "Tier2Online.exe");
+        string steamAppsDir = Path.Combine(env.TempRoot, "Steam", "steamapps", "common", "OfficialSteam");
+        Directory.CreateDirectory(steamAppsDir);
+        File.WriteAllBytes(Path.Combine(steamAppsDir, "OfficialSteam.exe"), [0x4D, 0x5A]);
+
+        var pending = new GameRecord
+        {
+            GameId = "g-pending",
+            Title = "PendingFlt",
+            InstallDir = pendingDir,
+            ExecutableRelPath = "PendingFlt.exe",
+            PlatformSource = PlatformSource.Steamrip,
+            AchievementCaptureMode = AchievementCaptureMode.PendingGbeForkActivation,
+        };
+        var codex = new GameRecord
+        {
+            GameId = "g-codex",
+            Title = "CodexReady",
+            InstallDir = codexDir,
+            ExecutableRelPath = "CodexReady.exe",
+            PlatformSource = PlatformSource.Steamrip,
+            AchievementCaptureMode = AchievementCaptureMode.SteamEmulator,
+            AchievementChannelLabel = "CODEX 离线成就监听 · 就绪",
+        };
+        var activated = new GameRecord
+        {
+            GameId = "g-activated",
+            Title = "GbeDone",
+            InstallDir = activatedDir,
+            ExecutableRelPath = "GbeDone.exe",
+            PlatformSource = PlatformSource.Steamrip,
+            AchievementCaptureMode = AchievementCaptureMode.GbeForkActivated,
+        };
+        var noDllSteamrip = new GameRecord
+        {
+            GameId = "g-nodll",
+            Title = "NoDllSteamrip",
+            InstallDir = noDllSteamripDir,
+            ExecutableRelPath = "NoDllSteamrip.exe",
+            PlatformSource = PlatformSource.Steamrip,
+            AchievementCaptureMode = AchievementCaptureMode.None,
+        };
+        var standalone = new GameRecord
+        {
+            GameId = "g-standalone",
+            Title = "PureIndie",
+            InstallDir = standaloneDir,
+            ExecutableRelPath = "PureIndie.exe",
+            PlatformSource = PlatformSource.Standalone,
+            AchievementCaptureMode = AchievementCaptureMode.None,
+        };
+        var officialSteam = new GameRecord
+        {
+            GameId = "g-steam",
+            Title = "OfficialSteam",
+            InstallDir = steamAppsDir,
+            ExecutableRelPath = "OfficialSteam.exe",
+            PlatformSource = PlatformSource.Steamrip,
+            AchievementCaptureMode = AchievementCaptureMode.PendingGbeForkActivation,
+        };
+        var gog = new GameRecord
+        {
+            GameId = "g-gog",
+            Title = "GogOffline",
+            InstallDir = gogDir,
+            ExecutableRelPath = "GogOffline.exe",
+            PlatformSource = PlatformSource.GogOffline,
+            AchievementCaptureMode = AchievementCaptureMode.GogCometLocal,
+        };
+        var tier2 = new GameRecord
+        {
+            GameId = "g-tier2",
+            Title = "Tier2Online",
+            InstallDir = tier2Dir,
+            ExecutableRelPath = "Tier2Online.exe",
+            PlatformSource = PlatformSource.Steamrip,
+            AchievementCaptureMode = AchievementCaptureMode.PendingGbeForkActivation,
+            AntiCheatTier = AntiCheatTier.Tier2,
+        };
+
+        foreach (var rec in new[] { pending, codex, activated, noDllSteamrip, standalone, officialSteam, gog, tier2 })
+        {
+            await env.SeedGameAsync(rec);
+            env.Achievements.SetSummaryOverride(rec.GameId, await env.Db.GetGameAchievementSummaryAsync(rec.GameId));
+        }
+
+        await env.MainVm.InitializeAsync();
+        env.MainVm.ActiveSection = PrimaryNavSection.Library;
+
+        var changedProps = new List<string>();
+        env.MainVm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is not null)
+            {
+                changedProps.Add(e.PropertyName);
+            }
+        };
+
+        GameListItemViewModel ById(string id) => env.MainVm.AllGames.Single(g => g.GameId == id);
+
+        async Task SelectAndWaitSummaryAsync(string id)
+        {
+            env.MainVm.SelectLibraryGameCommand.Execute(ById(id));
+            await WaitUntilAsync(() => string.Equals(env.MainVm.CurrentAchievementSummary?.GameId, id, StringComparison.OrdinalIgnoreCase));
+        }
+
+        // 1. Truly pending FLT / unconfigured game: top banner + menu switch both visible.
+        await SelectAndWaitSummaryAsync(pending.GameId);
+        Assert.True(env.MainVm.ShowPendingGbeForkBannerOnActiveWorkbenchGame);
+        Assert.True(env.MainVm.CanActivateGbeForkOnActiveWorkbenchGame);
+        Assert.True(env.MainVm.CanActivateGbeForkOnSelected);
+        Assert.False(env.MainVm.CanRestoreDllOnActiveWorkbenchGame);
+
+        // 2. Existing working offline emulator (CODEX / RUNE / Goldberg / gbe_fork):
+        //    top banner MUST stay hidden; ⋯ menu still allows optional switch.
+        changedProps.Clear();
+        await SelectAndWaitSummaryAsync(codex.GameId);
+        Assert.Contains(nameof(MainWindowViewModel.ShowPendingGbeForkBannerOnActiveWorkbenchGame), changedProps);
+        Assert.False(env.MainVm.ShowPendingGbeForkBannerOnActiveWorkbenchGame);
+        Assert.True(env.MainVm.CanActivateGbeForkOnActiveWorkbenchGame);
+        Assert.True(env.MainVm.CanActivateGbeForkOnSelected);
+        Assert.False(env.MainVm.CanRestoreDllOnActiveWorkbenchGame);
+
+        // 3. Already activated by SPAWN: banner & activate hidden, restore visible.
+        await SelectAndWaitSummaryAsync(activated.GameId);
+        Assert.False(env.MainVm.ShowPendingGbeForkBannerOnActiveWorkbenchGame);
+        Assert.False(env.MainVm.CanActivateGbeForkOnActiveWorkbenchGame);
+        Assert.True(env.MainVm.CanRestoreDllOnActiveWorkbenchGame);
+
+        // 4. Steamrip with CaptureMode.None (no steam_api*.dll) & pure Standalone: both hidden.
+        foreach (string id in new[] { noDllSteamrip.GameId, standalone.GameId, officialSteam.GameId, gog.GameId, tier2.GameId })
+        {
+            await SelectAndWaitSummaryAsync(id);
+            Assert.False(env.MainVm.ShowPendingGbeForkBannerOnActiveWorkbenchGame);
+            Assert.False(env.MainVm.CanActivateGbeForkOnActiveWorkbenchGame);
+            Assert.False(env.MainVm.CanActivateGbeForkOnSelected);
+            Assert.False(env.MainVm.CanRestoreDllOnActiveWorkbenchGame);
+        }
+
+        // 5. Cross-game isolation: Library selected = Codex (not activated), Achievements Center active = Activated.
+        await SelectAndWaitSummaryAsync(codex.GameId);
+        env.MainVm.ActiveSection = PrimaryNavSection.Achievements;
+        env.MainVm.SelectAchievementsGameItemCommand.Execute(ById(activated.GameId));
+        await WaitUntilAsync(() => string.Equals(env.MainVm.CurrentAchievementSummary?.GameId, activated.GameId, StringComparison.OrdinalIgnoreCase));
+
+        Assert.False(env.MainVm.CanRestoreDllOnSelected);
+        Assert.True(env.MainVm.CanActivateGbeForkOnSelected);
+        Assert.True(env.MainVm.CanRestoreDllOnActiveWorkbenchGame);
+        Assert.False(env.MainVm.ShowPendingGbeForkBannerOnActiveWorkbenchGame);
+
+        // 6. Live summary CaptureMode upgrade (Pending -> SteamEmulator) hides top banner immediately.
+        env.MainVm.ActiveSection = PrimaryNavSection.Library;
+        await SelectAndWaitSummaryAsync(pending.GameId);
+        Assert.True(env.MainVm.ShowPendingGbeForkBannerOnActiveWorkbenchGame);
+
+        env.MainVm.CurrentAchievementSummary = new GameAchievementSummaryDto
+        {
+            GameId = pending.GameId,
+            CaptureMode = AchievementCaptureMode.SteamEmulator,
+            ChannelStatusText = "Goldberg GSE · 就绪",
+            CanActivateGbeFork = true,
+            HasGbeForkActivated = false,
+        };
+        Assert.False(env.MainVm.ShowPendingGbeForkBannerOnActiveWorkbenchGame);
+        Assert.True(env.MainVm.CanActivateGbeForkOnActiveWorkbenchGame);
     }
 
     [Fact]
@@ -717,10 +898,152 @@ public sealed class HostShellUxTests
                     Assert.NotNull(window.FindName("SettingsContentScrollViewer"));
                     Assert.NotNull(window.FindName("SteamApiKeyPasswordBox"));
 
+                    // #96 moved / deleted game folders: banner and header strip bind to the view model state, and the
+                    // window supplies the folder picker used by "重新指定位置…".
+                    var missingBanner = Assert.IsType<Border>(window.FindName("MissingGamesBanner"));
+                    Assert.Equal(
+                        nameof(MainWindowViewModel.ShowMissingGamesBanner),
+                        BindingOperations.GetBinding(missingBanner, UIElement.VisibilityProperty)?.Path.Path);
+                    var missingStrip = Assert.IsType<Border>(window.FindName("MissingInstallStrip"));
+                    Assert.Equal(
+                        nameof(GameListItemViewModel.IsInstallMissing),
+                        BindingOperations.GetBinding(missingStrip, UIElement.VisibilityProperty)?.Path.Path);
+                    Assert.NotNull(env.MainVm.FolderPickerHandler);
+
                     var comboStyle = window.TryFindResource(typeof(ComboBox)) as Style;
                     var checkStyle = window.TryFindResource(typeof(CheckBox)) as Style;
                     Assert.NotNull(comboStyle);
                     Assert.NotNull(checkStyle);
+                }
+                finally
+                {
+                    window.PrepareForApplicationExit();
+                    window.Close();
+                }
+            }
+            catch (Exception ex)
+            {
+                staException = ex;
+            }
+            finally
+            {
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            }
+        });
+
+        staThread.SetApartmentState(ApartmentState.STA);
+        staThread.IsBackground = true;
+        staThread.Start();
+        Assert.True(staThread.Join(TimeSpan.FromSeconds(60)), "STA headless test timed out.");
+        if (staException is not null)
+        {
+            ExceptionDispatchInfo.Capture(staException).Throw();
+        }
+    }
+
+    [Fact]
+    public void MainWindow_HeadlessSta_BindsPendingGbeForkBannerStrictlyToPendingActivation()
+    {
+        Exception? staException = null;
+        var staThread = new Thread(() =>
+        {
+            try
+            {
+                using var env = TestShellHarness.CreateAsync().GetAwaiter().GetResult();
+                string pendingDir = env.CreateFakeGameDirectory("StaPending", "StaPending.exe");
+                string codexDir = env.CreateFakeGameDirectory("StaCodex", "StaCodex.exe");
+                string indieDir = env.CreateFakeGameDirectory("StaIndie", "StaIndie.exe");
+
+                var pending = new GameRecord
+                {
+                    GameId = "sta-pending",
+                    Title = "StaPending",
+                    InstallDir = pendingDir,
+                    ExecutableRelPath = "StaPending.exe",
+                    PlatformSource = PlatformSource.Steamrip,
+                    AchievementCaptureMode = AchievementCaptureMode.PendingGbeForkActivation,
+                };
+                var codex = new GameRecord
+                {
+                    GameId = "sta-codex",
+                    Title = "StaCodex",
+                    InstallDir = codexDir,
+                    ExecutableRelPath = "StaCodex.exe",
+                    PlatformSource = PlatformSource.Steamrip,
+                    AchievementCaptureMode = AchievementCaptureMode.SteamEmulator,
+                };
+                var indie = new GameRecord
+                {
+                    GameId = "sta-indie",
+                    Title = "StaIndie",
+                    InstallDir = indieDir,
+                    ExecutableRelPath = "StaIndie.exe",
+                    PlatformSource = PlatformSource.Standalone,
+                    AchievementCaptureMode = AchievementCaptureMode.None,
+                };
+
+                foreach (var rec in new[] { pending, codex, indie })
+                {
+                    env.SeedGameAsync(rec).GetAwaiter().GetResult();
+                    env.Achievements.SetSummaryOverride(rec.GameId, env.Db.GetGameAchievementSummaryAsync(rec.GameId).GetAwaiter().GetResult());
+                }
+
+                env.MainVm.InitializeAsync().GetAwaiter().GetResult();
+                env.MainVm.ActiveSection = PrimaryNavSection.Library;
+
+                using var tray = new TrayIconService();
+                var window = new MainWindow(env.MainVm, tray, () => { });
+                try
+                {
+                    var template = window.TryFindResource("AchievementManagementListTemplate") as DataTemplate;
+                    Assert.NotNull(template);
+
+                    var rootElement = Assert.IsAssignableFrom<FrameworkElement>(template!.LoadContent());
+                    rootElement.DataContext = env.MainVm;
+                    window.Content = rootElement;
+                    window.Measure(new Size(1280, 800));
+                    window.Arrange(new Rect(0, 0, 1280, 800));
+                    window.UpdateLayout();
+
+                    var banner = Assert.IsType<Border>(rootElement.FindName("PendingGbeForkGuideBanner"));
+                    var bannerBinding = BindingOperations.GetBinding(banner, UIElement.VisibilityProperty);
+                    Assert.NotNull(bannerBinding);
+                    Assert.Equal(nameof(MainWindowViewModel.ShowPendingGbeForkBannerOnActiveWorkbenchGame), bannerBinding!.Path.Path);
+
+                    var moreToggle = Assert.IsType<ToggleButton>(rootElement.FindName("AchievementTabMoreToggle"));
+                    Assert.NotNull(moreToggle);
+
+                    var menuActivateButton = Assert.IsType<Button>(rootElement.FindName("AchievementMenuActivateGbeForkButton"));
+                    var menuBinding = BindingOperations.GetBinding(menuActivateButton, UIElement.VisibilityProperty);
+                    Assert.NotNull(menuBinding);
+                    Assert.Equal(nameof(MainWindowViewModel.CanActivateGbeForkOnActiveWorkbenchGame), menuBinding!.Path.Path);
+
+                    static void FlushBindings() =>
+                        Dispatcher.CurrentDispatcher.Invoke(static () => { }, DispatcherPriority.Background);
+
+                    // Bind the unopened Popup's child button offscreen (no popup window opened) so live Visibility evaluates.
+                    menuActivateButton.DataContext = env.MainVm;
+
+                    // Pending game: banner Visible, menu switch Visible.
+                    env.MainVm.SelectedGame = env.MainVm.AllGames.Single(g => g.GameId == pending.GameId);
+                    env.MainVm.CurrentAchievementSummary = env.Db.GetGameAchievementSummaryAsync(pending.GameId).GetAwaiter().GetResult();
+                    FlushBindings();
+                    Assert.Equal(Visibility.Visible, banner.Visibility);
+                    Assert.Equal(Visibility.Visible, menuActivateButton.Visibility);
+
+                    // Existing SteamEmulator game: banner Collapsed, menu switch still Visible.
+                    env.MainVm.SelectedGame = env.MainVm.AllGames.Single(g => g.GameId == codex.GameId);
+                    env.MainVm.CurrentAchievementSummary = env.Db.GetGameAchievementSummaryAsync(codex.GameId).GetAwaiter().GetResult();
+                    FlushBindings();
+                    Assert.Equal(Visibility.Collapsed, banner.Visibility);
+                    Assert.Equal(Visibility.Visible, menuActivateButton.Visibility);
+
+                    // Pure Standalone game (CaptureMode.None): both Collapsed.
+                    env.MainVm.SelectedGame = env.MainVm.AllGames.Single(g => g.GameId == indie.GameId);
+                    env.MainVm.CurrentAchievementSummary = env.Db.GetGameAchievementSummaryAsync(indie.GameId).GetAwaiter().GetResult();
+                    FlushBindings();
+                    Assert.Equal(Visibility.Collapsed, banner.Visibility);
+                    Assert.Equal(Visibility.Collapsed, menuActivateButton.Visibility);
                 }
                 finally
                 {
@@ -779,6 +1102,241 @@ public sealed class HostShellUxTests
                 }
                 : null,
         };
+
+    [Fact]
+    public async Task MissingInstallFolder_FlagsGamesAndBanner_BlocksLaunch_AndMergesOnlyAfterConfirmation()
+    {
+        await using var env = await TestShellHarness.CreateAsync();
+        string newDir = env.CreateFakeGameDirectory("Hades", "Hades.exe");
+        string oldDir = Path.Combine(env.TempRoot, "old-library", "Hades");
+        string lostDir = Path.Combine(env.TempRoot, "old-library", "Lost Game");
+        await env.SeedGameAsync(new GameRecord
+        {
+            GameId = "game-hades-old",
+            Title = "Hades",
+            InstallDir = oldDir,
+            ExecutableRelPath = "Hades.exe",
+            SteamAppId = 1145360,
+            TotalActiveSec = 3600,
+        });
+        await env.SeedGameAsync(new GameRecord
+        {
+            GameId = "game-hades-new",
+            Title = "Hades",
+            InstallDir = newDir,
+            ExecutableRelPath = "Hades.exe",
+            SteamAppId = 1145360,
+        });
+        await env.SeedGameAsync(new GameRecord
+        {
+            GameId = "game-lost",
+            Title = "Lost Game",
+            InstallDir = lostDir,
+            ExecutableRelPath = "Lost.exe",
+        });
+
+        await env.MainVm.InitializeAsync();
+        await env.MainVm.MissingInstallRefreshTask;
+
+        GameListItemViewModel oldVm = env.MainVm.AllGames.Single(g => g.GameId == "game-hades-old");
+        GameListItemViewModel newVm = env.MainVm.AllGames.Single(g => g.GameId == "game-hades-new");
+        GameListItemViewModel lostVm = env.MainVm.AllGames.Single(g => g.GameId == "game-lost");
+        Assert.True(oldVm.IsInstallMissing);
+        Assert.True(oldVm.HasRelocatedCopy);
+        Assert.Same(newVm, oldVm.RelocatedCopy);
+        Assert.Equal("找不到文件", oldVm.SidebarRightTag);
+        Assert.Contains(newDir, oldVm.MissingInstallDetailText, StringComparison.OrdinalIgnoreCase);
+        Assert.False(newVm.IsInstallMissing);
+        Assert.True(lostVm.IsInstallMissing);
+        Assert.False(lostVm.HasRelocatedCopy);
+        Assert.Equal(2, env.MainVm.MissingInstallGameCount);
+        Assert.Equal(1, env.MainVm.RelocatedMissingGameCount);
+        Assert.True(env.MainVm.ShowMissingGamesBanner);
+        Assert.Contains("2 款", env.MainVm.MissingGamesBannerText, StringComparison.Ordinal);
+
+        // A game whose files are gone cannot be launched; the reason is explained instead.
+        env.MainVm.SelectLibraryGameCommand.Execute(oldVm);
+        Assert.False(env.MainVm.IsPrimaryLaunchButtonEnabled);
+        Assert.Contains("找不到游戏文件", env.MainVm.PrimaryLaunchButtonToolTip, StringComparison.Ordinal);
+        await env.MainVm.LaunchOrStopSpecificGameCommand.ExecuteAsync(oldVm);
+        Assert.Null(env.Launch.GetActiveSession(oldVm.GameId));
+        Assert.True(env.MainVm.IsStatusBannerError);
+
+        env.MainVm.DismissMissingGamesBannerCommand.Execute(null);
+        Assert.False(env.MainVm.ShowMissingGamesBanner);
+
+        // Cancelling the confirmation changes nothing.
+        ShellConfirmPrompt? prompt = null;
+        env.MainVm.ConfirmPromptHandler = p =>
+        {
+            prompt = p;
+            return false;
+        };
+        await env.MainVm.MergeRelocatedGameCommand.ExecuteAsync(oldVm);
+        Assert.NotNull(prompt);
+        Assert.Contains(oldDir, prompt!.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(newDir, prompt.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(env.Library.MergeCalls);
+        Assert.Equal(3, (await env.Db.GetAllGamesAsync()).Count);
+
+        env.MainVm.ConfirmPromptHandler = _ => true;
+        await env.MainVm.MergeRelocatedGameCommand.ExecuteAsync(oldVm);
+        await env.MainVm.MissingInstallRefreshTask;
+
+        var mergeCall = Assert.Single(env.Library.MergeCalls);
+        Assert.Equal("game-hades-old", mergeCall.MissingGameId);
+        Assert.Equal("game-hades-new", mergeCall.RelocatedGameId);
+        Assert.DoesNotContain(env.MainVm.AllGames, g => g.GameId == "game-hades-new");
+        Assert.Same(oldVm, env.MainVm.SelectedGame);
+        Assert.Equal(newDir, oldVm.Record.InstallDir, ignoreCase: true);
+        Assert.False(oldVm.IsInstallMissing);
+        Assert.True(env.MainVm.IsPrimaryLaunchButtonEnabled);
+        Assert.Equal(1, env.MainVm.MissingInstallGameCount);
+        Assert.Equal(0, env.MainVm.RelocatedMissingGameCount);
+        Assert.False(env.MainVm.ShowMissingGamesBanner);
+        Assert.False(env.MainVm.IsStatusBannerError);
+        Assert.Contains("合并到新位置", env.MainVm.StatusBannerMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task MissingInstallFolder_UnpluggedDriveIsNotPairedOrBannered_AndStaleFlagIsRecheckedOnLaunch()
+    {
+        await using var env = await TestShellHarness.CreateAsync();
+        char? freeLetter = "ZYXWVUTSRQPONMLKJIHGFED".Cast<char?>().FirstOrDefault(c => !Directory.Exists($"{c}:\\"));
+        Assert.True(freeLetter.HasValue, "Test needs one unused drive letter.");
+
+        string copyDir = env.CreateFakeGameDirectory("Hades", "Hades.exe");
+        await env.SeedGameAsync(new GameRecord
+        {
+            GameId = "game-hades-usb",
+            Title = "Hades",
+            InstallDir = $"{freeLetter}:\\Games\\Hades",
+            ExecutableRelPath = "Hades.exe",
+            SteamAppId = 1145360,
+            TotalActiveSec = 600,
+        });
+        await env.SeedGameAsync(new GameRecord
+        {
+            GameId = "game-hades-ssd",
+            Title = "Hades",
+            InstallDir = copyDir,
+            ExecutableRelPath = "Hades.exe",
+            SteamAppId = 1145360,
+        });
+        string comebackDir = Path.Combine(env.TempRoot, "games", "Comeback");
+        await env.SeedGameAsync(new GameRecord
+        {
+            GameId = "game-comeback",
+            Title = "Comeback",
+            InstallDir = comebackDir,
+            ExecutableRelPath = "Comeback.exe",
+        });
+
+        await env.MainVm.InitializeAsync();
+        await env.MainVm.MissingInstallRefreshTask;
+
+        // An unplugged drive: flagged on the game, but never paired with the other install and no banner.
+        GameListItemViewModel usbVm = env.MainVm.AllGames.Single(g => g.GameId == "game-hades-usb");
+        Assert.True(usbVm.IsInstallMissing);
+        Assert.True(usbVm.IsInstallDriveMissing);
+        Assert.False(usbVm.HasRelocatedCopy);
+        Assert.Equal("硬盘未连接", usbVm.SidebarRightTag);
+        Assert.Contains("硬盘没有连接", usbVm.MissingInstallHeadline, StringComparison.Ordinal);
+
+        // A folder that vanished from a connected drive raises the banner.
+        GameListItemViewModel comebackVm = env.MainVm.AllGames.Single(g => g.GameId == "game-comeback");
+        Assert.True(comebackVm.IsInstallMissing);
+        Assert.False(comebackVm.IsInstallDriveMissing);
+        Assert.Equal(1, env.MainVm.MissingInstallGameCount);
+        Assert.Equal(0, env.MainVm.RelocatedMissingGameCount);
+
+        // The unplugged game asks for the drive, not a merge; the banner's "查看" goes to the game it counts.
+        env.MainVm.SelectLibraryGameCommand.Execute(usbVm);
+        Assert.False(env.MainVm.IsPrimaryLaunchButtonEnabled);
+        Assert.Contains("硬盘没有连接", env.MainVm.PrimaryLaunchButtonToolTip, StringComparison.Ordinal);
+        env.MainVm.ShowFirstMissingGameCommand.Execute(null);
+        Assert.Same(comebackVm, env.MainVm.SelectedGame);
+
+        // The folder comes back (moved back in Explorer): launching re-checks instead of trusting the stale flag.
+        env.CreateFakeGameDirectory("Comeback", "Comeback.exe");
+        await env.MainVm.LaunchOrStopSpecificGameCommand.ExecuteAsync(comebackVm);
+        await env.MainVm.MissingInstallRefreshTask;
+
+        Assert.NotNull(env.Launch.GetActiveSession("game-comeback"));
+        Assert.False(comebackVm.IsInstallMissing);
+        Assert.Equal(0, env.MainVm.MissingInstallGameCount);
+        Assert.False(env.MainVm.ShowMissingGamesBanner);
+    }
+
+    [Fact]
+    public async Task RelocateMissingGame_UsesPickedFolderAfterConfirmation_AndRefusesFolderOwnedByAnotherGame()
+    {
+        await using var env = await TestShellHarness.CreateAsync();
+        string otherDir = env.CreateFakeGameDirectory("Other", "Other.exe");
+        string lostDir = Path.Combine(env.TempRoot, "games", "Lost Game");
+        await env.SeedGameAsync(new GameRecord
+        {
+            GameId = "game-lost",
+            Title = "Lost Game",
+            InstallDir = lostDir,
+            ExecutableRelPath = "Lost.exe",
+        });
+        await env.SeedGameAsync(new GameRecord
+        {
+            GameId = "game-other",
+            Title = "Other",
+            InstallDir = otherDir,
+            ExecutableRelPath = "Other.exe",
+        });
+
+        await env.MainVm.InitializeAsync();
+        await env.MainVm.MissingInstallRefreshTask;
+        GameListItemViewModel lostVm = env.MainVm.AllGames.Single(g => g.GameId == "game-lost");
+        Assert.True(lostVm.IsInstallMissing);
+        Assert.False(lostVm.HasRelocatedCopy);
+        Assert.Contains("重新指定位置", env.MainVm.MissingGamesBannerText, StringComparison.Ordinal);
+
+        // Headless: no picker available.
+        await env.MainVm.RelocateMissingGameCommand.ExecuteAsync(lostVm);
+        Assert.True(env.MainVm.IsStatusBannerError);
+        Assert.Empty(env.Library.RelocateCalls);
+
+        // A folder that already belongs to a different game is refused without asking.
+        ShellFolderPickerRequest? pickerRequest = null;
+        string? pickedFolder = otherDir;
+        env.MainVm.FolderPickerHandler = request =>
+        {
+            pickerRequest = request;
+            return pickedFolder;
+        };
+        int promptCount = 0;
+        env.MainVm.ConfirmPromptHandler = _ =>
+        {
+            promptCount++;
+            return true;
+        };
+        await env.MainVm.RelocateMissingGameCommand.ExecuteAsync(lostVm);
+        Assert.NotNull(pickerRequest);
+        Assert.Contains("Lost Game", pickerRequest!.Title, StringComparison.Ordinal);
+        Assert.Equal(Path.Combine(env.TempRoot, "games"), pickerRequest.InitialDirectory, ignoreCase: true);
+        Assert.Equal(0, promptCount);
+        Assert.Empty(env.Library.RelocateCalls);
+        Assert.Contains("《Other》", env.MainVm.StatusBannerMessage, StringComparison.Ordinal);
+
+        // Picking the game's new folder relocates it, keeping the same record.
+        pickedFolder = env.CreateFakeGameDirectory("Lost Game Moved", "Lost.exe");
+        await env.MainVm.RelocateMissingGameCommand.ExecuteAsync(lostVm);
+        await env.MainVm.MissingInstallRefreshTask;
+
+        Assert.Equal(1, promptCount);
+        var relocateCall = Assert.Single(env.Library.RelocateCalls);
+        Assert.Equal("game-lost", relocateCall.GameId);
+        Assert.Equal(pickedFolder, relocateCall.NewInstallDir, ignoreCase: true);
+        Assert.Equal(pickedFolder, lostVm.Record.InstallDir, ignoreCase: true);
+        Assert.False(lostVm.IsInstallMissing);
+        Assert.Equal(0, env.MainVm.MissingInstallGameCount);
+        Assert.False(env.MainVm.ShowMissingGamesBanner);
+    }
 
     private static TrainerCatalogRecord CreateTrainerRecord(string trainerId, string gameId) =>
         new()
@@ -1065,6 +1623,40 @@ public sealed class HostShellUxTests
 
         public Task<bool> RemoveGameAsync(string gameId, CancellationToken cancellationToken = default) =>
             db.DeleteGameAsync(gameId, cancellationToken);
+
+        public List<(string MissingGameId, string RelocatedGameId)> MergeCalls { get; } = [];
+
+        public List<(string GameId, string NewInstallDir)> RelocateCalls { get; } = [];
+
+        public async Task<GameRecord?> RelocateGameDirectoryAsync(string gameId, string newInstallDir, CancellationToken cancellationToken = default)
+        {
+            RelocateCalls.Add((gameId, newInstallDir));
+            var existing = await db.GetGameByIdAsync(gameId, cancellationToken);
+            if (existing is null)
+            {
+                return null;
+            }
+
+            var moved = existing with { InstallDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(newInstallDir)) };
+            await db.UpsertGameAsync(moved, cancellationToken);
+            return moved;
+        }
+
+        public async Task<GameRelocationMergeResult> MergeRelocatedDuplicateAsync(string missingGameId, string relocatedGameId, CancellationToken cancellationToken = default)
+        {
+            MergeCalls.Add((missingGameId, relocatedGameId));
+            var missing = await db.GetGameByIdAsync(missingGameId, cancellationToken);
+            var copy = await db.GetGameByIdAsync(relocatedGameId, cancellationToken);
+            if (missing is null || copy is null)
+            {
+                return GameRelocationMergeResult.Fail("找不到要合并的两条游戏记录。");
+            }
+
+            await db.DeleteGameAsync(copy.GameId, cancellationToken);
+            var moved = missing with { InstallDir = copy.InstallDir };
+            await db.UpsertGameAsync(moved, cancellationToken);
+            return new GameRelocationMergeResult { Game = moved };
+        }
     }
 
     private sealed class FakeGameLaunchService : IGameLaunchService
@@ -1120,6 +1712,7 @@ public sealed class HostShellUxTests
     private sealed class FakeAchievementService : IAchievementService
     {
         private readonly Dictionary<string, IReadOnlyList<GameAchievementItemDto>> _itemsByGame = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, GameAchievementSummaryDto> _summaryOverrides = new(StringComparer.OrdinalIgnoreCase);
         public int ResetCallCount { get; private set; }
         public int ActivateGbeCallCount { get; private set; }
         public int RestoreDllCallCount { get; private set; }
@@ -1130,8 +1723,16 @@ public sealed class HostShellUxTests
         public void SetSummary(string gameId, IReadOnlyList<GameAchievementItemDto> items) =>
             _itemsByGame[gameId] = items;
 
+        public void SetSummaryOverride(string gameId, GameAchievementSummaryDto summary) =>
+            _summaryOverrides[gameId] = summary;
+
         public Task<GameAchievementSummaryDto> GetGameAchievementsAsync(string gameId, CancellationToken cancellationToken = default)
         {
+            if (_summaryOverrides.TryGetValue(gameId, out var overrideSummary))
+            {
+                return Task.FromResult(overrideSummary);
+            }
+
             _itemsByGame.TryGetValue(gameId, out var items);
             var list = items ?? [];
             return Task.FromResult(new GameAchievementSummaryDto

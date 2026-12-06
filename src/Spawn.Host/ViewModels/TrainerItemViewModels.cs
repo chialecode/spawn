@@ -47,11 +47,11 @@ public sealed partial class TrainerHotkeyRowViewModel : ObservableObject
     public bool HasTooltip => !string.IsNullOrWhiteSpace(Tooltip);
     public bool IsToggle => EntryKind == TrainerHotkeyEntryKind.Toggle;
     public string ActionButtonLabel => IsToggle
-        ? (ProxyState ? "代理已触发 · 再次发送" : "触发开关")
-        : "发送按键";
+        ? (ProxyState ? "已开启 · 再按一次" : "开启")
+        : "按下";
     public string ProxyStateBadgeText => IsToggle
-        ? (ProxyState ? "已发送（代理态）" : "未触发")
-        : "单次触发";
+        ? (ProxyState ? "已开启" : "未开启")
+        : "单次";
 
     public IAsyncRelayCommand TriggerCommand { get; }
     public IAsyncRelayCommand RemoveCommand { get; }
@@ -286,19 +286,19 @@ public sealed partial class PreTrainerSnapshotItemViewModel : ObservableObject
 
     public string SnapshotId => Record.SnapshotId;
     public string TriggerBadgeText => IsTimeMachineSnapshot
-        ? "修改器启动前 · 时光机"
+        ? "开修改器前 · 存档备份"
         : (Record.TriggerKind == PreTrainerSnapshotTriggerKind.PreRestoreSafety
-            ? "回滚前安全点"
-            : "修改器启动前");
+            ? "恢复前自动备份"
+            : "开修改器前");
     public string StatusText => UiFormatters.FormatPreTrainerSnapshotStatus(Record.Status, Record.SkipReason);
     public bool IsCompleted => Record.Status == PreTrainerSnapshotStatus.Completed;
     public bool IsSkipped => Record.Status == PreTrainerSnapshotStatus.Skipped;
     public string CreatedAtText => Record.CreatedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
     public string MetricsText => IsCompleted
         ? $"{Record.FileCount} 个文件 · {UiFormatters.FormatByteSize(Record.TotalBytes)}"
-        : "未写入文件";
+        : "没有文件";
     public string RestoredNoteText => Record.RestoredAtUtc.HasValue
-        ? $"已于 {Record.RestoredAtUtc.Value.ToLocalTime():MM-dd HH:mm} 回滚"
+        ? $"已于 {Record.RestoredAtUtc.Value.ToLocalTime():MM-dd HH:mm} 恢复"
         : string.Empty;
     public bool HasRestoredNote => Record.RestoredAtUtc.HasValue;
     public bool CanRestore => IsCompleted && !IsGameRunning;
@@ -407,30 +407,31 @@ public sealed partial class TrainerSidebarGameItemViewModel : ObservableObject
 
             if (BoundTrainerCount > 1)
             {
-                return string.Create(CultureInfo.InvariantCulture, $"已绑定 · {BoundTrainerCount}");
+                return string.Create(CultureInfo.InvariantCulture, $"已安装 · {BoundTrainerCount}");
             }
 
             if (BoundTrainerCount == 1)
             {
-                return "已绑定";
+                return "已安装";
             }
 
             if (IsSafetyLocked)
             {
-                return "安全锁定";
+                return "网游";
             }
 
             if (IsVerifiedOfflineBypass)
             {
-                return "离线就绪";
+                return "离线可用";
             }
 
             if (IsHybridSinglePlayer)
             {
-                return "混合单机";
+                return "需确认离线";
             }
 
-            return "可匹配";
+            // No pill for "nothing installed": the subtitle already says so (#84, no duplicated status).
+            return string.Empty;
         }
     }
 
@@ -452,22 +453,8 @@ public sealed partial class TrainerSidebarGameItemViewModel : ObservableObject
                     : string.Create(CultureInfo.InvariantCulture, $"已安装 {BoundTrainerCount} 个修改器");
             }
 
-            if (IsSafetyLocked)
-            {
-                return $"{Game.AntiCheatBadgeText} · 已禁修改器";
-            }
-
-            if (IsVerifiedOfflineBypass)
-            {
-                return "Tier 2 · 离线无 AC 就绪";
-            }
-
-            if (IsHybridSinglePlayer)
-            {
-                return "Tier 2 · 需确认离线模式";
-            }
-
-            return "Tier 0 纯净单机";
+            // The pill already names the state ("网游" / "离线可用" / "需确认离线"); the subtitle adds the consequence.
+            return IsSafetyLocked ? "不能用修改器" : "还没有修改器";
         }
     }
 
@@ -573,10 +560,10 @@ public sealed partial class ManagedTrainerItemViewModel : ObservableObject
         : Record.FileSha256;
     public string FileMetaShortText => string.Create(
         CultureInfo.InvariantCulture,
-        $"{UiFormatters.FormatByteSize(Record.FileSize ?? 0)} · {Record.PeMachine ?? "x64"}{(Record.RequiresAdmin ? " · UAC" : string.Empty)}");
+        $"{UiFormatters.FormatByteSize(Record.FileSize ?? 0)} · {Record.PeMachine ?? "x64"}{(Record.RequiresAdmin ? " · 需管理员" : string.Empty)}");
     public string LastLaunchedText => Record.LastLaunchedAtUtc.HasValue
-        ? $"上次启动 {Record.LastLaunchedAtUtc.Value.ToLocalTime():yyyy-MM-dd HH:mm}"
-        : $"导入于 {Record.ImportedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm} · 尚未启动";
+        ? $"上次使用 {UiFormatters.FormatRelativeTime(Record.LastLaunchedAtUtc.Value)}"
+        : $"导入于 {UiFormatters.FormatRelativeTime(Record.ImportedAtUtc)} · 还没用过";
 
     [ObservableProperty]
     private bool _isRunning;
@@ -599,12 +586,12 @@ public sealed partial class ManagedTrainerItemViewModel : ObservableObject
         {
             if (IsSafetyBlocked)
             {
-                return "安全锁定";
+                return "暂不可用";
             }
 
             if (Game?.HasVerifiedOfflineBypassBadge == true)
             {
-                return "离线无 AC 就绪";
+                return "离线可用";
             }
 
             if (Game?.AntiCheatTier == AntiCheatTier.Tier2)

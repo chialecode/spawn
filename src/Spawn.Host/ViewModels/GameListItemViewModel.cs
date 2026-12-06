@@ -66,6 +66,48 @@ public sealed partial class GameListItemViewModel : ObservableObject
     [ObservableProperty]
     private BitmapImage? _coverImage;
 
+    /// <summary>Set by the library after each reload when the install folder no longer exists (#96).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SidebarRightTag))]
+    [NotifyPropertyChangedFor(nameof(HasRelocatedCopy))]
+    [NotifyPropertyChangedFor(nameof(MissingInstallHeadline))]
+    [NotifyPropertyChangedFor(nameof(MissingInstallDetailText))]
+    private bool _isInstallMissing;
+
+    /// <summary>
+    /// The drive (or network share) the install folder lives on is not connected at all, as opposed to the folder
+    /// itself having been moved or deleted. Such games are never paired with a copy elsewhere.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SidebarRightTag))]
+    [NotifyPropertyChangedFor(nameof(MissingInstallHeadline))]
+    private bool _isInstallDriveMissing;
+
+    /// <summary>The same game imported again from another folder, when exactly one such record exists.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasRelocatedCopy))]
+    [NotifyPropertyChangedFor(nameof(MissingInstallHeadline))]
+    [NotifyPropertyChangedFor(nameof(MissingInstallDetailText))]
+    private GameListItemViewModel? _relocatedCopy;
+
+    public bool HasRelocatedCopy => IsInstallMissing && RelocatedCopy is not null;
+
+    public string MissingInstallHeadline => !IsInstallMissing
+        ? string.Empty
+        : HasRelocatedCopy
+            ? "找不到游戏文件，但在新位置找到了同一款游戏"
+            : IsInstallDriveMissing
+                ? "找不到游戏文件：它所在的硬盘没有连接，连上后会自动恢复"
+                : "找不到游戏文件：原来的文件夹不在了，可能被移动、改名或删除";
+
+    public string MissingInstallDetailText => !IsInstallMissing
+        ? string.Empty
+        : HasRelocatedCopy
+            ? string.Equals(Title, RelocatedCopy!.Title, StringComparison.Ordinal)
+                ? $"原来的位置：{Record.InstallDir}\n新的位置：{RelocatedCopy.Record.InstallDir}"
+                : $"原来的位置：{Record.InstallDir}\n新的位置：{RelocatedCopy.Record.InstallDir}（游戏库里显示为《{RelocatedCopy.Title}》）"
+            : $"原来的位置：{Record.InstallDir}";
+
     public string GameId => Record.GameId;
     public string Title => Record.Title;
     public PlatformSource PlatformSource => Record.PlatformSource;
@@ -73,9 +115,13 @@ public sealed partial class GameListItemViewModel : ObservableObject
     public string PlatformFullLabel => UiFormatters.FormatPlatformFullLabel(Record.PlatformSource);
     public AntiCheatTier AntiCheatTier => Record.AntiCheatTier;
     public string AntiCheatBadgeText => UiFormatters.FormatAntiCheatTierBadge(Record.AntiCheatTier);
+    public string AntiCheatTechnicalText => UiFormatters.FormatAntiCheatTierTechnicalLabel(Record.AntiCheatTier);
     public string AntiCheatBadgeHexColor => UiFormatters.FormatAntiCheatTierHexColor(Record.AntiCheatTier);
     public bool HasVerifiedOfflineBypassBadge => Record.AntiCheatTier == AntiCheatTier.Tier2 && Record.VerifiedOfflineBypass;
-    public string VerifiedOfflineBypassBadgeText => HasVerifiedOfflineBypassBadge ? "离线无 AC 就绪" : string.Empty;
+
+    /// <summary>Single-player titles carry no badge; a confirmed offline mode replaces the "no trainers" badge.</summary>
+    public bool HasAntiCheatBadge => Record.AntiCheatTier != AntiCheatTier.Tier0 && !HasVerifiedOfflineBypassBadge;
+    public string VerifiedOfflineBypassBadgeText => HasVerifiedOfflineBypassBadge ? "离线模式 · 可用修改器" : string.Empty;
 
     public bool IsOfficialSteamLaunchTarget =>
         Record.PlatformSource == PlatformSource.SteamLocal && Record.SteamAppId is > 0;
@@ -131,10 +177,10 @@ public sealed partial class GameListItemViewModel : ObservableObject
         PlaySessionActivityState.Launching => "正在启动",
         PlaySessionActivityState.ShellBreakingWatch => ActiveSession?.LaunchedViaSteam == true
             ? "等待 Steam 启动"
-            : "等待游戏主进程",
-        PlaySessionActivityState.Active => "有效游玩中",
-        PlaySessionActivityState.Background => "后台切出",
-        PlaySessionActivityState.Afk => "挂机静默",
+            : "等待游戏窗口",
+        PlaySessionActivityState.Active => "游玩中",
+        PlaySessionActivityState.Background => "在后台",
+        PlaySessionActivityState.Afk => "挂机中",
         PlaySessionActivityState.Stopping => "正在退出",
         _ => string.Empty,
     };
@@ -170,7 +216,11 @@ public sealed partial class GameListItemViewModel : ObservableObject
 
     public bool HasEverPlayed => Record.TotalPlaytimeSec > 0 || Record.LastPlayedUtc.HasValue || IsRunning;
 
-    public string SidebarRightTag => IsRunning ? "运行中" : PlatformShortLabel;
+    public string SidebarRightTag => IsRunning
+        ? "运行中"
+        : IsInstallMissing
+            ? IsInstallDriveMissing ? "硬盘未连接" : "找不到文件"
+            : PlatformShortLabel;
 
     public double CompletionPercent => TotalAchievements <= 0
         ? 0.0
@@ -207,6 +257,20 @@ public sealed partial class GameListItemViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Player-facing achievement status: empty when recording works (normal state is not labelled),
+    /// otherwise one plain sentence. <see cref="EffectiveChannelStatusText"/> keeps the channel detail for technical mode.
+    /// </summary>
+    public string ChannelPlayerStatusText => ChannelDotState switch
+    {
+        AchievementChannelDotState.PendingGbeFork => "需要安装离线成就补丁",
+        // Ready needs no label; "no channel" is normal for games without achievements and has no player action,
+        // so it only shows in technical mode via EffectiveChannelStatusText.
+        _ => string.Empty,
+    };
+
+    public bool HasChannelPlayerStatus => !string.IsNullOrEmpty(ChannelPlayerStatusText);
+
     public AchievementChannelDotState ChannelDotState => ResolveChannelDotState(Record.AchievementCaptureMode);
     public bool IsChannelReady => ChannelDotState == AchievementChannelDotState.Ready;
     public bool IsChannelPendingPatch => ChannelDotState == AchievementChannelDotState.PendingGbeFork;
@@ -237,13 +301,36 @@ public sealed partial class GameListItemViewModel : ObservableObject
         {
             if (!HasEverPlayed)
             {
-                return "尚未游玩";
+                return "还没玩过";
             }
 
             long active = Record.TotalActiveSec + (ActiveSession?.SessionActiveSec ?? 0);
+            return $"已玩 {UiFormatters.FormatPlaytimeShort(active)}";
+        }
+    }
+
+    /// <summary>Three-state playtime breakdown (tooltip / technical details).</summary>
+    public string PlaytimeBreakdownText
+    {
+        get
+        {
+            long active = Record.TotalActiveSec + (ActiveSession?.SessionActiveSec ?? 0);
             long bg = Record.TotalBackgroundSec + (ActiveSession?.SessionBackgroundSec ?? 0);
             long afk = Record.TotalAfkSec + (ActiveSession?.SessionAfkSec ?? 0);
-            return $"有效游玩 {UiFormatters.FormatDurationHms(active)}  ·  后台 {UiFormatters.FormatDurationHms(bg)}  ·  挂机 {UiFormatters.FormatDurationHms(afk)}";
+            return $"游玩 {UiFormatters.FormatDurationHms(active)}  ·  后台 {UiFormatters.FormatDurationHms(bg)}  ·  挂机 {UiFormatters.FormatDurationHms(afk)}";
+        }
+    }
+
+    /// <summary>
+    /// One header line (#84): "已玩 41 小时 · 上次游玩 2 天前", the live state while running, or "还没玩过".
+    /// The three-way split stays in <see cref="PlaytimeBreakdownText"/> (tooltip).
+    /// </summary>
+    public string PlaytimeLineText
+    {
+        get
+        {
+            string lastPlayed = LastPlayedSummaryText;
+            return string.IsNullOrEmpty(lastPlayed) ? PlaytimeSummaryText : $"{PlaytimeSummaryText} · {lastPlayed}";
         }
     }
 
@@ -257,8 +344,8 @@ public sealed partial class GameListItemViewModel : ObservableObject
             }
 
             return Record.LastPlayedUtc.HasValue
-                ? $"上次游玩 {Record.LastPlayedUtc.Value.ToLocalTime():yyyy-MM-dd HH:mm}"
-                : "尚未游玩";
+                ? $"上次游玩 {UiFormatters.FormatRelativeTime(Record.LastPlayedUtc.Value)}"
+                : string.Empty;
         }
     }
 
@@ -373,6 +460,8 @@ public sealed partial class GameListItemViewModel : ObservableObject
         if (statusChanged)
         {
             OnPropertyChanged(nameof(EffectiveChannelStatusText));
+            OnPropertyChanged(nameof(ChannelPlayerStatusText));
+            OnPropertyChanged(nameof(HasChannelPlayerStatus));
         }
     }
 
@@ -385,7 +474,9 @@ public sealed partial class GameListItemViewModel : ObservableObject
         OnPropertyChanged(nameof(LiveSessionBadgeText));
         OnPropertyChanged(nameof(HasEverPlayed));
         OnPropertyChanged(nameof(PlaytimeSummaryText));
+        OnPropertyChanged(nameof(PlaytimeBreakdownText));
         OnPropertyChanged(nameof(LastPlayedSummaryText));
+        OnPropertyChanged(nameof(PlaytimeLineText));
     }
 
     private void ReloadArtwork(bool forceRefresh)
@@ -586,6 +677,7 @@ public sealed partial class GameListItemViewModel : ObservableObject
     private void NotifyDerivedProperties()
     {
         OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(MissingInstallDetailText));
         OnPropertyChanged(nameof(PlatformSource));
         OnPropertyChanged(nameof(PlatformShortLabel));
         OnPropertyChanged(nameof(PlatformFullLabel));
@@ -593,6 +685,8 @@ public sealed partial class GameListItemViewModel : ObservableObject
         OnPropertyChanged(nameof(AntiCheatBadgeText));
         OnPropertyChanged(nameof(AntiCheatBadgeHexColor));
         OnPropertyChanged(nameof(HasVerifiedOfflineBypassBadge));
+        OnPropertyChanged(nameof(HasAntiCheatBadge));
+        OnPropertyChanged(nameof(AntiCheatTechnicalText));
         OnPropertyChanged(nameof(VerifiedOfflineBypassBadgeText));
         OnPropertyChanged(nameof(IsOfficialSteamLaunchTarget));
         OnPropertyChanged(nameof(IsSteamLaunchBlockedByAntiCheat));
@@ -612,12 +706,16 @@ public sealed partial class GameListItemViewModel : ObservableObject
         OnPropertyChanged(nameof(HasEverPlayed));
         OnPropertyChanged(nameof(SidebarRightTag));
         OnPropertyChanged(nameof(EffectiveChannelStatusText));
+        OnPropertyChanged(nameof(ChannelPlayerStatusText));
+        OnPropertyChanged(nameof(HasChannelPlayerStatus));
         OnPropertyChanged(nameof(ChannelDotState));
         OnPropertyChanged(nameof(IsChannelReady));
         OnPropertyChanged(nameof(IsChannelPendingPatch));
         OnPropertyChanged(nameof(IsChannelNone));
         OnPropertyChanged(nameof(ChannelDotHexColor));
         OnPropertyChanged(nameof(PlaytimeSummaryText));
+        OnPropertyChanged(nameof(PlaytimeBreakdownText));
         OnPropertyChanged(nameof(LastPlayedSummaryText));
+        OnPropertyChanged(nameof(PlaytimeLineText));
     }
 }

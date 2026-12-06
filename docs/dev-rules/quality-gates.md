@@ -67,20 +67,43 @@
 | **自动打开外部应用** | 开发与测试命令严禁调用 `explorer.exe`、`Start-Process <url>` 或 `gh ... --web` 自动打开浏览器或资源管理器 |
 | **CPU 满载拖慢前台** | `scripts/quick_gate.py` 默认以 `BELOW_NORMAL_PRIORITY_CLASS` 低优先级运行，子进程测试使用无窗口短命进程验证 Job Object IOCP 回调并即时清理，严禁遗留后台残留进程 |
 
+<a id="timing-tests"></a>
+### 时序敏感测试
+
+测试在全量并行运行与 CI 机器繁忙时必须同样稳定。本节由 [LESSONS](../../LESSONS.md) 中出现 3 次的教训提升而来（[#31](https://github.com/chialecode/spawn/issues/31)、[#90](https://github.com/chialecode/spawn/issues/90)）：
+
+- 等后台任务完成用显式就绪信号（返回的 `Task`、事件、`TaskCompletionSource`），不靠固定 `Task.Delay`；`WaitAsync` 的时限只防挂死，按 CI 最慢情况给足（数十秒），不当性能断言用。
+- 同一结果有两条产生路径（例如手动扫描与文件监视器）时，不让它们在测试里赛跑：把不被测那条路径的防抖或轮询间隔调到远超测试时长，或只断言两条路径都成立的结果。
+- 真正的性能断言单独运行，阈值放宽到能区分回归即可。
+
 ---
 
-## 5. 每周发布工作流结构与供应链门禁（`ReleaseWorkflowGateTests`，`M3` 已启用）
+## 5. 每周构建校验工作流结构与供应链门禁（`ReleaseWorkflowGateTests`，`M3` 已启用）
 
 <a id="release-workflow-gate"></a>
 
-`tests/Spawn.Architecture.GateTests/ReleaseWorkflowGateTests.cs` 属于 `Spawn.Architecture.GateTests` 的常驻自动化门禁（随 `python -B scripts/quick_gate.py` 与 `dotnet test tests/Spawn.Architecture.GateTests -c Release --filter ReleaseWorkflow` 执行，对应 `M3-A-21` 与 [ADR-0007](../decisions/0007-weekly-release-and-signed-in-app-update.md) §3.2），仅使用 `.NET 10` BCL 解析 [`.github/workflows/release.yml`](../../.github/workflows/release.yml)（**零新增 NuGet 依赖**），强制校验以下不可退化红线：
+`tests/Spawn.Architecture.GateTests/ReleaseWorkflowGateTests.cs` 属于 `Spawn.Architecture.GateTests` 的常驻自动化门禁（随 `python -B scripts/quick_gate.py` 与 `dotnet test tests/Spawn.Architecture.GateTests -c Release --filter ReleaseWorkflow` 执行，对应 `M3-A-21`、[ADR-0007](../decisions/0007-weekly-release-and-signed-in-app-update.md) §3.2 与 [D-36](../decisions/confirmed-decisions.md#d-36)），仅使用 `.NET 10` BCL 解析 [`.github/workflows/release.yml`](../../.github/workflows/release.yml)（**零新增 NuGet 依赖**），强制校验以下不可退化红线：
 
-1. **触发与并发红线**：断言 `on:` 仅包含 `schedule`（`cron: "0 0 * * 1"`）与 `workflow_dispatch`（布尔输入 `publish`，默认 `false`），严禁出现 `push` / `pull_request` / `pull_request_target`；顶层必须显式声明空权限 `permissions: {}`；`concurrency` 必须锁定 `group: release` 且 `cancel-in-progress: false`。
-2. **四任务链与最小权限边界**：断言任务集合严格为 `plan`（`ubuntu-24.04`）→ `check`（`windows-2025`，`needs: plan` 且受 `needs.plan.outputs.release == 'true'` 控制）→ `build`（`windows-2025`，`needs: [plan, check]` 且绑定 `environment: release`）→ `publish`（`ubuntu-24.04`，`needs: [plan, build]`）；全文件**仅有 `publish` 允许持有 `contents: write`**，且 `publish` 必须由 `vars.RELEASE_PUBLISH == '1'` 与 `(github.event_name == 'schedule' || inputs.publish == true)` 双重门控，其余任务一律 `contents: read`。
-3. **Actions 40 位 SHA 钉扎与凭据边界**：断言工作流全部第三方 `uses:` 均钉扎完整 40 位小写十六进制提交 SHA（`actions/checkout` 与 `actions/setup-dotnet` 与 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 完全同步，`actions/upload-artifact` 与 `actions/download-artifact` 使用经 7 天冷却期核验的提交 SHA）；所有 `actions/checkout` 均禁用 `persist-credentials: false`。
-4. **测试隔离、工具链钉扎与签名 Secret 边界**：
+1. **命名、触发与并发红线**：断言 `name: Release Build Check`；`on:` 仅包含 `schedule`（`cron: "0 0 * * 1"`）与无参数 `workflow_dispatch:`（断言无 `inputs` 且无 `publish` 输入，严禁出现 `push` / `pull_request` / `pull_request_target`）；顶层必须显式声明空权限 `permissions: {}`；`concurrency` 必须锁定 `group: release-build-check` 且 `cancel-in-progress: false`。
+2. **三任务链、无条件每周运行与全只读权限边界**：断言任务集合严格为 `plan`（`ubuntu-24.04`）→ `check`（`windows-2025`，`needs: plan`）→ `build`（`windows-2025`，`needs: [plan, check]` 且绑定 `environment: release`），三者均强制声明 `if: github.ref == 'refs/heads/main'` 且移除 `needs.plan.outputs.release == 'true'` 跳过条件（每周一无条件执行）；严禁存在 `publish` 任务，全部任务严格仅声明 `contents: read`，全文件零任何 `write` 权限。
+3. **Actions 40 位 SHA 钉扎与凭据边界**：断言工作流全部第三方 `uses:` 均钉扎完整 40 位小写十六进制提交 SHA 且在 [`.github/actions-policy.json`](../../.github/actions-policy.json) 白名单内（`actions/checkout` 与 `actions/setup-dotnet` 与 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 完全同步，`actions/upload-artifact` 使用经 7 天冷却期核验的提交 SHA）；所有 `actions/checkout` 均禁用 `persist-credentials: false`；断言工作流内绝不使用 `actions/download-artifact`。
+4. **测试隔离、工具链钉扎、签名 Secret 与 7 天产物留存边界**：
    - `check` 任务必须覆盖 `dotnet restore`、`dotnet build Spawn.sln -c Release`、带临时目录隔离 + 静音无头标志 + 离线网络绊线（`http://127.0.0.1:9`）的全量 `dotnet test`，以及 `scripts/test_release.py`、`scripts/test_package.py`、`scripts/check_docs.py` 与 `git diff --check`；
    - `build` 任务不得另装或指定安装器编译器（工作流里不出现 `SPAWN_MAKENSIS_PATH` 与 Inno Setup）；`scripts/package.py` 必须钉扎官方 `nsis-3.13.zip` 的地址与 64 位 SHA-256 并在使用前核对，`installer/spawn.nsi` 拒绝 3.13 以外的 NSIS；
-   - `UPDATE_SIGNING_KEY_PEM` 严禁出现在 `build` 之外，必须在 `try { ... } finally { ... Remove-Item ... -Force }` 中落盘至 `RUNNER_TEMP` 随机路径、严禁回显并执行 `scripts/release.py --build --version`，随后运行隔离 `spawn-test` 安装演练（`scripts/release.py --drill-install --version`）并上传带 `retention-days: 7` 与 `if-no-files-found: error` 的完整 8 件产物。
-5. **发布前离线复验与草稿转正顺序**：断言 `publish` 严格按顺序执行 `sha256sum -c SHA256SUMS` → `VERSION.txt`（`channel=release` 与匹配 `version=`）核验 → `openssl dgst -sha256 -verify release-keys/98ada0750903e1ab.pub.pem` 清单验签 → `gh release create ... --draft --notes-file` 上传全部 7 个可下载资产 → `gh release view ... --json assets` 逐项复核非空存在 → `gh release edit ... --draft=false --latest` 正式发布。
-6. **诚实 `not-run` 边界**：本地与 PR 门禁验证工作流结构与安全边界；真实 GitHub Actions `workflow_dispatch`（`publish=false`）dry-run 与首次正式版发布依赖 [#9](https://github.com/chialecode/spawn/issues/9)（`release` 环境、签名 Secret 与发布开关；Artifact Actions 白名单已于 2026-11-24 放行）完成（`M3-M-03`），完成前一律如实记录为 `not-run`。
+   - `UPDATE_SIGNING_KEY_PEM` 严禁出现在 `build` 之外，必须在 `try { ... } finally { ... Remove-Item ... -Force }` 中落盘至 `RUNNER_TEMP` 随机路径、严禁回显并执行 `scripts/release.py --build --version`，随后运行隔离 `spawn-test` 安装演练（`scripts/release.py --drill-install --version`）并保留 7 天 `actions/upload-artifact`（`retention-days: 7`、`if-no-files-found: error`、`overwrite: true` 与完整 8 件 `dist/spawn/` 产物）。
+5. **只读无自动发布红线**：断言工作流内绝不出现 `publish` 任务、`actions/download-artifact`、`gh release`、`RELEASE_PUBLISH`、`contents: write`、`write-all`、`needs.plan.outputs.release` 或 `inputs.publish`；构建产物校验与清单验签由 `scripts/release.py --build` 在构建阶段闭环完成。
+6. **诚实 `not-run` 边界**：本地与 PR 门禁验证工作流结构与安全边界；真实 GitHub Actions `workflow_dispatch` 与每周一定时运行依赖 [#9](https://github.com/chialecode/spawn/issues/9)（`release` 环境与签名 Secret；Artifact Actions 白名单已于 2026-11-24 放行）完成（`M3-M-03`），完成前一律如实记录为 `not-run`。
+
+---
+
+## 6. 界面字阶与文字对比度门禁（`TypeScaleAndReadabilityGateTests`）
+
+<a id="readability-gate"></a>
+
+`tests/Spawn.Architecture.GateTests/TypeScaleAndReadabilityGateTests.cs` 随快速门禁运行（[D-37](../decisions/confirmed-decisions.md#d-37)、[UI 设计规范 §1.3](../design-rules/DESIGN.md#typography)）：
+
+1. `src/Spawn.Host` 的 XAML 不得出现字面字号（`FontSize="13"` 或样式 `Setter` 字面值），只能引用 `FontSizeDisplay` / `Title` / `Section` / `Body` / `Caption` / `Meta` 六个资源；C# 不得写字面 `FontSize = 13`，只能用 `Helpers/TypeScale`。
+2. `Themes/Controls.xaml` 中六个字号资源与 `TypeScale` 常量一一相等，`Caption` 不小于 `13`。
+3. 浅色与深色主题的主文字、次要文字、弱提示文字在主面板、侧栏、图标栏与次级提示块底色上的对比度均 `≥ 4.5:1`，且次要文字强于弱提示文字。
+4. 「显示技术细节」开关默认关闭、持久化到 `ui.show_technical_details` 并同步到 `UiPreferences`。
+5. `PlayerLanguageGateTests`：`src/Spawn.Host` XAML 默认可见的 `Text` / `Content` / `ToolTip` / `Header` / `Title` 字面量不得含[术语表](../design-rules/ui-copy-and-glossary.md#glossary)「默认界面不再使用」列里的词与内部代号（`Tier`、`SHA-256`、`SPPK` 等），只能放在 `helpers:TechnicalDetail.Only` 元素内（悬停提示可用 `TechnicalDetail.ToolTipOnly`）；修改器首次来源确认文案同样不得含程序员用语。

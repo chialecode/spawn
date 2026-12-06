@@ -14,6 +14,11 @@ namespace Spawn.Architecture.GateTests;
 /// </summary>
 public sealed class LauncherHostTrayAndViewModelTests
 {
+    // Artwork decoding shares ImageLoaderHelper's process-wide 4-slot gate with every other test running in
+    // parallel; on a busy CI runner a load can queue for well over 10 s (#90). The wait only guards against a
+    // hung load, so it is generous rather than a performance bound.
+    private static readonly TimeSpan ArtworkLoadTimeout = TimeSpan.FromSeconds(60);
+
     [Fact]
     public void GameDataItemViewModel_DefaultSelection_OnlySelectsSafeExistingDefaultEntries()
     {
@@ -82,15 +87,15 @@ public sealed class LauncherHostTrayAndViewModelTests
             };
 
             var posterVm = new GameListItemViewModel(posterRecord);
-            await posterVm.PendingArtworkLoadTask.WaitAsync(TimeSpan.FromSeconds(10));
+            await posterVm.PendingArtworkLoadTask.WaitAsync(ArtworkLoadTimeout);
 
             Assert.NotNull(posterVm.CoverImage);
             Assert.NotNull(posterVm.SmallIcon);
             Assert.True(posterVm.HasPosterCover);
             Assert.False(posterVm.HasFallbackIcon);
             Assert.False(posterVm.HasEverPlayed);
-            Assert.Equal("尚未游玩", posterVm.PlaytimeSummaryText);
-            Assert.Equal("尚未游玩", posterVm.LastPlayedSummaryText);
+            Assert.Equal("还没玩过", posterVm.PlaytimeSummaryText);
+            Assert.Equal(string.Empty, posterVm.LastPlayedSummaryText);
             Assert.Equal(AchievementChannelDotState.Ready, posterVm.ChannelDotState);
             Assert.True(posterVm.IsChannelReady);
             Assert.False(posterVm.IsChannelPendingPatch);
@@ -108,7 +113,7 @@ public sealed class LauncherHostTrayAndViewModelTests
             };
 
             var iconOnlyVm = new GameListItemViewModel(iconOnlyRecord);
-            await iconOnlyVm.PendingArtworkLoadTask.WaitAsync(TimeSpan.FromSeconds(10));
+            await iconOnlyVm.PendingArtworkLoadTask.WaitAsync(ArtworkLoadTimeout);
 
             Assert.NotNull(iconOnlyVm.CoverImage);
             Assert.False(iconOnlyVm.HasPosterCover);
@@ -135,8 +140,8 @@ public sealed class LauncherHostTrayAndViewModelTests
                 StartedUtc = started,
             });
             Assert.True(posterVm.IsRunning);
-            Assert.Equal("等待游戏主进程", posterVm.LiveActivityStateText);
-            Assert.Equal("等待游戏主进程", posterVm.LastPlayedSummaryText);
+            Assert.Equal("等待游戏窗口", posterVm.LiveActivityStateText);
+            Assert.Equal("等待游戏窗口", posterVm.LastPlayedSummaryText);
 
             posterVm.UpdateSession(new ActiveGameSession
             {
@@ -150,20 +155,23 @@ public sealed class LauncherHostTrayAndViewModelTests
                 SessionBackgroundSec = 10,
                 SessionAfkSec = 5,
             });
-            Assert.Equal("有效游玩中", posterVm.LiveActivityStateText);
+            Assert.Equal("游玩中", posterVm.LiveActivityStateText);
             Assert.Equal(80, posterVm.CurrentSessionTotalSec);
             Assert.Equal("本次 00:01:20", posterVm.CurrentSessionDurationText);
-            Assert.Equal("有效游玩中 · 本次 00:01:20", posterVm.LiveSessionBadgeText);
-            Assert.Equal("有效游玩中 · 本次 00:01:20", posterVm.LastPlayedSummaryText);
-            Assert.Contains("有效游玩 00:01:05", posterVm.PlaytimeSummaryText, StringComparison.Ordinal);
+            Assert.Equal("游玩中 · 本次 00:01:20", posterVm.LiveSessionBadgeText);
+            Assert.Equal("游玩中 · 本次 00:01:20", posterVm.LastPlayedSummaryText);
+            Assert.Equal("已玩 1 分钟", posterVm.PlaytimeSummaryText);
+            Assert.Contains("游玩 00:01:05", posterVm.PlaytimeBreakdownText, StringComparison.Ordinal);
+            Assert.Contains("后台 00:00:10", posterVm.PlaytimeBreakdownText, StringComparison.Ordinal);
+            Assert.Contains("挂机 00:00:05", posterVm.PlaytimeBreakdownText, StringComparison.Ordinal);
 
             posterVm.UpdateSession(posterVm.ActiveSession! with { State = PlaySessionActivityState.Background });
-            Assert.Equal("后台切出", posterVm.LiveActivityStateText);
-            Assert.Contains("后台切出", posterVm.LastPlayedSummaryText, StringComparison.Ordinal);
+            Assert.Equal("在后台", posterVm.LiveActivityStateText);
+            Assert.Contains("在后台", posterVm.LastPlayedSummaryText, StringComparison.Ordinal);
 
             posterVm.UpdateSession(posterVm.ActiveSession! with { State = PlaySessionActivityState.Afk });
-            Assert.Equal("挂机静默", posterVm.LiveActivityStateText);
-            Assert.Contains("挂机静默", posterVm.LastPlayedSummaryText, StringComparison.Ordinal);
+            Assert.Equal("挂机中", posterVm.LiveActivityStateText);
+            Assert.Contains("挂机中", posterVm.LastPlayedSummaryText, StringComparison.Ordinal);
         }
         finally
         {
@@ -196,7 +204,7 @@ public sealed class LauncherHostTrayAndViewModelTests
             };
 
             var vm = new GameListItemViewModel(record);
-            await vm.PendingArtworkLoadTask.WaitAsync(TimeSpan.FromSeconds(10));
+            await vm.PendingArtworkLoadTask.WaitAsync(ArtworkLoadTimeout);
             var initialCover = vm.CoverImage;
             var initialSmall = vm.SmallIcon;
             Assert.NotNull(initialCover);
@@ -207,7 +215,7 @@ public sealed class LauncherHostTrayAndViewModelTests
             File.SetLastWriteTimeUtc(iconPath, DateTime.UtcNow.AddSeconds(5));
 
             vm.UpdateRecord(record);
-            await vm.PendingArtworkLoadTask.WaitAsync(TimeSpan.FromSeconds(10));
+            await vm.PendingArtworkLoadTask.WaitAsync(ArtworkLoadTimeout);
 
             Assert.NotNull(vm.CoverImage);
             Assert.NotNull(vm.SmallIcon);
@@ -222,7 +230,7 @@ public sealed class LauncherHostTrayAndViewModelTests
             // 2. Delete icon.png on disk -> UpdateRecord clears cached bitmaps instead of keeping stale ghost images.
             File.Delete(iconPath);
             vm.UpdateRecord(record);
-            await vm.PendingArtworkLoadTask.WaitAsync(TimeSpan.FromSeconds(10));
+            await vm.PendingArtworkLoadTask.WaitAsync(ArtworkLoadTimeout);
 
             Assert.Null(vm.CoverImage);
             Assert.Null(vm.SmallIcon);
@@ -289,7 +297,7 @@ public sealed class LauncherHostTrayAndViewModelTests
             // Trigger lazy async icon load and await deterministically.
             _ = row.IconImage;
             Assert.True(row.IsIconLoadStarted);
-            await row.EnsureIconLoadedAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            await row.EnsureIconLoadedAsync().WaitAsync(ArtworkLoadTimeout);
             Assert.NotNull(row.IconImage);
             Assert.Equal(0.92, row.IconOpacity, precision: 2);
 
@@ -363,7 +371,7 @@ public sealed class LauncherHostTrayAndViewModelTests
             Assert.Equal(AchievementChannelDotState.PendingGbeFork, normalRow.ChannelDotState);
             Assert.Equal("#F59E0B", normalRow.ChannelDotHexColor);
 
-            await normalRow.EnsureIconLoadedAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            await normalRow.EnsureIconLoadedAsync().WaitAsync(ArtworkLoadTimeout);
             Assert.NotNull(normalRow.IconImage);
             Assert.Equal(1.0, normalRow.IconOpacity, precision: 2);
         }
@@ -449,9 +457,9 @@ public sealed class LauncherHostTrayAndViewModelTests
             RecentGames = [new TrayRecentGameEntry("game-celeste", "Celeste")],
         });
 
-        Assert.Contains("反作弊冷却中 (12s)", releaseTray.CurrentTooltip, StringComparison.Ordinal);
+        Assert.Contains("网游刚退出，稍等 12 秒", releaseTray.CurrentTooltip, StringComparison.Ordinal);
         var cooldownMenu = releaseTray.BuildContextMenuItems();
-        Assert.Contains(cooldownMenu, m => m.IsDisabled && m.Text.Contains("反作弊冷却中", StringComparison.Ordinal));
+        Assert.Contains(cooldownMenu, m => m.IsDisabled && m.Text.Contains("网游刚退出", StringComparison.Ordinal));
         Assert.DoesNotContain(cooldownMenu, m => m.CommandId >= TrayIconService.CmdQuickLaunchBase);
     }
 
@@ -515,8 +523,8 @@ public sealed class LauncherHostTrayAndViewModelTests
                 SynchronizationContext.SetSynchronizationContext(previousContext);
             }
 
-            await gameVm.PendingArtworkLoadTask.WaitAsync(TimeSpan.FromSeconds(10));
-            await achVm.EnsureIconLoadedAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            await gameVm.PendingArtworkLoadTask.WaitAsync(ArtworkLoadTimeout);
+            await achVm.EnsureIconLoadedAsync().WaitAsync(ArtworkLoadTimeout);
 
             Assert.Equal(0, blockingContext.PostCount);
             Assert.NotNull(gameVm.CoverImage);

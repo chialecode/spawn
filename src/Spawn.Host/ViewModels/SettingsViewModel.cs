@@ -48,6 +48,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public const string SettingKeyStartWithWindowsTray = "ui.start_with_windows_tray";
     public const string SettingKeyFirstMinimizeToTrayNotified = "ui.tray_first_minimize_notified";
     public const string SettingKeyWindowPlacement = "ui.window_placement";
+    public const string SettingKeyShowTechnicalDetails = "ui.show_technical_details";
     public const string SteamApiKeyRegistrationUrl = "https://steamcommunity.com/dev/apikey";
 
     private const string WindowsRunRegistrySubKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -178,6 +179,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private bool _globalRevealSpoilers;
 
+    /// <summary>"显示技术细节"：默认关闭，面向普通单机玩家只说结果；打开后显示哈希、存储结构等技术信息（D-37）。</summary>
+    [ObservableProperty]
+    private bool _showTechnicalDetails;
+
     [ObservableProperty]
     private bool _overlayEnabled = true;
 
@@ -197,7 +202,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private bool _isSteamSoundDetected;
 
     [ObservableProperty]
-    private string _steamSoundStatusText = "正在探测本机 Steam 客户端音效…";
+    private string _steamSoundStatusText = "正在查找 Steam 自带的提示音…";
 
     [ObservableProperty]
     private string _selectedAudioOutputDeviceId = OverlayAudioOutputModes.SystemDefault;
@@ -439,15 +444,15 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         : "检测到有效 Steam 客户端后将自动列出本地账号";
 
     public string ScanDirectoriesSubtitleText => IsDevOrSourceBuild
-        ? "管理持久化多目录扫描源（含开发工作区自动发现目录），自动识别 GOG 离线版与本地单机游戏"
-        : "管理持久化多目录扫描源，自动识别 GOG 离线版、Steam 本地与免安装单机游戏";
+        ? "SPAWN 会在这些文件夹里找游戏（开发版还会自动加入开发工作区），能识别 GOG 离线版和本地单机游戏"
+        : "SPAWN 会在这些文件夹里找游戏，能识别 GOG 离线版、Steam 和免安装单机游戏";
 
     public bool ShowDevWorkspaceBridge => IsDevOrSourceBuild;
 
     public bool HasNonAsciiTrainerSandboxPath => !SpawnPaths.IsPureAsciiPath(EffectiveTrainerSandboxRoot);
 
     public string NonAsciiTrainerSandboxNoticeText =>
-        $"当前沙箱目录（{EffectiveTrainerSandboxRoot}）包含中文或非英文字符，部分旧版修改器可能无法正常加载；建议在下方改设为纯英文目录（如 D:\\SpawnSandbox\\Trainers）。";
+        $"修改器文件夹（{EffectiveTrainerSandboxRoot}）的路径里有中文或其他非英文字符，部分旧版修改器可能打不开；建议在下方改成英文路径（如 D:\\SpawnSandbox\\Trainers）。";
 
     public string CustomWavDisplayStatus =>
         !string.IsNullOrWhiteSpace(CustomOverlaySoundPath) && File.Exists(CustomOverlaySoundPath)
@@ -459,8 +464,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         SettingsCategory.AchievementAndSteamApi => "成就与 Steam API",
         SettingsCategory.OverlayAndSound => "弹窗外观与音效",
         SettingsCategory.SavesAndCloudSync => "存档与云同步",
-        SettingsCategory.TrainerAndSandbox => "修改器与安全沙箱",
-        SettingsCategory.AppearanceTheme => "外观主题",
+        SettingsCategory.TrainerAndSandbox => "修改器",
+        SettingsCategory.AppearanceTheme => "外观与显示",
         SettingsCategory.Updates => "更新",
         SettingsCategory.AboutAndVersion => "关于与版本",
         _ => "常规与游戏库",
@@ -483,7 +488,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public string TrainerSourceProvenanceTitle { get; } = TrainerSourceProvenance.SettingsProvenanceTitle;
     public string TrainerSourceProvenanceDescription { get; } = TrainerSourceProvenance.SettingsProvenanceDescription;
-    public string TrainerOverviewProvenanceSummary { get; } = TrainerSourceProvenance.OverviewProvenanceSummaryText;
+    public string TrainerSourceProvenanceTechnicalDetails { get; } = TrainerSourceProvenance.SettingsProvenanceTechnicalDetails;
     public string TrainerOverviewEmptyStateDescription { get; } = TrainerSourceProvenance.OverviewEmptyStateDescriptionText;
     public string TrainerExternalMainDomain { get; } = FlingUrlPolicy.MainHost;
     public string TrainerExternalArchiveDomain { get; } = FlingUrlPolicy.ArchiveHost;
@@ -503,7 +508,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         : UiFormatters.FormatDefenderStatusBadge(DefenderStatusReport.Status);
 
     public string DefenderStatusMessage => DefenderStatusReport?.Message
-        ?? "仅在您主动点击下方按钮时才会请求单次管理员确认，且只排除单一修改器沙箱目录（绝不排除游戏目录、系统目录或下载目录）。";
+        ?? "点下方按钮时才会请求一次管理员确认，只把修改器文件夹加入白名单（不会加入游戏、系统或下载文件夹）。";
 
     public bool IsDefenderExcluded => DefenderStatusReport?.IsExcluded == true;
     public bool IsDefenderNotExcluded => !IsDefenderExcluded;
@@ -710,6 +715,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             SelectedSteamTargetAccountId = await _db.GetSteamTargetAccountIdAsync(cancellationToken).ConfigureAwait(true);
             SteamSuppressDuplicateAchievementToast = await _db.GetSteamSuppressDuplicateAchievementToastAsync(cancellationToken).ConfigureAwait(true);
             RefreshSteamClientDiscovery(emitFeedback: false);
+
+            string? rawTechnicalDetails = await _db.GetSettingAsync(SettingKeyShowTechnicalDetails, cancellationToken).ConfigureAwait(true);
+            ShowTechnicalDetails = bool.TryParse(rawTechnicalDetails, out bool technicalDetails) && technicalDetails;
 
             string? rawSpoilers = await _db.GetSettingAsync(AppSettingKeys.AchievementRevealSpoilers, cancellationToken).ConfigureAwait(true);
             GlobalRevealSpoilers = bool.TryParse(rawSpoilers, out bool spoilers) && spoilers;
@@ -1016,6 +1024,17 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         EmitStatusFeedback("已保存成就语言偏好，刷新游戏成就元数据后生效", isError: false);
     }
 
+    partial void OnShowTechnicalDetailsChanged(bool value)
+    {
+        UiPreferences.Instance.ShowTechnicalDetails = value;
+        if (_suppressAutoSave)
+        {
+            return;
+        }
+
+        _ = _db.SetSettingAsync(SettingKeyShowTechnicalDetails, value ? "true" : "false");
+    }
+
     partial void OnGlobalRevealSpoilersChanged(bool value)
     {
         if (_suppressAutoSave)
@@ -1123,8 +1142,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             string msg = value switch
             {
                 UiThemePreferenceMode.System => $"已切换为跟随 Windows 系统（当前：{(resolved == SpawnUiThemeKind.Dark ? "深色" : "浅色")}）",
-                UiThemePreferenceMode.Dark => "已切换为极客深色主题",
-                _ => "已切换为清透浅色主题",
+                UiThemePreferenceMode.Dark => "已切换为深色主题",
+                _ => "已切换为浅色主题",
             };
             EmitStatusFeedback(msg, isError: false);
         }
@@ -1152,7 +1171,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             }
 
             _ = _db.SetSettingAsync(AppSettingKeys.UiTheme, value.ToString());
-            EmitStatusFeedback(value == SpawnUiThemeKind.Dark ? "已切换为极客深色主题" : "已切换为清透浅色主题", isError: false);
+            EmitStatusFeedback(value == SpawnUiThemeKind.Dark ? "已切换为深色主题" : "已切换为浅色主题", isError: false);
         }
     }
 
@@ -1394,7 +1413,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     {
         var dialog = new OpenFolderDialog
         {
-            Title = "选择纯 ASCII 自定义修改器沙箱根目录",
+            Title = "选择修改器文件夹（建议用英文路径）",
             Multiselect = false,
         };
 
@@ -1409,7 +1428,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     {
         if (_trainerRuntime?.ActiveSession is not null)
         {
-            EmitStatusFeedback("当前有修改器正在运行，请先停止修改器后再切换或迁移沙箱根目录。", isError: true);
+            EmitStatusFeedback("有修改器正在运行，请先停止再更换修改器文件夹。", isError: true);
             return;
         }
 
@@ -1425,7 +1444,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
         if (!DefenderExclusionAssistant.TryValidateCustomAsciiSandboxRoot(raw, _paths, gameDirs, out string normalized, out string? rejectReason))
         {
-            EmitStatusFeedback(rejectReason ?? "自定义沙箱目录校验未通过", isError: true);
+            EmitStatusFeedback(rejectReason ?? "这个文件夹不能用作修改器文件夹", isError: true);
             return;
         }
 
@@ -1447,7 +1466,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            EmitStatusFeedback($"迁移修改器沙箱目录失败：{ex.Message}", isError: true);
+            EmitStatusFeedback($"移动修改器文件夹失败：{ex.Message}", isError: true);
         }
     }
 
@@ -1456,7 +1475,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     {
         if (_trainerRuntime?.ActiveSession is not null)
         {
-            EmitStatusFeedback("当前有修改器正在运行，请先停止修改器后再恢复默认沙箱根目录。", isError: true);
+            EmitStatusFeedback("有修改器正在运行，请先停止再恢复默认文件夹。", isError: true);
             return;
         }
 
@@ -1479,11 +1498,11 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             TrainerCustomSandboxRootInput = string.Empty;
             DefenderStatusReport = null;
             PersistTrainerSettingsIfReady();
-            EmitStatusFeedback($"已恢复默认修改器沙箱根目录：{defaultRoot}", isError: false);
+            EmitStatusFeedback($"已恢复默认修改器文件夹：{defaultRoot}", isError: false);
         }
         catch (Exception ex)
         {
-            EmitStatusFeedback($"恢复默认修改器沙箱目录失败：{ex.Message}", isError: true);
+            EmitStatusFeedback($"恢复默认修改器文件夹失败：{ex.Message}", isError: true);
         }
     }
 
@@ -1538,7 +1557,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            EmitStatusFeedback($"配置 Defender 沙箱排除失败：{ex.Message}", isError: true);
+            EmitStatusFeedback($"加入 Defender 白名单失败：{ex.Message}", isError: true);
         }
         finally
         {
@@ -1552,11 +1571,11 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         try
         {
             Clipboard.SetText(EffectiveTrainerSandboxRoot);
-            EmitStatusFeedback($"已复制单一沙箱目录路径：{EffectiveTrainerSandboxRoot}", isError: false);
+            EmitStatusFeedback($"已复制修改器文件夹路径：{EffectiveTrainerSandboxRoot}", isError: false);
         }
         catch (Exception ex)
         {
-            EmitStatusFeedback($"复制沙箱路径失败：{ex.Message}", isError: true);
+            EmitStatusFeedback($"复制路径失败：{ex.Message}", isError: true);
         }
     }
 
@@ -1566,7 +1585,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         try
         {
             _openExternalUrl(DefenderExclusionAssistant.DefenderExclusionsSettingsUri);
-            EmitStatusFeedback("已尝试打开 Windows 安全中心排除项页面，请粘贴刚刚复制的单一沙箱路径", isError: false);
+            EmitStatusFeedback("已打开 Windows 安全中心的排除项页面，请粘贴刚复制的文件夹路径", isError: false);
         }
         catch
         {
@@ -2095,7 +2114,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     {
         var dialog = new OpenFolderDialog
         {
-            Title = "选择本地同步目录或网盘同步文件夹（仅存放 32MB SPPK 与 JSON，绝不含 spawn.db）",
+            Title = "选择同步文件夹（可以是网盘的同步文件夹）",
             Multiselect = false,
         };
 
@@ -2269,7 +2288,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     {
         if (_saveService is null)
         {
-            EmitStatusFeedback("存档时间机器服务尚未挂载", isError: true);
+            EmitStatusFeedback("存档功能还没准备好，请稍后再试", isError: true);
             return;
         }
 
@@ -2279,13 +2298,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             await RefreshSaveAndCloudSettingsAsync().ConfigureAwait(true);
             EmitStatusFeedback(
                 report.DeletedChunkCount > 0
-                    ? $"已清理 {report.DeletedChunkCount} 个未引用去重块，回收空间 {UiFormatters.FormatByteSize(report.ReclaimedBytes)}"
-                    : "本地存档块库已处于最紧凑状态，暂无可回收空间",
+                    ? $"已释放 {UiFormatters.FormatByteSize(report.ReclaimedBytes)} 磁盘空间"
+                    : "没有可以释放的空间",
                 isError: false);
         }
         catch (Exception ex)
         {
-            EmitStatusFeedback($"清理存档块库失败：{ex.Message}", isError: true);
+            EmitStatusFeedback($"释放空间失败：{ex.Message}", isError: true);
         }
     }
 
@@ -2576,10 +2595,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         AntiCheatGuardPhase = snap.Phase;
         AntiCheatStatusSummary = snap.Phase switch
         {
-            AntiCheatGuardPhase.ProtectedRunning => "受保护网游运行中 · 高敏组件已自动锁定",
-            AntiCheatGuardPhase.ResidualGuardWatch => "等待反作弊守护进程完全退出…",
-            AntiCheatGuardPhase.CooldownLocked => string.Create(CultureInfo.InvariantCulture, $"反作弊 15 秒安全冷却中（剩余 {snap.RemainingCooldownSeconds:0.0} 秒）"),
-            _ => "安全就绪 · 主进程与高敏组件物理隔离",
+            AntiCheatGuardPhase.ProtectedRunning => "网游运行中，修改器等功能已停用",
+            AntiCheatGuardPhase.ResidualGuardWatch => "等待网游完全退出…",
+            AntiCheatGuardPhase.CooldownLocked => string.Create(CultureInfo.InvariantCulture, $"网游刚退出，{Math.Max(1, Math.Ceiling(snap.RemainingCooldownSeconds)):0} 秒后恢复"),
+            _ => "没有网游在运行，一切正常",
         };
     }
 

@@ -209,7 +209,7 @@ public sealed class GameLaunchService : IGameLaunchService, IDisposable, IAsyncD
 
         if (!Directory.Exists(game.InstallDir))
         {
-            return GameLaunchResult.Failure("INSTALL_DIR_MISSING", $"游戏安装目录不存在：{game.InstallDir}");
+            return GameLaunchResult.Failure("INSTALL_DIR_MISSING", $"找不到游戏文件夹（可能被挪走或删掉了）：{game.InstallDir}");
         }
 
         string exeFullPath = game.ExecutableFullPath;

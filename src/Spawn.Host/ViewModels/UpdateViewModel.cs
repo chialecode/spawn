@@ -125,8 +125,8 @@ public sealed partial class UpdateViewModel : ObservableObject, IDisposable
     public string InstallPolicyDescriptionText => !IsUpdateSupported
         ? "开发版与源码运行不会执行应用内更新；本地提交后由 package.py --install-dev 自动重装。"
         : AutoInstallWhenIdle
-            ? "自动下载验签；仅当无受追踪游戏、无修改器会话、无存档快照/清理进行中且仅驻留托盘时自动安装，主窗口打开时仅提示。"
-            : "仅提醒模式：自动下载验签后通过提示条与托盘提醒，绝不自动重启。";
+            ? "自动下载并校验签名；只在没有游戏、修改器、备份或清理在进行，且窗口已收到托盘时自动安装，否则只提醒。"
+            : "只提醒：自动下载并校验签名后提醒你，不会自动重启。";
 
     public string LastCheckTimeText => !IsUpdateSupported
         ? "开发版不检查"

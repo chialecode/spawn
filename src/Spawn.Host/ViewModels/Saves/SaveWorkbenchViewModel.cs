@@ -82,6 +82,13 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
 
     public ObservableCollection<SaveBranchItemViewModel> Branches { get; } = [];
     public ObservableCollection<SaveBranchItemViewModel> BackgroundDeletableBranches { get; } = [];
+
+    /// <summary>
+    /// 只有一条路线时（大多数玩家），工作台隐藏路线选择、路线标签和「全部路线 / 当前路线」筛选（#84）。
+    /// </summary>
+    public bool HasMultipleBranches => Branches.Count > 1;
+
+    public string AllSnapshotsFilterLabel => HasMultipleBranches ? "全部路线" : "全部备份";
     public ObservableCollection<SaveSnapshotRowViewModel> GraphRows { get; } = [];
     public ObservableCollection<SaveFileEntryViewModel> SelectedNodeFiles { get; } = [];
     public ObservableCollection<SaveDiffEntryViewModel> SelectedNodeDiffItems { get; } = [];
@@ -155,7 +162,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
     private string _watcherStatusDetailText = string.Empty;
 
     [ObservableProperty]
-    private string _resolvedLocationsSummaryText = "正在探测存档路径…";
+    private string _resolvedLocationsSummaryText = "正在查找存档位置…";
 
     [ObservableProperty]
     private int _existingSaveLocationCount;
@@ -315,7 +322,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
 
     public string LegacyPreTrainerBannerText => string.Create(
         CultureInfo.InvariantCulture,
-        $"检测到 {UnimportedLegacyPreTrainerCount} 份旧版修改器启动前备份，可一键无损导入当前存档时间机器。");
+        $"发现 {UnimportedLegacyPreTrainerCount} 份以前开修改器时自动做的备份，可以导入到这里统一管理。");
 
     public SaveWorkbenchEmptyStateKind EmptyStateKind
     {
@@ -361,24 +368,35 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
     public string DeleteBranchConfirmTitle => PendingDeleteBranch is null
         ? string.Empty
         : PendingDeleteBranch.IsActive
-            ? $"确认删除当前路线「{PendingDeleteBranch.DisplayName}」？"
-            : $"确认后台删除路线「{PendingDeleteBranch.DisplayName}」？";
+            ? $"删除路线「{PendingDeleteBranch.DisplayName}」？"
+            : $"删除路线「{PendingDeleteBranch.DisplayName}」？";
 
     public string DeleteBranchConfirmDescription => PendingDeleteBranch is null
         ? string.Empty
         : PendingDeleteBranch.IsActive
-            ? $"将先自动为当前磁盘创建安全保护快照并切回主线，再移除「{PendingDeleteBranch.DisplayName}」及其 {PendingDeleteBranch.SnapshotCount} 个未固定快照。"
-            : $"仅从存档树后台移除「{PendingDeleteBranch.DisplayName}」及其 {PendingDeleteBranch.SnapshotCount} 个未固定快照，不会触碰当前游戏磁盘存档。";
+            ? $"会先备份当前存档并回到主路线，再删除「{PendingDeleteBranch.DisplayName}」和它的 {PendingDeleteBranch.SnapshotCount} 个未固定备份。"
+            : $"会删除「{PendingDeleteBranch.DisplayName}」和它的 {PendingDeleteBranch.SnapshotCount} 个未固定备份，不影响你现在的存档。";
 
     public string DeleteSnapshotConfirmText => SelectedNode is null
         ? string.Empty
-        : $"确认永久删除快照「{SelectedNode.DisplayTitle}」({SelectedNode.ShortId})？若为线性中间节点，系统会自动重连前后历史指针。";
+        : $"永久删除备份「{SelectedNode.DisplayTitle}」？前后的备份会自动接上。";
 
     public string TreeMetricsSummaryText => TotalSnapshotCount == 0
-        ? "暂无存档快照 · 点击「创建快照」建立第一个时间点"
+        ? "还没有备份 · 点「立即备份」先备份一次"
+        : TotalBranchCount > 1
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $"{TotalBranchCount} 条路线 · {TotalSnapshotCount} 个备份 · 占用 {UiFormatters.FormatByteSize(TotalDeduplicatedBytes)}")
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"{TotalSnapshotCount} 个备份 · 占用 {UiFormatters.FormatByteSize(TotalDeduplicatedBytes)}");
+
+    /// <summary>技术细节：原始大小、去重后占用与去重率（D-37）。</summary>
+    public string TreeMetricsTechnicalText => TotalSnapshotCount == 0
+        ? string.Empty
         : string.Create(
             CultureInfo.InvariantCulture,
-            $"{TotalBranchCount} 路线 · {TotalSnapshotCount} 快照 · 原始 {UiFormatters.FormatByteSize(TotalRawBytes)} · 去重实占 {UiFormatters.FormatByteSize(TotalDeduplicatedBytes)}（{UiFormatters.FormatDeduplicationPercent(DeduplicationRatio)}）");
+            $"原始 {UiFormatters.FormatByteSize(TotalRawBytes)} · 去重后实占 {UiFormatters.FormatByteSize(TotalDeduplicatedBytes)}（{UiFormatters.FormatDeduplicationPercent(DeduplicationRatio)}）");
 
     public string WatcherStatusBadgeText => IsSelectedGameRunning
         ? $"{UiFormatters.FormatSaveWatcherStatusLabel(WatcherStatus)} · 游戏运行中"
@@ -396,12 +414,12 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         {
             if (HasUnresolvedCloudConflict)
             {
-                return "⚠ 云端分叉冲突";
+                return "⚠ 两台电脑进度不同";
             }
 
             if (SelectedCloudEndpoint is null)
             {
-                return "☁ 云同步未配置";
+                return "☁ 未开启云同步";
             }
 
             return LastSyncedAtUtc.HasValue
@@ -411,17 +429,17 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
     }
 
     public string CloudSyncScopeText => SyncAllBranchesToCloud
-        ? "同步范围：当前路线 + 全部本地侧分支（推送后侧分支节点也将标记 ☁ 已同步）"
-        : "同步范围：仅当前激活路线（未推送的侧分支保持本地，不会误标已同步）";
+        ? "同步范围：全部路线"
+        : "同步范围：只同步当前路线";
 
-    public string SelectedNodePinActionText => SelectedNode?.IsPinned == true ? "取消固定 (★)" : "固定此快照 (★)";
+    public string SelectedNodePinActionText => SelectedNode?.IsPinned == true ? "取消固定" : "固定这个备份（★）";
     public string RollbackButtonToolTip => IsSelectedGameRunning
-        ? "游戏正在运行中，为防止坏档已禁止载入旧档与切换路线；请先关闭游戏"
-        : "载入前将自动为当前磁盘创建安全保护快照，再原子替换游戏存档";
+        ? "游戏正在运行，为防止坏档暂时不能恢复或切换路线，请先关闭游戏"
+        : "恢复前会先自动备份你现在的存档";
 
     public bool HasCloudSyncPlan => CloudSyncPlan is not null;
     public string CloudPlanSummaryText => CloudSyncPlan is null
-        ? "点击「检查同步状态」比对本机与云端进度（默认仅同步游戏存档，不覆盖本机画面配置）。"
+        ? "点「检查同步状态」看看这台电脑和云端的进度（只同步存档，不改这台电脑的画面设置）。"
         : $"{UiFormatters.FormatCloudSyncRelationLabel(CloudSyncPlan.Relation)} · {CloudSyncPlan.Message}";
 
     public string CloudPlanTransferMetricsText => CloudSyncPlan is null
@@ -430,14 +448,14 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         {
             CloudSyncRelation.FastForwardPush => string.Create(
                 CultureInfo.InvariantCulture,
-                $"待上传 {CloudSyncPlan.MissingRemoteChunkCount} 个增量块（约 {UiFormatters.FormatByteSize(CloudSyncPlan.EstimatedUploadBytes)}）· {CloudSyncPlan.SaveFileCount} 个存档文件{(CloudSyncPlan.UnsyncedBranchCount > 0 ? $" · 另有 {CloudSyncPlan.UnsyncedBranchCount} 条未同步侧分支" : string.Empty)}"),
+                $"待上传约 {UiFormatters.FormatByteSize(CloudSyncPlan.EstimatedUploadBytes)}（{CloudSyncPlan.SaveFileCount} 个存档文件）{(CloudSyncPlan.UnsyncedBranchCount > 0 ? $" · 另有 {CloudSyncPlan.UnsyncedBranchCount} 条路线还没上传" : string.Empty)}"),
             CloudSyncRelation.FastForwardPull => string.Create(
                 CultureInfo.InvariantCulture,
-                $"待下载 {CloudSyncPlan.MissingLocalChunkCount} 个缺失块（约 {UiFormatters.FormatByteSize(CloudSyncPlan.EstimatedDownloadBytes)}）· {CloudSyncPlan.SaveFileCount} 个存档文件"),
-            CloudSyncRelation.Diverged => "本机与云端进度出现离线分叉，请点击下方按钮打开双端对比决策（绝不静默覆盖）。",
+                $"待下载约 {UiFormatters.FormatByteSize(CloudSyncPlan.EstimatedDownloadBytes)}（{CloudSyncPlan.SaveFileCount} 个存档文件）"),
+            CloudSyncRelation.Diverged => "这台电脑和云端的进度不同，请在下方选择用哪一份（另一份会保留）。",
             CloudSyncRelation.UpToDate when CloudSyncPlan.UnsyncedBranchCount > 0 => string.Create(
                 CultureInfo.InvariantCulture,
-                $"当前路线已最新 · 另有 {CloudSyncPlan.UnsyncedBranchCount} 条本地侧分支尚未推送至云端"),
+                $"当前路线已是最新 · 另有 {CloudSyncPlan.UnsyncedBranchCount} 条路线还没上传"),
             _ => string.Empty,
         };
 
@@ -452,28 +470,28 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
                 or CloudSyncRelation.Diverged);
 
     public string LocalDivergenceCardTitle => CloudSyncPlan?.LocalHeadSnapshot is { } local
-        ? $"本机进度 · {ActiveBranchDisplayNameText} (#{local.ShortId})"
-        : "本机当前进度";
+        ? $"这台电脑 · {ActiveBranchDisplayNameText}"
+        : "这台电脑的进度";
 
     public string LocalDivergenceCardDetails => CloudSyncPlan?.LocalHeadSnapshot is { } local
         ? string.Create(
             CultureInfo.InvariantCulture,
             $"时间：{local.CreatedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}\n游玩：{UiFormatters.FormatDurationHms(local.PlaytimeActiveSeconds)} · {local.FileCount} 文件 · {UiFormatters.FormatByteSize(local.TotalRawBytes)}\n备注：{(string.IsNullOrWhiteSpace(local.Note) ? "（无备注）" : local.Note)}")
-        : "暂无本机快照详情";
+        : "这台电脑还没有备份";
 
     public string RemoteDivergenceCardTitle => CloudSyncPlan?.RemoteHead is { } remote
-        ? $"云端进度 · {SaveBranchItemViewModel.FormatBranchDisplayName(remote.BranchName)} ({remote.MachineName ?? remote.MachineId})"
-        : "云端同步进度";
+        ? $"云端 · {SaveBranchItemViewModel.FormatBranchDisplayName(remote.BranchName)}（来自 {remote.MachineName ?? remote.MachineId}）"
+        : "云端的进度";
 
     public string RemoteDivergenceCardDetails => CloudSyncPlan?.RemoteHead is { } remote
         ? string.Create(
             CultureInfo.InvariantCulture,
-            $"时间：{remote.UpdatedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}\n游玩：{UiFormatters.FormatDurationHms(remote.PlaytimeActiveSeconds)} · {remote.FileCount} 文件 · {UiFormatters.FormatByteSize(remote.TotalRawBytes)}\n快照：#{(remote.HeadSnapshotId.Length >= 8 ? remote.HeadSnapshotId[^8..].ToLowerInvariant() : remote.HeadSnapshotId.ToLowerInvariant())}")
-        : "暂无云端快照详情";
+            $"时间：{remote.UpdatedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}\n游玩：{UiFormatters.FormatDurationHms(remote.PlaytimeActiveSeconds)} · {remote.FileCount} 文件 · {UiFormatters.FormatByteSize(remote.TotalRawBytes)}")
+        : "云端还没有备份";
 
     public string CommonAncestorSummaryText => !string.IsNullOrWhiteSpace(CloudSyncPlan?.CommonAncestorSnapshotId)
-        ? $"共同分叉起点：#{(CloudSyncPlan!.CommonAncestorSnapshotId!.Length >= 8 ? CloudSyncPlan.CommonAncestorSnapshotId[^8..].ToLowerInvariant() : CloudSyncPlan.CommonAncestorSnapshotId.ToLowerInvariant())}"
-        : "共同起点：未在最近历史链中命中（双端独立推进）";
+        ? $"共同祖先快照：#{(CloudSyncPlan!.CommonAncestorSnapshotId!.Length >= 8 ? CloudSyncPlan.CommonAncestorSnapshotId[^8..].ToLowerInvariant() : CloudSyncPlan.CommonAncestorSnapshotId.ToLowerInvariant())}"
+        : "共同祖先：最近历史链中未命中（双端独立推进）";
 
     public SaveWorkbenchViewModel(
         IGameLaunchService launchService,
@@ -497,6 +515,12 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         _pickCustomFile = pickCustomFile ?? BrowseForCustomSaveFile;
 
         SyncColorOptionSelections();
+
+        Branches.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasMultipleBranches));
+            OnPropertyChanged(nameof(AllSnapshotsFilterLabel));
+        };
 
         if (_watcherService is not null)
         {
@@ -552,7 +576,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
             BackgroundDeletableBranches.Clear();
             GraphRows.Clear();
             SelectedNode = null;
-            ResolvedLocationsSummaryText = "存档时间机器服务正在初始化…";
+            ResolvedLocationsSummaryText = "存档功能正在准备…";
             NotifyAllDerivedStates();
             return;
         }
@@ -604,7 +628,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         }
         catch (Exception ex)
         {
-            StatusFeedbackRequested?.Invoke($"加载游戏存档树失败：{ex.Message}", true);
+            StatusFeedbackRequested?.Invoke($"读取备份失败：{ex.Message}", true);
         }
         finally
         {
@@ -888,7 +912,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         string key = CustomRegistryKeyInput.Trim();
         if (string.IsNullOrWhiteSpace(key))
         {
-            StatusFeedbackRequested?.Invoke(@"请输入 HKCU 注册表路径（如 HKCU\Software\Vendor\Game）", true);
+            StatusFeedbackRequested?.Invoke(@"请输入注册表路径（例如 HKCU\Software\开发商\游戏名）", true);
             return;
         }
 
@@ -914,12 +938,12 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
             if (removed)
             {
                 await RefreshResolvedLocationsSummaryAsync(_currentGame.GameId, refreshOnline: false).ConfigureAwait(true);
-                StatusFeedbackRequested?.Invoke($"已移除自定义存档路径：{item.ResolvedFullPath}", false);
+                StatusFeedbackRequested?.Invoke($"已移除存档位置：{item.ResolvedFullPath}", false);
             }
         }
         catch (Exception ex)
         {
-            StatusFeedbackRequested?.Invoke($"移除自定义路径失败：{ex.Message}", true);
+            StatusFeedbackRequested?.Invoke($"移除存档位置失败：{ex.Message}", true);
         }
     }
 
@@ -928,7 +952,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
     {
         if (item is null || item.IsRegistryCategory || !item.Exists)
         {
-            StatusFeedbackRequested?.Invoke("该路径尚未在磁盘生成，无法打开目录", true);
+            StatusFeedbackRequested?.Invoke("这个位置还没有文件，暂时打不开", true);
             return;
         }
 
@@ -937,7 +961,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
             : item.ResolvedFullPath;
         if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
         {
-            StatusFeedbackRequested?.Invoke("目标目录不存在", true);
+            StatusFeedbackRequested?.Invoke("文件夹不存在", true);
             return;
         }
 
@@ -947,7 +971,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         }
         catch (Exception ex)
         {
-            StatusFeedbackRequested?.Invoke($"打开目录失败：{ex.Message}", true);
+            StatusFeedbackRequested?.Invoke($"打开文件夹失败：{ex.Message}", true);
         }
     }
 
@@ -986,7 +1010,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         string trimmed = CloudGameKeyInput.Trim();
         if (trimmed.Contains("..", StringComparison.Ordinal) || trimmed.Contains('/') || trimmed.Contains('\\'))
         {
-            StatusFeedbackRequested?.Invoke("云端槽位标识不能包含路径分隔符（/、\\）或 ..", true);
+            StatusFeedbackRequested?.Invoke("云端存档名不能包含 /、\\ 或 ..", true);
             return;
         }
 
@@ -1005,11 +1029,11 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
             EffectiveCloudGameKey = _rawGraph?.EffectiveCloudGameKey ?? explicitOverride ?? string.Empty;
             CloudGameKeyInput = _gameState.CloudGameKey ?? EffectiveCloudGameKey;
             NotifyAllDerivedStates();
-            StatusFeedbackRequested?.Invoke($"已更新双机云同步绑定键：{EffectiveCloudGameKey}", false);
+            StatusFeedbackRequested?.Invoke($"已更新云端存档名：{EffectiveCloudGameKey}", false);
         }
         catch (Exception ex)
         {
-            StatusFeedbackRequested?.Invoke($"更新云同步绑定键失败：{ex.Message}", true);
+            StatusFeedbackRequested?.Invoke($"更新云端存档名失败：{ex.Message}", true);
         }
     }
 
@@ -1033,7 +1057,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         }
 
         IsBusy = true;
-        BusyMessage = "正在创建增量存档快照…";
+        BusyMessage = "正在备份…";
         NotifyAllDerivedStates();
 
         try
@@ -1060,13 +1084,13 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
             await ReloadCurrentGameAndNotifyParentAsync(_currentGame.GameId, result.Snapshot?.SnapshotId).ConfigureAwait(true);
             StatusFeedbackRequested?.Invoke(
                 result.DeduplicatedBytesSaved > 0
-                    ? $"{result.Message}（去重节省 {UiFormatters.FormatByteSize(result.DeduplicatedBytesSaved)}）"
+                    ? $"{result.Message}（重复内容已合并，省下 {UiFormatters.FormatByteSize(result.DeduplicatedBytesSaved)}）"
                     : result.Message,
                 false);
         }
         catch (Exception ex)
         {
-            StatusFeedbackRequested?.Invoke($"创建存档快照失败：{ex.Message}", true);
+            StatusFeedbackRequested?.Invoke($"备份失败：{ex.Message}", true);
         }
         finally
         {
@@ -1093,7 +1117,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
     {
         string? headId = _rawGraph?.CurrentHeadSnapshotId ?? SelectedNode?.SnapshotId;
         string label = !string.IsNullOrWhiteSpace(headId)
-            ? $"当前存档 (#{(headId.Length >= 8 ? headId[^8..].ToLowerInvariant() : headId.ToLowerInvariant())})"
+            ? "当前存档"
             : "当前路线起点";
         OpenForkPopoverCore(headId, label);
     }
@@ -1133,13 +1157,13 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         string name = ForkBranchNameInput.Trim();
         if (string.IsNullOrWhiteSpace(name))
         {
-            StatusFeedbackRequested?.Invoke("请输入新分支名称（例如 boss-rush、bad-ending）", true);
+            StatusFeedbackRequested?.Invoke("请输入新路线名称（例如：Boss 重打、隐藏结局）", true);
             return;
         }
 
         bool switchNow = SwitchToForkedBranch && !IsSelectedGameRunning;
         IsBusy = true;
-        BusyMessage = $"正在创建分支「{name}」…";
+        BusyMessage = $"正在开新路线「{name}」…";
         NotifyAllDerivedStates();
 
         try
@@ -1167,7 +1191,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         }
         catch (Exception ex)
         {
-            StatusFeedbackRequested?.Invoke($"创建分支失败：{ex.Message}", true);
+            StatusFeedbackRequested?.Invoke($"开新路线失败：{ex.Message}", true);
         }
         finally
         {
@@ -1187,13 +1211,13 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
 
         if (IsSelectedGameRunning)
         {
-            StatusFeedbackRequested?.Invoke("游戏运行中已禁止切换分支，请先退出游戏后再切换存档线", true);
+            StatusFeedbackRequested?.Invoke("游戏运行中不能切换路线，请先退出游戏", true);
             RestoreActiveBranchSelectionFromGraph();
             return;
         }
 
         IsBusy = true;
-        BusyMessage = $"正在切换至路线「{targetBranch.DisplayName}」并载入存档到游戏…";
+        BusyMessage = $"正在切换到路线「{targetBranch.DisplayName}」…";
         NotifyAllDerivedStates();
 
         try
@@ -1219,7 +1243,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         catch (Exception ex)
         {
             RestoreActiveBranchSelectionFromGraph();
-            StatusFeedbackRequested?.Invoke($"切换分支失败：{ex.Message}", true);
+            StatusFeedbackRequested?.Invoke($"切换路线失败：{ex.Message}", true);
         }
         finally
         {
@@ -1266,7 +1290,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         string newName = RenameBranchNameInput.Trim();
         if (string.IsNullOrWhiteSpace(newName))
         {
-            StatusFeedbackRequested?.Invoke("分支名称不能为空", true);
+            StatusFeedbackRequested?.Invoke("路线名称不能为空", true);
             return;
         }
 
@@ -1282,17 +1306,17 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
 
             if (updated is null)
             {
-                StatusFeedbackRequested?.Invoke("重命名分支失败，请检查名称是否重复", true);
+                StatusFeedbackRequested?.Invoke("改名失败，可能和已有路线重名", true);
                 return;
             }
 
             IsRenameBranchPanelOpen = false;
             await ReloadCurrentGameAndNotifyParentAsync(_currentGame.GameId, SelectedNode?.SnapshotId).ConfigureAwait(true);
-            StatusFeedbackRequested?.Invoke($"已更新分支为「{updated.Name}」", false);
+            StatusFeedbackRequested?.Invoke($"路线已改名为「{updated.Name}」", false);
         }
         catch (Exception ex)
         {
-            StatusFeedbackRequested?.Invoke($"重命名分支失败：{ex.Message}", true);
+            StatusFeedbackRequested?.Invoke($"改名失败：{ex.Message}", true);
         }
         finally
         {
@@ -1306,7 +1330,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
     {
         if (ActiveBranch is null || ActiveBranch.IsDefault)
         {
-            StatusFeedbackRequested?.Invoke("默认主线（main）不可删除", true);
+            StatusFeedbackRequested?.Invoke("主路线不能删除", true);
             return;
         }
 
@@ -1323,7 +1347,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
 
         if (branch.IsActive && IsSelectedGameRunning)
         {
-            StatusFeedbackRequested?.Invoke("游戏运行中不可删除当前激活路线；您可删除其他未激活分支，或先退出游戏后再试", true);
+            StatusFeedbackRequested?.Invoke("游戏运行中不能删除当前路线，可以先退出游戏再删", true);
             return;
         }
 
@@ -1377,7 +1401,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
 
         if (targetBranch.IsDefault)
         {
-            StatusFeedbackRequested?.Invoke("默认主线（main）不可删除", true);
+            StatusFeedbackRequested?.Invoke("主路线不能删除", true);
             return;
         }
 
@@ -1389,7 +1413,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         }
 
         IsBusy = true;
-        BusyMessage = $"正在后台删除路线「{targetBranch.DisplayName}」…";
+        BusyMessage = $"正在删除路线「{targetBranch.DisplayName}」…";
         NotifyAllDerivedStates();
         try
         {
@@ -1421,13 +1445,13 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
 
         if (ActiveBranch.IsDefault)
         {
-            StatusFeedbackRequested?.Invoke("默认主线（main）不可删除", true);
+            StatusFeedbackRequested?.Invoke("主路线不能删除", true);
             return;
         }
 
         if (IsSelectedGameRunning)
         {
-            StatusFeedbackRequested?.Invoke("游戏运行中已禁止切换并删除当前路线，请先退出游戏后再试", true);
+            StatusFeedbackRequested?.Invoke("游戏运行中不能删除当前路线，请先退出游戏", true);
             return;
         }
 
@@ -1447,12 +1471,12 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
                 b => !string.Equals(b.BranchId, branchToDelete.BranchId, StringComparison.OrdinalIgnoreCase));
         if (fallbackBranch is null)
         {
-            StatusFeedbackRequested?.Invoke("找不到可切回的目标路线，无法删除当前路线", true);
+            StatusFeedbackRequested?.Invoke("没有可以切回的路线，暂时不能删除当前路线", true);
             return;
         }
 
         IsBusy = true;
-        BusyMessage = $"正在创建切换安全快照并切回「{fallbackBranch.DisplayName}」…";
+        BusyMessage = $"正在备份当前存档并切回「{fallbackBranch.DisplayName}」…";
         NotifyAllDerivedStates();
         try
         {
@@ -1503,7 +1527,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
 
         if (_rawGraph.Nodes.Any(n => ownedSnapIds.Contains(n.Snapshot.SnapshotId) && n.Snapshot.IsPinned))
         {
-            return $"路线「{branch.DisplayName}」内存在已固定的重要快照（★），请先取消固定后再删除。";
+            return $"路线「{branch.DisplayName}」里有固定的备份（★），请先取消固定再删除。";
         }
 
         foreach (SaveBranchRecord other in _rawGraph.Branches)
@@ -1516,7 +1540,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
             if ((!string.IsNullOrWhiteSpace(other.BaseSnapshotId) && ownedSnapIds.Contains(other.BaseSnapshotId))
                 || (!string.IsNullOrWhiteSpace(other.HeadSnapshotId) && ownedSnapIds.Contains(other.HeadSnapshotId)))
             {
-                return $"路线「{branch.DisplayName}」的节点正被子路线「{other.Name}」引用，无法直接删除。";
+                return $"路线「{branch.DisplayName}」还有从它分出的路线「{other.Name}」，不能直接删除。";
             }
         }
 
@@ -1525,7 +1549,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
                 && ((!string.IsNullOrWhiteSpace(n.ParentSnapshotId) && ownedSnapIds.Contains(n.ParentSnapshotId))
                     || (!string.IsNullOrWhiteSpace(n.MergeParentSnapshotId) && ownedSnapIds.Contains(n.MergeParentSnapshotId)))))
         {
-            return $"路线「{branch.DisplayName}」的节点被其他子分支依赖，无法直接删除。";
+            return $"路线「{branch.DisplayName}」还有从它分出的路线，不能直接删除。";
         }
 
         return null;
@@ -1541,7 +1565,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
 
         if (IsSelectedGameRunning)
         {
-            StatusFeedbackRequested?.Invoke("游戏运行中已禁止载入旧档，请先退出游戏后再操作", true);
+            StatusFeedbackRequested?.Invoke("游戏运行中不能恢复备份，请先退出游戏", true);
             return;
         }
 
@@ -1581,7 +1605,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
 
         if (IsSelectedGameRunning)
         {
-            StatusFeedbackRequested?.Invoke("游戏正在运行中，已拒绝载入旧档", true);
+            StatusFeedbackRequested?.Invoke("游戏正在运行，没有恢复备份", true);
             return;
         }
 
@@ -1591,14 +1615,14 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
             forkBranchName = RollbackForkNewBranchName.Trim();
             if (string.IsNullOrWhiteSpace(forkBranchName))
             {
-                StatusFeedbackRequested?.Invoke("请输入要开启的新路线名称，或取消勾选「回滚并直接开启新路线」", true);
+                StatusFeedbackRequested?.Invoke("请输入新路线名称，或取消勾选「恢复后另开一条新路线」", true);
                 return;
             }
         }
 
         string targetId = SelectedNode.SnapshotId;
         IsBusy = true;
-        BusyMessage = "正在自动创建回滚安全点并载入存档到游戏…";
+        BusyMessage = "正在先备份当前存档，再恢复…";
         NotifyAllDerivedStates();
 
         try
@@ -1635,7 +1659,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         }
         catch (Exception ex)
         {
-            StatusFeedbackRequested?.Invoke($"回滚快照失败：{ex.Message}", true);
+            StatusFeedbackRequested?.Invoke($"恢复失败：{ex.Message}", true);
         }
         finally
         {
@@ -1664,7 +1688,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
             }
 
             await ReloadCurrentGameAndNotifyParentAsync(_currentGame.GameId, SelectedNode.SnapshotId).ConfigureAwait(true);
-            StatusFeedbackRequested?.Invoke(nextPin ? "已固定此快照（★ 永不自动清理）" : "已取消固定此快照", false);
+            StatusFeedbackRequested?.Invoke(nextPin ? "已固定，这个备份不会被自动清理" : "已取消固定", false);
         }
         catch (Exception ex)
         {
@@ -1707,11 +1731,11 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
 
             IsEditingNote = false;
             await ReloadCurrentGameAndNotifyParentAsync(_currentGame.GameId, SelectedNode.SnapshotId).ConfigureAwait(true);
-            StatusFeedbackRequested?.Invoke("已更新快照备注", false);
+            StatusFeedbackRequested?.Invoke("备注已保存", false);
         }
         catch (Exception ex)
         {
-            StatusFeedbackRequested?.Invoke($"更新快照备注失败：{ex.Message}", true);
+            StatusFeedbackRequested?.Invoke($"保存备注失败：{ex.Message}", true);
         }
     }
 
@@ -1725,13 +1749,13 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
 
         if (SelectedNode.IsHead)
         {
-            StatusFeedbackRequested?.Invoke("当前正在使用的存档节点不可直接删除", true);
+            StatusFeedbackRequested?.Invoke("正在使用的备份不能删除", true);
             return;
         }
 
         if (SelectedNode.IsPinned)
         {
-            StatusFeedbackRequested?.Invoke("已固定（★）的快照受保护，请先取消固定后再删除", true);
+            StatusFeedbackRequested?.Invoke("固定的备份（★）不能删除，请先取消固定", true);
             return;
         }
 
@@ -1760,13 +1784,13 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
 
         if (SelectedNode.IsHead)
         {
-            StatusFeedbackRequested?.Invoke("当前正在使用的存档节点不可直接删除", true);
+            StatusFeedbackRequested?.Invoke("正在使用的备份不能删除", true);
             return;
         }
 
         if (SelectedNode.IsPinned)
         {
-            StatusFeedbackRequested?.Invoke("已固定（★）的快照受保护，请先取消固定后再删除", true);
+            StatusFeedbackRequested?.Invoke("固定的备份（★）不能删除，请先取消固定", true);
             return;
         }
 
@@ -1787,7 +1811,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         }
         catch (Exception ex)
         {
-            StatusFeedbackRequested?.Invoke($"删除快照失败：{ex.Message}", true);
+            StatusFeedbackRequested?.Invoke($"删除备份失败：{ex.Message}", true);
         }
         finally
         {
@@ -1811,7 +1835,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         }
 
         IsBusy = true;
-        BusyMessage = "正在解压并导出快照副本…";
+        BusyMessage = "正在导出备份…";
         NotifyAllDerivedStates();
         try
         {
@@ -1824,7 +1848,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         }
         catch (Exception ex)
         {
-            StatusFeedbackRequested?.Invoke($"导出快照失败：{ex.Message}", true);
+            StatusFeedbackRequested?.Invoke($"导出备份失败：{ex.Message}", true);
         }
         finally
         {
@@ -1846,7 +1870,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
         {
             IsPathsDrawerOpen = true;
-            StatusFeedbackRequested?.Invoke("尚未检测到已生成的存档目录（不会误打开游戏安装目录），可在「存档路径配置」中查看规则或添加自定义目录", true);
+            StatusFeedbackRequested?.Invoke("还没找到存档文件夹，可以在「存档位置」里添加", true);
             return;
         }
 
@@ -1908,7 +1932,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         }
 
         IsBusy = true;
-        BusyMessage = "正在导入旧版修改器启动前快照至分支存档树…";
+        BusyMessage = "正在导入开修改器前的自动备份…";
         NotifyAllDerivedStates();
         try
         {
@@ -1919,13 +1943,13 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
             await ReloadCurrentGameAndNotifyParentAsync(_currentGame.GameId, lastImportedId).ConfigureAwait(true);
             StatusFeedbackRequested?.Invoke(
                 report.ImportedCount > 0
-                    ? $"已无损导入 {report.ImportedCount} 份旧版修改器前快照（跳过已导入 {report.AlreadyImportedCount} 份）"
-                    : "未发现尚未导入的旧版修改器启动前快照",
+                    ? $"已导入 {report.ImportedCount} 份备份（{report.AlreadyImportedCount} 份之前已导入）"
+                    : "没有需要导入的备份",
                 false);
         }
         catch (Exception ex)
         {
-            StatusFeedbackRequested?.Invoke($"导入旧版快照失败：{ex.Message}", true);
+            StatusFeedbackRequested?.Invoke($"导入备份失败：{ex.Message}", true);
         }
         finally
         {
@@ -1945,7 +1969,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
 
         IsCloudDrawerOpen = true;
         IsCloudSyncBusy = true;
-        CloudSyncProgressText = "正在检查云端存档版本并比对分叉关系…";
+        CloudSyncProgressText = "正在检查云端进度…";
         CloudSyncProgressPercent = 20;
         NotifyAllDerivedStates();
 
@@ -1975,7 +1999,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         }
         catch (Exception ex)
         {
-            StatusFeedbackRequested?.Invoke($"检查云同步计划失败：{ex.Message}", true);
+            StatusFeedbackRequested?.Invoke($"检查云同步失败：{ex.Message}", true);
         }
         finally
         {
@@ -2026,7 +2050,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
 
         if (IsSelectedGameRunning)
         {
-            StatusFeedbackRequested?.Invoke("游戏运行中已禁止执行云同步写入，请先退出游戏", true);
+            StatusFeedbackRequested?.Invoke("游戏运行中不能同步，请先退出游戏", true);
             return;
         }
 
@@ -2036,8 +2060,8 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         IsCloudSyncBusy = true;
         CloudSyncProgressPercent = 5;
         CloudSyncProgressText = forcePushAllBranches
-            ? "正在同步当前路线并推送全部侧分支至云端…"
-            : "正在准备云端增量同步与版本校验…";
+            ? "正在同步全部路线…"
+            : "正在同步…";
         NotifyAllDerivedStates();
 
         try
@@ -2090,7 +2114,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         }
         catch (Exception ex)
         {
-            StatusFeedbackRequested?.Invoke($"执行云同步失败：{ex.Message}", true);
+            StatusFeedbackRequested?.Invoke($"同步失败：{ex.Message}", true);
         }
         finally
         {
@@ -2151,6 +2175,12 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
             _suppressBranchSelectionCommand = false;
         }
 
+        if (!HasMultipleBranches && TreeFilterMode == SaveTreeFilterMode.CurrentBranch)
+        {
+            // The 「当前路线」 chip is hidden with a single route (#84); don't leave an invisible filter selected.
+            TreeFilterMode = SaveTreeFilterMode.All;
+        }
+
         RebuildLayoutRows(preserveSelectionId ?? graph.CurrentHeadSnapshotId);
     }
 
@@ -2174,12 +2204,13 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         }
 
         string? activeBranchName = ActiveBranch?.Name ?? _rawGraph?.ActiveBranchName;
+        bool showBranchNames = HasMultipleBranches;
 
         GraphRows.Clear();
         SaveSnapshotRowViewModel? toSelect = null;
         foreach (SaveGraphRowLayout row in layout.Rows)
         {
-            var rowVm = new SaveSnapshotRowViewModel(row, activeBranchName, colorByBranchName);
+            var rowVm = new SaveSnapshotRowViewModel(row, activeBranchName, colorByBranchName, showBranchNames);
             GraphRows.Add(rowVm);
 
             if (!string.IsNullOrWhiteSpace(preferredSnapshotId)
@@ -2199,6 +2230,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         OnPropertyChanged(nameof(ShowEmptyNoPathsDetected));
         OnPropertyChanged(nameof(ShowEmptyFilterNoMatch));
         OnPropertyChanged(nameof(TreeMetricsSummaryText));
+        OnPropertyChanged(nameof(TreeMetricsTechnicalText));
     }
 
     private async Task LoadSelectedNodeInspectorAsync(SaveSnapshotRowViewModel? row)
@@ -2236,7 +2268,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         }
         catch (Exception ex)
         {
-            DiffSummaryText = $"读取快照清单失败：{ex.Message}";
+            DiffSummaryText = $"读取备份内容失败：{ex.Message}";
         }
         finally
         {
@@ -2280,7 +2312,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
                 IReadOnlyList<SaveSnapshotFileRecord> files = await _saveService.GetSnapshotFilesAsync(row.SnapshotId).ConfigureAwait(true);
                 diff = new SaveSnapshotDiffDto
                 {
-                    BaseLabel = "空初始状态",
+                    BaseLabel = "空存档",
                     TargetLabel = row.ShortId,
                     AddedCount = files.Count,
                     Items = files.Select(f => new SaveFileDiffItemDto
@@ -2311,7 +2343,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         }
         catch (Exception ex)
         {
-            DiffSummaryText = $"计算差异失败：{ex.Message}";
+            DiffSummaryText = $"对比失败：{ex.Message}";
         }
         finally
         {
@@ -2366,7 +2398,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         {
             ExistingSaveLocationCount = 0;
             TotalRuleLocationCount = 0;
-            ResolvedLocationsSummaryText = "已就绪 · 自动复用游戏数据路径";
+            ResolvedLocationsSummaryText = "已找到存档位置";
             NotifyAllDerivedStates();
             return;
         }
@@ -2393,35 +2425,32 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
             ExistingSaveLocationCount = existingSaveCount + layout.RegistryKeys.Count(static r => r.Exists && r.IsSafe);
             TotalRuleLocationCount = totalSaveRules + cfgCount + regCount;
 
-            string ruleSuffix = string.IsNullOrWhiteSpace(layout.MatchedRuleName)
-                ? string.Empty
-                : $" · 规则 {layout.MatchedRuleName}";
             string warnSuffix = layout.Warnings.Count > 0
-                ? $" · {layout.Warnings.Count} 条拦截提示"
+                ? $" · {layout.Warnings.Count} 处为安全起见跳过"
                 : string.Empty;
 
             if (TotalRuleLocationCount == 0)
             {
-                ResolvedLocationsSummaryText = $"未探测到存档路径{warnSuffix}（点击配置）";
+                ResolvedLocationsSummaryText = $"还没找到存档{warnSuffix}（点击添加）";
             }
             else if (existingSaveCount == 0 && layout.RegistryKeys.All(static r => !r.Exists))
             {
                 ResolvedLocationsSummaryText = string.Create(
                     CultureInfo.InvariantCulture,
-                    $"现存 0 / 规则 {totalSaveRules} 处存档（尚未生成）{ruleSuffix}{warnSuffix}");
+                    $"存档还没生成，先玩一会儿再来{warnSuffix}");
             }
             else
             {
                 ResolvedLocationsSummaryText = string.Create(
                     CultureInfo.InvariantCulture,
-                    $"现存 {existingSaveCount} / 规则 {totalSaveRules} 处存档 · {cfgCount} 配置 · {regCount} 注册表{ruleSuffix}{warnSuffix}");
+                    $"已找到 {existingSaveCount} 处存档{warnSuffix}");
             }
         }
         catch
         {
             ExistingSaveLocationCount = 0;
             TotalRuleLocationCount = 0;
-            ResolvedLocationsSummaryText = "未能探测到存档路径（点击打开路径配置）";
+            ResolvedLocationsSummaryText = "还没找到存档（点击添加）";
         }
         finally
         {
@@ -2612,6 +2641,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
         OnPropertyChanged(nameof(DeleteBranchConfirmDescription));
         OnPropertyChanged(nameof(DeleteSnapshotConfirmText));
         OnPropertyChanged(nameof(TreeMetricsSummaryText));
+        OnPropertyChanged(nameof(TreeMetricsTechnicalText));
         OnPropertyChanged(nameof(WatcherStatusBadgeText));
         OnPropertyChanged(nameof(IsWatcherActive));
         OnPropertyChanged(nameof(IsWatcherError));
@@ -2644,7 +2674,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
     {
         var dialog = new OpenFolderDialog
         {
-            Title = "选择存档快照导出目录",
+            Title = "选择导出位置",
             Multiselect = false,
         };
         return dialog.ShowDialog() == true ? dialog.FolderName : null;
@@ -2654,7 +2684,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
     {
         var dialog = new OpenFolderDialog
         {
-            Title = "选择自定义游戏存档目录",
+            Title = "选择存档文件夹",
             Multiselect = false,
         };
         return dialog.ShowDialog() == true ? dialog.FolderName : null;
@@ -2664,7 +2694,7 @@ public sealed partial class SaveWorkbenchViewModel : ObservableObject, IDisposab
     {
         var dialog = new OpenFileDialog
         {
-            Title = "选择自定义游戏存档文件",
+            Title = "选择存档文件",
             Multiselect = false,
             CheckFileExists = true,
             Filter = "存档文件 (*.*)|*.*",

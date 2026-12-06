@@ -381,7 +381,7 @@
       "id": "M3-A-21",
       "kind": "automated",
       "workItem": "M3-W11",
-      "title": "每周发布工作流结构门禁",
+      "title": "每周构建校验工作流结构门禁",
       "requirements": [
         "NFR-09",
         "NFR-07"
@@ -390,7 +390,7 @@
         "AC-25"
       ],
       "verification": "dotnet test tests/Spawn.Architecture.GateTests（解析 .github/workflows/release.yml）",
-      "expected": "只有 schedule 与 workflow_dispatch 触发；plan 任务与 publish 任务均以 github.ref == 'refs/heads/main' 守卫仅限 main 运行（publish 守卫后无顶层 ||）；顶层 permissions 为空；仅 publish 任务 contents: write 且受 vars.RELEASE_PUBLISH 控制；签名 Secret 仅在 build 任务的 release 环境中使用；全部 uses 为 40 位 SHA；NSIS 3.13 下载钉扎 SHA-256，并在写入签名密钥之前单独取得",
+      "expected": "name 为 Release Build Check，concurrency 为 release-build-check（cancel-in-progress: false）；只有 schedule（0 0 * * 1）与无参数 workflow_dispatch 触发；精确三任务链 plan → check → build 且三者均以 github.ref == 'refs/heads/main' 守卫、无 needs.plan.outputs.release 跳过门禁；顶层 permissions 为空，全部任务仅 contents: read（零 write 权限）；无 publish 任务、无 actions/download-artifact、无 gh release、无 RELEASE_PUBLISH；签名 Secret 仅在 build 任务的 release 环境中使用，build 保留 7 天 actions/upload-artifact（retention-days: 7、if-no-files-found: error、overwrite: true）；全部 uses 为 40 位 SHA；NSIS 3.13 下载钉扎 SHA-256，并在写入签名密钥之前单独取得",
       "status": "verified"
     },
     {
@@ -415,15 +415,15 @@
       "id": "M3-M-03",
       "kind": "manual",
       "workItem": "M3-W11",
-      "title": "合入 main 后手动 dry-run 一次每周发布，并在首个正式版发布后体验应用内更新",
+      "title": "合入 main 后手动运行一次每周构建校验工作流，并在用户手动发布正式版后体验应用内更新",
       "requirements": [
         "NFR-09"
       ],
       "acceptance": [
         "AC-25"
       ],
-      "verification": "workflow_dispatch（publish=false）；issue #9 完成后观察下一次定时发布与 issue #19（原 H-005）",
-      "expected": "dry-run 构建与演练全绿；首个 Release 资产齐全；已安装正式版在下一版本发布后 24 小时内自动更新并恢复原窗口状态（未具备条件前保持 not-run）",
+      "verification": "workflow_dispatch（无输入）；issue #9 完成 release 环境与签名 Secret 配置后观察每周一定时运行，并在用户手动发布正式版后按 issue #19（原 H-005）核验",
+      "expected": "构建、签名、spawn-test 安装演练与 7 天构建产物上传全绿且不创建 GitHub Release；用户手动发布正式版后，已安装正式版在下一版本发布后 24 小时内自动更新并恢复原窗口状态（未具备条件前保持 not-run）",
       "status": "pending"
     }
   ]

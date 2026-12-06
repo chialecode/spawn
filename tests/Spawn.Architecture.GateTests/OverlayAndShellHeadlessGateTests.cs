@@ -1260,9 +1260,9 @@ public sealed class OverlayAndShellHeadlessGateTests
         Assert.Contains("GameDetailSubTab.Trainers", mainWindowXaml, StringComparison.Ordinal);
         Assert.Contains("OpenGameTrainersSubTabCommand", mainWindowXaml, StringComparison.Ordinal);
         Assert.Contains("SettingsCategory.TrainerAndSandbox", mainWindowXaml, StringComparison.Ordinal);
-        Assert.Contains("修改器与安全沙箱", mainWindowXaml, StringComparison.Ordinal);
+        Assert.Contains("Text=\"修改器\"", mainWindowXaml, StringComparison.Ordinal);
         Assert.Contains("TrainerMoreToggle", mainWindowXaml, StringComparison.Ordinal);
-        Assert.Contains("在 VirusTotal 查看此哈希", mainWindowXaml, StringComparison.Ordinal);
+        Assert.Contains("在 VirusTotal 查看", mainWindowXaml, StringComparison.Ordinal);
         Assert.Contains("ItemsSource=\"{Binding Hotkeys}\"", mainWindowXaml, StringComparison.Ordinal);
         Assert.Contains("VirtualizationMode=\"Recycling\"", mainWindowXaml, StringComparison.Ordinal);
         Assert.Contains("GuardLockBannerText", mainWindowXaml, StringComparison.Ordinal);
@@ -1344,7 +1344,7 @@ public sealed class OverlayAndShellHeadlessGateTests
         var tier2Confirmed = new GameListItemViewModel(tier2Unconfirmed.Record with { VerifiedOfflineBypass = true });
         Assert.Equal("#DC2626", tier2Confirmed.AntiCheatBadgeHexColor);
         Assert.True(tier2Confirmed.HasVerifiedOfflineBypassBadge);
-        Assert.Equal("离线无 AC 就绪", tier2Confirmed.VerifiedOfflineBypassBadgeText);
+        Assert.Equal("离线模式 · 可用修改器", tier2Confirmed.VerifiedOfflineBypassBadgeText);
 
         var tier3 = new GameListItemViewModel(new GameRecord
         {
@@ -1357,6 +1357,33 @@ public sealed class OverlayAndShellHeadlessGateTests
         });
         Assert.Equal("#DC2626", tier3.AntiCheatBadgeHexColor);
         Assert.False(tier3.HasVerifiedOfflineBypassBadge);
+
+        // Player view (#83): single-player games carry no badge, every protected tier reads the same plain label,
+        // and the Tier number only lives in the technical tooltip.
+        Assert.False(tier0.HasAntiCheatBadge);
+        Assert.True(tier1.HasAntiCheatBadge);
+        Assert.True(tier2Unconfirmed.HasAntiCheatBadge);
+        Assert.False(tier2Confirmed.HasAntiCheatBadge);
+        Assert.True(tier3.HasAntiCheatBadge);
+        foreach (GameListItemViewModel protectedGame in new[] { tier1, tier2Unconfirmed, tier3 })
+        {
+            Assert.DoesNotContain("Tier", protectedGame.AntiCheatBadgeText, StringComparison.Ordinal);
+            Assert.Contains("Tier", protectedGame.AntiCheatTechnicalText, StringComparison.Ordinal);
+        }
+
+        // Tier 1/3 are always locked; Tier 2 may still be confirmed for offline single-player on the trainer page,
+        // so the library badge must not claim trainers are impossible.
+        Assert.Equal("网游 · 不能用修改器", tier1.AntiCheatBadgeText);
+        Assert.Equal("网游 · 不能用修改器", tier3.AntiCheatBadgeText);
+        Assert.Equal("有反作弊 · 修改器受限", tier2Unconfirmed.AntiCheatBadgeText);
+        Assert.Equal("同步冲突时保留的备份", UiFormatters.FormatSaveTriggerLabel(SaveSnapshotTriggerKind.CloudDivergenceBackup));
+
+        // Achievement channel: only the actionable "patch needed" state is shown to players.
+        Assert.False(tier0.HasChannelPlayerStatus);
+        var pendingPatch = new GameListItemViewModel(tier0.Record with { AchievementCaptureMode = AchievementCaptureMode.PendingGbeForkActivation });
+        Assert.Equal("需要安装离线成就补丁", pendingPatch.ChannelPlayerStatusText);
+        var ready = new GameListItemViewModel(tier0.Record with { AchievementCaptureMode = AchievementCaptureMode.SteamLocalCache });
+        Assert.False(ready.HasChannelPlayerStatus);
 
         // Both LightTheme.xaml and DarkTheme.xaml must declare exact Tier hex colors.
         string repoRoot = LocateRepositoryRoot();
@@ -1447,12 +1474,20 @@ public sealed class OverlayAndShellHeadlessGateTests
             Assert.Equal(TrainerRuntimeState.Unbound, vm.RuntimeState);
             Assert.Equal("匹配修改器", vm.PrimaryActionButtonText);
             Assert.True(vm.ShowUnboundSecondaryImportButton);
+            // #84: one primary button; secondary actions live in ⋯, and the search-term strip only shows before a trainer is bound.
+            Assert.True(vm.ShowMoreMenuButton);
+            Assert.True(vm.ShowSearchOverrideStrip);
 
             await vm.ImportLocalTrainerPathAsync(Path.Combine(tempDir, "fake_trainer.exe"));
             Assert.Equal(TrainerRuntimeState.Ready, vm.RuntimeState);
             Assert.True(vm.HasBoundTrainer);
             Assert.Equal("启动修改器", vm.PrimaryActionButtonText);
             Assert.True(vm.ShowReadyMoreMenuButton);
+            Assert.True(vm.ShowMoreMenuButton);
+            Assert.False(vm.ShowSearchOverrideStrip);
+            vm.OpenSearchOverrideCommand.Execute(null); // ⋯ 「换个词重新搜索…」 brings the strip back for a bound trainer
+            Assert.True(vm.ShowSearchOverrideStrip);
+            vm.IsSearchOverrideRequested = false;
             Assert.Single(vm.Hotkeys);
 
             // VirusTotal hash link opens ONLY on explicit click and contains exact SHA-256 URL (never uploads file)
@@ -1507,7 +1542,7 @@ public sealed class OverlayAndShellHeadlessGateTests
             await Task.Delay(25);
             vm.UpdateGuardSnapshot(guard.CurrentSnapshot);
             Assert.True(vm.IsGuardLocked);
-            Assert.Contains("余温冷却中", vm.GuardLockBannerText, StringComparison.Ordinal);
+            Assert.Contains("网游刚退出", vm.GuardLockBannerText, StringComparison.Ordinal);
             Assert.False(vm.IsPrimaryActionButtonEnabled);
             Assert.False(vm.CanTriggerHotkeys);
 
@@ -1552,6 +1587,7 @@ public sealed class OverlayAndShellHeadlessGateTests
             Assert.True(vm.IsProtectedOnlineGameBlocked);
             Assert.True(vm.ShowProtectedFenceCard);
             Assert.False(vm.ShowTrainerWorkspaceControls);
+            Assert.False(vm.ShowMoreMenuButton);
             Assert.False(vm.IsPrimaryActionButtonEnabled);
         }
         finally
@@ -1610,7 +1646,7 @@ public sealed class OverlayAndShellHeadlessGateTests
 
             // Switch to Category 6 & verify title
             vm.SelectedCategory = SettingsCategory.TrainerAndSandbox;
-            Assert.Equal("修改器与安全沙箱", vm.CurrentCategoryTitle);
+            Assert.Equal("修改器", vm.CurrentCategoryTitle);
 
             // Defender state transitions: TamperProtectionBlocked -> SmartAppControlNotice -> AddedAndVerified
             fakeDefender.NextInspectReport = new DefenderExclusionStatusReport
@@ -1876,7 +1912,7 @@ public sealed class OverlayAndShellHeadlessGateTests
             // Safety-locked game (Apex Legends) MUST be sorted to the bottom and clearly marked as safety-locked
             Assert.Equal("vm-online-t2", mainVm.TrainerSidebarGames[^1].GameId);
             Assert.True(mainVm.TrainerSidebarGames[^1].IsSafetyLocked);
-            Assert.Equal("安全锁定", mainVm.TrainerSidebarGames[^1].StatusPillText);
+            Assert.Equal("网游", mainVm.TrainerSidebarGames[^1].StatusPillText);
 
             // 2. Import trainer from Library -> Game Detail -> Trainers sub-tab -> IMMEDIATELY reflects in Trainers section!
             mainVm.ActiveSection = PrimaryNavSection.Library;
@@ -1895,7 +1931,7 @@ public sealed class OverlayAndShellHeadlessGateTests
             // Hollow Knight (bound trainer) is now prioritized at the top of Column 2 Trainers sidebar!
             Assert.Equal("game-hk", mainVm.TrainerSidebarGames[0].GameId);
             Assert.Equal(TrainerSidebarGameCategory.HasBoundTrainer, mainVm.TrainerSidebarGames[0].Category);
-            Assert.Equal("已绑定", mainVm.TrainerSidebarGames[0].StatusPillText);
+            Assert.Equal("已安装", mainVm.TrainerSidebarGames[0].StatusPillText);
 
             // 3. Launch trainer from Trainers Overview -> rail green dot lights up + sidebar pins as Running + Library workbench syncs!
             mainVm.ActiveSection = PrimaryNavSection.Trainers;
@@ -1917,7 +1953,7 @@ public sealed class OverlayAndShellHeadlessGateTests
             Assert.Single(openedUrls);
             Assert.Equal(UiFormatters.BuildVirusTotalFileUrl(mainVm.ManagedTrainers[0].FullSha256), openedUrls[0]);
             await mainVm.ManagedTrainers[0].VerifyIntegrityCommand.ExecuteAsync(null);
-            Assert.Contains("SHA-256", mainVm.StatusBannerMessage, StringComparison.Ordinal);
+            Assert.Contains("文件检查通过", mainVm.StatusBannerMessage, StringComparison.Ordinal);
 
             // 5. Stop running trainer from Overview banner -> rail dot turns off & workbench syncs back to Ready
             await mainVm.StopActiveRunningTrainerCommand.ExecuteAsync(null);
@@ -2691,7 +2727,7 @@ public sealed class OverlayAndShellHeadlessGateTests
             relVm.AutoInstallWhenIdle = false;
             Assert.NotNull(releaseSvc.LastSavedSettings);
             Assert.False(releaseSvc.LastSavedSettings!.AutoInstallWhenIdle);
-            Assert.Contains("仅提醒", relVm.InstallPolicyDescriptionText, StringComparison.Ordinal);
+            Assert.Contains("只提醒", relVm.InstallPolicyDescriptionText, StringComparison.Ordinal);
 
             // 4. Headless TrayIconService tracks ready version & notifications with zero Win32 popups.
             using var tray = new TrayIconService();

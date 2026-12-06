@@ -39,26 +39,45 @@ public sealed record TrainerCandidateProvenanceInfo
 /// </summary>
 public static class TrainerSourceProvenance
 {
+    /// <summary>
+    /// One-time confirmation shown before the user's first online search, download or local import (D-37).
+    /// After the user confirms, pages only keep short source labels; the full text stays in Settings.
+    /// </summary>
+    public const string FirstUseDisclosureTitle =
+        "使用修改器前请了解";
+
+    public const string FirstUseDisclosureMessage =
+        "SPAWN 本身不包含、不制作，也不分发任何修改器。\n\n"
+        + "· 在线搜索和下载会直接连接第三方网站 FLiNG Trainer（flingtrainer.com），只在你点击时进行。\n"
+        + "· 也可以导入你电脑上已有的修改器文件，会标记为「本地导入」。\n"
+        + "· 修改器和 SPAWN 分开运行，每次启动前都会检查文件有没有被改过。\n"
+        + "· 只用于单机游戏。SPAWN 能识别的网游会被自动拦截，但不一定认得出所有网游；不确定时，请不要在联网游戏里使用。\n\n"
+        + "确认后不再提示，之后可在「设置 → 修改器」里随时查看。";
+
+    public const string FirstUseDisclosureConfirmLabel =
+        "我知道了，继续";
+
     public const string OnlineDiscoveryDisclosureTitle =
-        "第三方外部网站检索结果 · 非 SPAWN 内置修改器";
+        "以下结果来自第三方网站 FLiNG Trainer，不是 SPAWN 提供的";
 
     public const string OnlineDiscoveryDisclosureBody =
-        "以下候选条目实时检索自第三方外部网站 FLiNG Trainer（flingtrainer.com / archive.flingtrainer.com），不由 SPAWN 开发、内置或镜像托管。仅当您主动点击下载时才会直连该外部站点拉取，落盘即钉扎本地 SHA-256，启动时在独立 TrainerWorker 沙箱中隔离运行。";
+        "这些结果刚从第三方网站 FLiNG Trainer（flingtrainer.com / archive.flingtrainer.com）搜到，SPAWN 不开发、不内置，也不转存。只有你点击下载时才会连接该网站；下载后会记下文件校验值，并在单独的进程里运行。";
 
     public const string UnboundProvenanceHintText =
-        "来源说明：SPAWN 自身不内置或编写任何修改器。在线匹配仅在您主动触发时直连第三方外部网站 FLiNG Trainer (flingtrainer.com) 获取；手动添加本机文件则标记为「本地导入 · 用户手动添加」。全部修改器均经 SHA-256 钉扎与独立 TrainerWorker 沙箱隔离托管。";
-
-    public const string OverviewProvenanceSummaryText =
-        "来源与安全边界：SPAWN 自身不内置任何修改器。在线匹配项来自第三方外部网站（FLiNG Trainer · flingtrainer.com / archive.flingtrainer.com，仅在用户主动触发时直连源站获取），本地导入项由用户从本机手动添加；所有修改器落盘即钉扎 SHA-256，每次启动前复核并在独立 TrainerWorker 沙箱进程中隔离运行。";
+        "SPAWN 不内置任何修改器。「匹配修改器」只在你点击时连接第三方网站 FLiNG Trainer（flingtrainer.com）；从电脑添加的文件标记为「本地导入 · 用户手动添加」。修改器都在单独的进程里运行。";
 
     public const string OverviewEmptyStateDescriptionText =
-        "在左侧选择任意单机游戏（Tier 0 或已核验离线单机），可按英文标准名从第三方外部网站 FLiNG Trainer (flingtrainer.com) 检索并主动下载修改器，或直接将本机 .exe / .zip / .rar / .7z 修改器拖入工作台导入至隔离沙箱（SPAWN 自身不内置任何修改器）。";
+        "在左侧选一个单机游戏，就能在线搜索修改器，或把电脑上的修改器文件（.exe / .zip / .rar / .7z）拖进来。";
 
     public const string SettingsProvenanceTitle =
-        "修改器来源声明与外部网站边界";
+        "修改器来源说明";
 
     public const string SettingsProvenanceDescription =
-        "SPAWN 自身不内置、不编写、也不在自有服务器镜像任何修改器程序。在线检索与下载仅在您手动点击触发时直连第三方外部网站 FLiNG Trainer（https://flingtrainer.com 及可选归档站 https://archive.flingtrainer.com），严守源站 robots.txt 且零后台爬虫；拖入或浏览添加的本机文件标记为「本地导入 · 用户手动添加」并保留系统 Zone.Identifier。所有修改器落盘即钉扎本地 SHA-256，每次启动前执行 TOCTOU 复核，并在独立 Spawn.TrainerWorker 沙箱进程（KILL_ON_JOB_CLOSE 作业对象 + 零注入静音）中隔离运行。";
+        "SPAWN 本身不包含、不制作，也不分发任何修改器。在线搜索和下载只在你点击时直接连接第三方网站 FLiNG Trainer（https://flingtrainer.com，可选归档站 https://archive.flingtrainer.com）；拖入或浏览添加的本机文件标记为「本地导入 · 用户手动添加」。修改器和 SPAWN 分开运行，每次启动前都会检查文件有没有被改过。";
+
+    /// <summary>Programmer-level details of the same boundary, shown only with "显示技术细节" on.</summary>
+    public const string SettingsProvenanceTechnicalDetails =
+        "遵守源站 robots.txt，无后台爬虫；本地导入保留系统 Zone.Identifier。文件落盘即钉扎本地 SHA-256，每次启动前做 TOCTOU 复核；在独立 Spawn.TrainerWorker 进程中运行（KILL_ON_JOB_CLOSE 作业对象，零注入、静音）。";
 
     public static bool IsExternalWebsiteProvider(TrainerProviderKind provider) =>
         provider is TrainerProviderKind.FlingMain or TrainerProviderKind.FlingArchive;

@@ -41,7 +41,7 @@
 | `LOOP-08` | XInput 手柄组合键的修改器热键代理（`D-28`） | [#29](https://github.com/chialecode/spawn/issues/29) |
 | `ACT-001`、`ACT-002`、`ACT-006`、`ACT-007`、`ACT-008` | `.NET 10 SDK`、`M1`～`M3` 推送与合并、Steam Web API Key 与本地测试样本 | 已完成（`M3` 经 [PR #7](https://github.com/chialecode/spawn/pull/7) 合入） |
 | `ACT-009` | `release` 环境签名 Secret、Artifact Actions 白名单与签名私钥备份 | [#9](https://github.com/chialecode/spawn/issues/9)、[#10](https://github.com/chialecode/spawn/issues/10) |
-| `ACT-010` | 正式版每周自动发布开关 | [#9](https://github.com/chialecode/spawn/issues/9) |
+| `ACT-010` | 正式版每周自动发布开关 | 已取消自动发布开关（见 [D-36](confirmed-decisions.md#d-36)、[#77](https://github.com/chialecode/spawn/issues/77)）；[#9](https://github.com/chialecode/spawn/issues/9) 仅保留 `release` 环境与签名 Secret 配置 |
 | `ACT-003` | 可选：IGDB 与 SteamGridDB 在线海报凭据 | [#13](https://github.com/chialecode/spawn/issues/13) |
 | `ACT-004` | 可选（`M4`）：存档云同步的 S3 或 WebDAV 凭据 | [#14](https://github.com/chialecode/spawn/issues/14) |
 | `ACT-005` | 可选（`M5`）：夜间战报推送通道凭据 | [#15](https://github.com/chialecode/spawn/issues/15) |

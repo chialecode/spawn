@@ -99,7 +99,7 @@ public sealed partial class AchievementRowViewModel : ObservableObject
         {
             string desc = Item.GetEffectiveDescription(GlobalRevealSpoilers || IsRowSpoilerRevealed);
             return string.IsNullOrWhiteSpace(desc)
-                ? (IsHidden ? "隐藏成就（官方未公开具体文字描述）" : "达成游戏内指定条件即可解锁")
+                ? (IsHidden ? "隐藏成就，游戏没有公开说明" : "满足游戏内条件后解锁")
                 : desc;
         }
     }

@@ -22,9 +22,6 @@ public sealed class ReleaseWorkflowGateTests
     private const string ExpectedUploadArtifactRef =
         "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9";
 
-    private const string ExpectedDownloadArtifactRef =
-        "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333";
-
     private const string ExpectedCacheActionRef =
         "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9";
 
@@ -32,17 +29,19 @@ public sealed class ReleaseWorkflowGateTests
         @"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?@[0-9a-f]{40}$",
         RegexOptions.Compiled);
 
-    private static readonly string[] ExpectedJobOrder = ["plan", "check", "build", "publish"];
+    private static readonly string[] ExpectedJobOrder = ["plan", "check", "build"];
     private static readonly string[] ExpectedCheckNeeds = ["plan"];
     private static readonly string[] ExpectedBuildNeeds = ["plan", "check"];
-    private static readonly string[] ExpectedPublishNeeds = ["plan", "build"];
 
     [Fact]
-    public void ReleaseWorkflow_TriggersPermissionsAndConcurrency_EnforceStrictScheduleAndDispatchOnly()
+    public void ReleaseWorkflow_TriggersPermissionsAndConcurrency_EnforceStrictScheduleAndBareDispatchOnly()
     {
         ParsedWorkflow workflow = LoadReleaseWorkflow();
 
-        // 1. Triggers: ONLY schedule ("0 0 * * 1") and workflow_dispatch (boolean input publish, default false).
+        // 0. Workflow name MUST be Release Build Check.
+        Assert.Equal("name: Release Build Check", workflow.GetTopLevelBlock("name").Trim());
+
+        // 1. Triggers: ONLY schedule ("0 0 * * 1") and bare workflow_dispatch (no inputs, no publish).
         Assert.Equal(
             new HashSet<string>(StringComparer.Ordinal) { "schedule", "workflow_dispatch" },
             workflow.TriggerKeys);
@@ -53,87 +52,79 @@ public sealed class ReleaseWorkflowGateTests
         string onBlock = workflow.GetTopLevelBlock("on");
         Assert.Matches(new Regex(@"-\s+cron:\s*[""']0 0 \* \* 1[""']", RegexOptions.Multiline), onBlock);
 
-        string publishInputBlock = ExtractNestedMappingBlock(onBlock, "publish", parentIndent: 4);
-        Assert.Matches(new Regex(@"^\s+type:\s*boolean\s*$", RegexOptions.Multiline), publishInputBlock);
-        Assert.Matches(new Regex(@"^\s+default:\s*false\s*$", RegexOptions.Multiline), publishInputBlock);
+        string workflowDispatchBlock = ExtractNestedMappingBlock(onBlock, "workflow_dispatch", parentIndent: 0);
+        Assert.Equal("workflow_dispatch:", workflowDispatchBlock.Trim());
+        Assert.DoesNotContain("inputs:", onBlock, StringComparison.Ordinal);
+        Assert.DoesNotContain("publish", onBlock, StringComparison.OrdinalIgnoreCase);
 
         // 2. Top-level permissions MUST be explicitly empty: `permissions: {}`.
         string permissionsBlock = workflow.GetTopLevelBlock("permissions").Trim();
         Assert.Equal("permissions: {}", permissionsBlock);
 
-        // 3. Top-level concurrency MUST serialize releases without canceling in-progress runs.
+        // 3. Top-level concurrency MUST serialize weekly build checks without canceling in-progress runs.
         string concurrencyBlock = workflow.GetTopLevelBlock("concurrency");
-        Assert.Matches(new Regex(@"^\s+group:\s*release\s*$", RegexOptions.Multiline), concurrencyBlock);
+        Assert.Matches(new Regex(@"^\s+group:\s*release-build-check\s*$", RegexOptions.Multiline), concurrencyBlock);
         Assert.Matches(new Regex(@"^\s+cancel-in-progress:\s*false\s*$", RegexOptions.Multiline), concurrencyBlock);
     }
 
     [Fact]
-    public void ReleaseWorkflow_FourJobGraphAndLeastPrivilegePermissions_RestrictWriteOnlyToPublish()
+    public void ReleaseWorkflow_ThreeJobGraphAndReadOnlyPermissions_RunUnconditionallyOnMain()
     {
         ParsedWorkflow workflow = LoadReleaseWorkflow();
+        string repoRoot = LocateRepositoryRoot();
+        string workflowText = File.ReadAllText(Path.Combine(repoRoot, ".github", "workflows", "release.yml"));
 
-        // Exact 4-job chain: plan -> check -> build -> publish.
+        // Exact 3-job chain: plan -> check -> build (no publish job).
         Assert.Equal(ExpectedJobOrder, workflow.Jobs.Keys.ToArray());
+        Assert.DoesNotContain("publish", workflow.Jobs.Keys);
 
         ParsedJob plan = workflow.Jobs["plan"];
         ParsedJob check = workflow.Jobs["check"];
         ParsedJob build = workflow.Jobs["build"];
-        ParsedJob publish = workflow.Jobs["publish"];
 
         // Runners
         Assert.Equal("ubuntu-24.04", plan.RunsOn);
         Assert.Equal("windows-2025", check.RunsOn);
         Assert.Equal("windows-2025", build.RunsOn);
-        Assert.Equal("ubuntu-24.04", publish.RunsOn);
 
         // Dependencies (needs)
         Assert.Empty(plan.Needs);
         Assert.Equal(ExpectedCheckNeeds, check.Needs);
         Assert.Equal(ExpectedBuildNeeds, build.Needs);
-        Assert.Equal(ExpectedPublishNeeds, publish.Needs);
 
-        // Conditions & environment boundaries
-        Assert.Contains("needs.plan.outputs.release == 'true'", check.IfCondition, StringComparison.Ordinal);
-        Assert.Equal("release", build.Environment);
+        // Environment boundaries
         Assert.Null(plan.Environment);
         Assert.Null(check.Environment);
-        Assert.Null(publish.Environment);
+        Assert.Equal("release", build.Environment);
 
-        // F-02: releases may only run from main. plan gates the whole chain (check/build/publish skip
-        // with it) and publish re-asserts the ref so a dispatch from any other branch can never publish.
+        // Every job must guard strictly on main and run unconditionally every Monday (no release==true skip gate).
         const string MainRefGuard = "github.ref == 'refs/heads/main'";
         Assert.NotNull(plan.IfCondition);
         Assert.Equal(MainRefGuard, plan.IfCondition!.Trim());
-        Assert.NotNull(publish.IfCondition);
-        Assert.StartsWith(MainRefGuard + " && ", publish.IfCondition!.Trim(), StringComparison.Ordinal);
-        Assert.False(
-            ContainsTopLevelOr(publish.IfCondition!),
-            "publish if-condition must not contain a top-level `||` that could bypass the main ref guard.");
-        Assert.Contains("vars.RELEASE_PUBLISH == '1'", publish.IfCondition, StringComparison.Ordinal);
-        Assert.DoesNotContain("SPAWN_RELEASE_PUBLISH", publish.IfCondition, StringComparison.Ordinal);
-        Assert.Contains("github.event_name == 'schedule'", publish.IfCondition, StringComparison.Ordinal);
-        Assert.Contains("inputs.publish == true", publish.IfCondition, StringComparison.Ordinal);
+        Assert.NotNull(check.IfCondition);
+        Assert.Equal(MainRefGuard, check.IfCondition!.Trim());
+        Assert.NotNull(build.IfCondition);
+        Assert.Equal(MainRefGuard, build.IfCondition!.Trim());
+        Assert.DoesNotContain("needs.plan.outputs.release", workflowText, StringComparison.Ordinal);
 
         // Plan outputs & command
-        Assert.Matches(new Regex(@"^\s+release:\s*\$\{\{\s*steps\.plan\.outputs\.release\s*\}\}\s*$", RegexOptions.Multiline), plan.RawBlock);
         Assert.Matches(new Regex(@"^\s+version:\s*\$\{\{\s*steps\.plan\.outputs\.version\s*\}\}\s*$", RegexOptions.Multiline), plan.RawBlock);
         Assert.Contains("python3 -B scripts/release.py --plan", plan.AllRunScripts, StringComparison.Ordinal);
 
-        // Least privilege: ONLY publish holds contents: write; every other job is read-only.
-        Assert.Equal(new Dictionary<string, string>(StringComparer.Ordinal) { ["contents"] = "read" }, plan.Permissions);
-        Assert.Equal(new Dictionary<string, string>(StringComparer.Ordinal) { ["contents"] = "read" }, check.Permissions);
-        Assert.Equal(new Dictionary<string, string>(StringComparer.Ordinal) { ["contents"] = "read" }, build.Permissions);
-        Assert.Equal(new Dictionary<string, string>(StringComparer.Ordinal) { ["contents"] = "write" }, publish.Permissions);
+        // Least privilege: ALL jobs strictly read-only (`contents: read`), ZERO write permissions anywhere.
+        var readOnlyContents = new Dictionary<string, string>(StringComparer.Ordinal) { ["contents"] = "read" };
+        Assert.Equal(readOnlyContents, plan.Permissions);
+        Assert.Equal(readOnlyContents, check.Permissions);
+        Assert.Equal(readOnlyContents, build.Permissions);
 
         foreach (ParsedJob job in workflow.Jobs.Values)
         {
+            Assert.NotEmpty(job.Permissions);
             foreach (var (scope, level) in job.Permissions)
             {
-                if (level.Contains("write", StringComparison.OrdinalIgnoreCase))
-                {
-                    Assert.Equal("publish", job.Name);
-                    Assert.Equal("contents", scope);
-                }
+                Assert.False(
+                    level.Contains("write", StringComparison.OrdinalIgnoreCase),
+                    $"Job '{job.Name}' must not request write permission on '{scope}' (found '{level}').");
             }
         }
 
@@ -197,9 +188,11 @@ public sealed class ReleaseWorkflowGateTests
             Assert.Matches(new Regex(@"^\s+global-json-file:\s*global\.json\s*$", RegexOptions.Multiline), dotnetStep.RawBlock);
         }
 
-        // Artifact transfer actions must use exact 7-day-cooldown verified commit SHAs.
+        // Artifact upload action must use exact 7-day-cooldown verified commit SHA; download-artifact is forbidden.
         Assert.Contains(workflow.Jobs["build"].Steps, s => string.Equals(s.Uses, ExpectedUploadArtifactRef, StringComparison.Ordinal));
-        Assert.Contains(workflow.Jobs["publish"].Steps, s => string.Equals(s.Uses, ExpectedDownloadArtifactRef, StringComparison.Ordinal));
+        Assert.DoesNotContain(
+            usesSteps,
+            s => s.Uses is not null && s.Uses.StartsWith("actions/download-artifact@", StringComparison.Ordinal));
 
         // Tracked .github/actions-policy.json must require SHA pinning and allowlist every third-party action used.
         string policyPath = Path.Combine(repoRoot, ".github", "actions-policy.json");
@@ -323,12 +316,13 @@ public sealed class ReleaseWorkflowGateTests
         // 4. Isolated spawn-test install drill.
         Assert.Contains("python -B scripts/release.py --drill-install --version", build.AllRunScripts, StringComparison.Ordinal);
 
-        // 5. Upload artifact step pins retention-days: 7, if-no-files-found: error, and all 8 dist/spawn files.
+        // 5. Upload artifact step pins retention-days: 7, if-no-files-found: error, overwrite: true, and all 8 dist/spawn files.
         ParsedStep uploadStep = Assert.Single(
             build.Steps,
             s => string.Equals(s.Uses, ExpectedUploadArtifactRef, StringComparison.Ordinal));
         Assert.Matches(new Regex(@"^\s+retention-days:\s*7\s*$", RegexOptions.Multiline), uploadStep.RawBlock);
         Assert.Matches(new Regex(@"^\s+if-no-files-found:\s*error\s*$", RegexOptions.Multiline), uploadStep.RawBlock);
+        Assert.Matches(new Regex(@"^\s+overwrite:\s*true\s*$", RegexOptions.Multiline), uploadStep.RawBlock);
 
         string[] expectedBundleFragments =
         [
@@ -348,62 +342,20 @@ public sealed class ReleaseWorkflowGateTests
     }
 
     [Fact]
-    public void ReleaseWorkflow_PublishJob_VerifiesChecksumsVersionAndSignatureBeforeDraftToLatestPromotion()
+    public void ReleaseWorkflow_ReadOnlyBuildCheck_ForbidsPublishJobDownloadArtifactAndReleaseCreation()
     {
         ParsedWorkflow workflow = LoadReleaseWorkflow();
-        ParsedJob publish = workflow.Jobs["publish"];
-        string scripts = publish.AllRunScripts;
+        string repoRoot = LocateRepositoryRoot();
+        string workflowText = File.ReadAllText(Path.Combine(repoRoot, ".github", "workflows", "release.yml"));
 
-        // 1. Pre-publish verification: SHA256SUMS, VERSION.txt (channel=release & version=), OpenSSL ECDSA verify.
-        int shaIndex = scripts.IndexOf("sha256sum -c SHA256SUMS", StringComparison.Ordinal);
-        int channelIndex = scripts.IndexOf("channel=release", StringComparison.Ordinal);
-        int versionIndex = scripts.IndexOf("version=${RELEASE_VERSION}", StringComparison.Ordinal);
-        int opensslIndex = scripts.IndexOf(
-            "openssl dgst -sha256 -verify release-keys/98ada0750903e1ab.pub.pem",
-            StringComparison.Ordinal);
-
-        Assert.True(shaIndex >= 0, "publish job must verify artifacts with `sha256sum -c SHA256SUMS`.");
-        Assert.True(channelIndex > shaIndex, "publish job must verify `channel=release` in VERSION.txt after checksum verification.");
-        Assert.True(versionIndex > shaIndex, "publish job must verify matching `version=` in VERSION.txt after checksum verification.");
-        Assert.True(opensslIndex > versionIndex, "publish job must verify signature with `openssl dgst -sha256 -verify release-keys/98ada0750903e1ab.pub.pem`.");
-        Assert.Contains("update-windows-x64.json.sig", scripts, StringComparison.Ordinal);
-        Assert.Contains("update-windows-x64.json", scripts, StringComparison.Ordinal);
-
-        // 2. Draft release -> asset verification -> promote to latest, strictly in order after verification.
-        int createIndex = scripts.IndexOf("gh release create", StringComparison.Ordinal);
-        int draftFlagIndex = scripts.IndexOf("--draft", createIndex >= 0 ? createIndex : 0, StringComparison.Ordinal);
-        int notesFlagIndex = scripts.IndexOf("--notes-file", createIndex >= 0 ? createIndex : 0, StringComparison.Ordinal);
-        int viewAssetsIndex = scripts.IndexOf("--json assets", createIndex >= 0 ? createIndex : 0, StringComparison.Ordinal);
-        int promoteIndex = scripts.IndexOf("gh release edit", viewAssetsIndex >= 0 ? viewAssetsIndex : 0, StringComparison.Ordinal);
-
-        Assert.True(
-            createIndex > shaIndex && createIndex > channelIndex && createIndex > versionIndex && createIndex > opensslIndex,
-            "All integrity, VERSION.txt, and signature checks must run before `gh release create`.");
-        Assert.True(draftFlagIndex > createIndex, "Release must be created with `--draft` first.");
-        Assert.True(notesFlagIndex > createIndex, "Release must attach release notes with `--notes-file`.");
-        Assert.True(viewAssetsIndex > createIndex, "Draft release must verify uploaded assets via `gh release view ... --json assets` before promotion.");
-        Assert.True(promoteIndex > viewAssetsIndex, "Release promotion (`gh release edit`) must run only after draft asset verification.");
-
-        string promoteSegment = scripts[promoteIndex..];
-        Assert.Contains("--draft=false", promoteSegment, StringComparison.Ordinal);
-        Assert.Contains("--latest", promoteSegment, StringComparison.Ordinal);
-
-        // 3. All 7 downloadable release assets must be uploaded and verified on the draft release.
-        string[] expectedReleaseAssets =
-        [
-            "spawn-setup-${RELEASE_VERSION}-x64.exe",
-            "spawn-symbols-${RELEASE_VERSION}-x64.zip",
-            "update-windows-x64.json",
-            "update-windows-x64.json.sig",
-            "VERSION.txt",
-            "THIRD-PARTY-NOTICES.txt",
-            "SHA256SUMS",
-        ];
-        string createAndVerifySegment = scripts[createIndex..promoteIndex];
-        foreach (string asset in expectedReleaseAssets)
-        {
-            Assert.Contains(asset, createAndVerifySegment, StringComparison.Ordinal);
-        }
+        Assert.DoesNotContain("publish", workflow.Jobs.Keys);
+        Assert.DoesNotContain("actions/download-artifact", workflowText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("gh release", workflowText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("RELEASE_PUBLISH", workflowText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("contents: write", workflowText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("write-all", workflowText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("needs.plan.outputs.release", workflowText, StringComparison.Ordinal);
+        Assert.DoesNotContain("inputs.publish", workflowText, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -1110,38 +1062,6 @@ public sealed class ReleaseWorkflowGateTests
             Assert.True(TopLevelBlocks.TryGetValue(key, out string? block), $"Missing top-level YAML key '{key}'.");
             return block!;
         }
-    }
-
-    /// <summary>
-    /// True when the GitHub Actions expression contains a <c>||</c> outside any parentheses
-    /// (which would bind looser than the leading <c>&amp;&amp;</c> guard and could bypass it).
-    /// </summary>
-    private static bool ContainsTopLevelOr(string expression)
-    {
-        int depth = 0;
-        bool inQuote = false;
-        for (int i = 0; i < expression.Length; i++)
-        {
-            char ch = expression[i];
-            if (ch == '\'')
-            {
-                inQuote = !inQuote;
-            }
-            else if (!inQuote && ch == '(')
-            {
-                depth++;
-            }
-            else if (!inQuote && ch == ')')
-            {
-                depth--;
-            }
-            else if (!inQuote && depth == 0 && ch == '|' && i + 1 < expression.Length && expression[i + 1] == '|')
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private sealed record ParsedJob(

@@ -320,7 +320,10 @@ public sealed class AchievementAndOverlayCoreUxTests
         await sandbox.Database.UpsertGameAsync(gseGame);
 
         var fakeIpc = new StubOverlayIpcClient { SendShouldSucceed = true };
-        await using var sp = BuildAchievementTestProvider(sandbox, fakeIpc, appDataRoaming);
+        // Step 4 writes the unlock file while monitoring is on and then scans by hand. With the shared 40 ms
+        // debounce the file watcher can record the ten unlocks first on a busy runner, leaving the manual scan
+        // nothing to find (#90). A debounce window far longer than the test keeps the manual path deterministic.
+        await using var sp = BuildAchievementTestProvider(sandbox, fakeIpc, appDataRoaming, debounceWindow: TimeSpan.FromMinutes(5));
         var achService = sp.GetRequiredService<AchievementService>();
 
         // 1. Non-monitoring manual rescan (IsMonitoring == false) MUST NOT bombard overlay with popups!
@@ -467,10 +470,77 @@ public sealed class AchievementAndOverlayCoreUxTests
         }
     }
 
+    [Fact]
+    public async Task SpawnDatabase_CanActivateGbeFork_AllowsOnlyPendingAndSteamEmulatorTier0OfflineGames()
+    {
+        await using var sandbox = new TestSandbox();
+        await sandbox.Database.InitializeAsync();
+
+        static GameRecord BuildGame(
+            string id,
+            string installDir,
+            PlatformSource platform,
+            AchievementCaptureMode captureMode,
+            AntiCheatTier tier = AntiCheatTier.Tier0) =>
+            new()
+            {
+                GameId = id,
+                Title = id,
+                InstallDir = installDir,
+                ExecutableRelPath = "Game.exe",
+                PlatformSource = platform,
+                AchievementCaptureMode = captureMode,
+                AntiCheatTier = tier,
+            };
+
+        string offlineRoot = sandbox.CreateSubDirectory("games", "Offline");
+        string officialSteamGame = sandbox.CreateSubDirectory("games", "Steam", "steamapps", "common", "OfficialGame");
+
+        var cases = new (GameRecord Record, bool DeploySchemaEnabler, bool ExpectedCanActivate, bool ExpectedHasActivated)[]
+        {
+            (BuildGame("pending", Path.Combine(offlineRoot, "Pending"), PlatformSource.Steamrip, AchievementCaptureMode.PendingGbeForkActivation), false, true, false),
+            (BuildGame("emulator", Path.Combine(offlineRoot, "Codex"), PlatformSource.Steamrip, AchievementCaptureMode.SteamEmulator), false, true, false),
+            (BuildGame("standalone-none", Path.Combine(offlineRoot, "Indie"), PlatformSource.Standalone, AchievementCaptureMode.None), false, false, false),
+            (BuildGame("steamrip-none", Path.Combine(offlineRoot, "NoDll"), PlatformSource.Steamrip, AchievementCaptureMode.None), false, false, false),
+            (BuildGame("activated-mode", Path.Combine(offlineRoot, "Activated"), PlatformSource.Steamrip, AchievementCaptureMode.GbeForkActivated), false, false, true),
+            (BuildGame("activated-enabler", Path.Combine(offlineRoot, "Deployed"), PlatformSource.Steamrip, AchievementCaptureMode.SteamEmulator), true, false, true),
+            (BuildGame("steam-local", officialSteamGame, PlatformSource.SteamLocal, AchievementCaptureMode.SteamLocalCache), false, false, false),
+            (BuildGame("steamapps-path-guard", officialSteamGame, PlatformSource.Steamrip, AchievementCaptureMode.PendingGbeForkActivation), false, false, false),
+            (BuildGame("gog-comet", Path.Combine(offlineRoot, "GogComet"), PlatformSource.GogOffline, AchievementCaptureMode.GogCometLocal), false, false, false),
+            (BuildGame("gog-native", Path.Combine(offlineRoot, "GogNative"), PlatformSource.GogOffline, AchievementCaptureMode.GogNativeSave), false, false, false),
+            (BuildGame("tier2-online", Path.Combine(offlineRoot, "Online"), PlatformSource.Steamrip, AchievementCaptureMode.PendingGbeForkActivation, AntiCheatTier.Tier2), false, false, false),
+        };
+
+        foreach (var (record, deploySchemaEnabler, expectedCanActivate, expectedHasActivated) in cases)
+        {
+            await sandbox.Database.UpsertGameAsync(record);
+            if (deploySchemaEnabler)
+            {
+                await sandbox.Database.UpsertAchievementSchemaAsync(
+                    record.GameId,
+                    schemaKey: $"steam:{record.GameId}",
+                    source: AchievementSchemaSource.LocalEmulatorSchema,
+                    language: "schinese",
+                    definitions: [],
+                    hasEnablerDeployed: false);
+                await sandbox.Database.SetEnablerStateAsync(
+                    record.GameId,
+                    hasEnablerDeployed: true,
+                    originalApiDllSha256: new string('a', 64),
+                    backupDllPath: Path.Combine(record.InstallDir, "steam_api64.dll.spawn_vanilla_bak"));
+            }
+
+            GameAchievementSummaryDto summary = await sandbox.Database.GetGameAchievementSummaryAsync(record.GameId);
+            Assert.Equal(expectedCanActivate, summary.CanActivateGbeFork);
+            Assert.Equal(expectedHasActivated, summary.HasGbeForkActivated);
+        }
+    }
+
     private static ServiceProvider BuildAchievementTestProvider(
         TestSandbox sandbox,
         IOverlayIpcClient overlayClient,
-        string appDataRoaming)
+        string appDataRoaming,
+        TimeSpan? debounceWindow = null)
     {
         var services = new ServiceCollection();
         services.AddSpawnCore(sandbox.Paths);
@@ -481,7 +551,7 @@ public sealed class AchievementAndOverlayCoreUxTests
             opt.AllowNetworkDownloads = false;
             opt.EnableGogCometAutoStart = false;
             opt.EnableCommunitySpoilerRequests = false;
-            opt.DebounceWindow = TimeSpan.FromMilliseconds(40);
+            opt.DebounceWindow = debounceWindow ?? TimeSpan.FromMilliseconds(40);
             opt.ActiveGamePollInterval = TimeSpan.FromMilliseconds(80);
             opt.EnvironmentOverrides = new AchievementEnvironmentOverrides
             {

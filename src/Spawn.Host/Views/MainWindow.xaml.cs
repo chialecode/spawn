@@ -81,6 +81,11 @@ public partial class MainWindow : Window
         _viewModel.ConfirmPromptHandler = ShowNativeConfirmDialog;
         _viewModel.EditGamePropertiesHandler = ShowGamePropertiesDialog;
         _viewModel.SteamBlockedPromptHandler = ShowSteamBlockedDialog;
+        _viewModel.FolderPickerHandler = ShowFolderPicker;
+
+        // Coming back to the window after plugging a drive in or moving a folder in Explorer refreshes the
+        // "找不到文件" state without a restart (#96).
+        Activated += (_, _) => _viewModel.RecheckInstallFolders();
 
         _placementSaveDebounceTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
         {
@@ -528,12 +533,12 @@ public partial class MainWindow : Window
             var runningDetails = new List<string>(2);
             if (_viewModel.HasAnyRunningGame)
             {
-                runningDetails.Add("• 有游戏正在运行（退出后游戏本体不受影响，但会中断本次游玩时长统计与跳杯监听）");
+                runningDetails.Add("• 有游戏正在运行（游戏不受影响，但这次的游玩时长和成就提示会中断）");
             }
 
             if (_viewModel.HasAnyRunningTrainer)
             {
-                runningDetails.Add("• 有托管的外部修改器正在运行（退出 SPAWN 将立即自动终止该修改器进程树）");
+                runningDetails.Add("• 有修改器正在运行（退出 SPAWN 会同时关闭修改器）");
             }
 
             bool confirmExit = ShowNativeConfirmDialog(new ShellConfirmPrompt(
@@ -1078,6 +1083,25 @@ public partial class MainWindow : Window
         return dialog;
     }
 
+    private string? ShowFolderPicker(ShellFolderPickerRequest request)
+    {
+        var dialog = new OpenFolderDialog
+        {
+            Title = request.Title,
+            Multiselect = false,
+        };
+
+        // The view model already resolved an existing folder off the UI thread.
+        if (!string.IsNullOrWhiteSpace(request.InitialDirectory))
+        {
+            dialog.InitialDirectory = request.InitialDirectory;
+        }
+
+        return dialog.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dialog.FolderName)
+            ? dialog.FolderName
+            : null;
+    }
+
     private bool ShowNativeConfirmDialog(ShellConfirmPrompt prompt)
     {
         double dialogWidth = prompt.Message.Length > 200 ? 540 : 460;
@@ -1088,7 +1112,7 @@ public partial class MainWindow : Window
         root.Children.Add(new TextBlock
         {
             Text = prompt.Title,
-            FontSize = 16,
+            FontSize = TypeScale.Section,
             FontWeight = FontWeights.SemiBold,
             Foreground = ResolveThemeBrush("PrimaryTextBrush", Colors.Black),
             TextWrapping = TextWrapping.Wrap,
@@ -1103,7 +1127,7 @@ public partial class MainWindow : Window
             Content = new TextBlock
             {
                 Text = prompt.Message,
-                FontSize = 13,
+                FontSize = TypeScale.Body,
                 LineHeight = 20,
                 Foreground = ResolveThemeBrush("SecondaryTextBrush", Colors.DimGray),
                 TextWrapping = TextWrapping.Wrap,
@@ -1159,7 +1183,7 @@ public partial class MainWindow : Window
         root.Children.Add(new TextBlock
         {
             Text = prompt.Title,
-            FontSize = 16,
+            FontSize = TypeScale.Section,
             FontWeight = FontWeights.SemiBold,
             Foreground = ResolveThemeBrush("PrimaryTextBrush", Colors.Black),
             TextWrapping = TextWrapping.Wrap,
@@ -1168,7 +1192,7 @@ public partial class MainWindow : Window
         root.Children.Add(new TextBlock
         {
             Text = prompt.Message,
-            FontSize = 13,
+            FontSize = TypeScale.Body,
             LineHeight = 20,
             Foreground = ResolveThemeBrush("SecondaryTextBrush", Colors.DimGray),
             TextWrapping = TextWrapping.Wrap,
@@ -1264,7 +1288,7 @@ public partial class MainWindow : Window
             Height = 32,
             Padding = new Thickness(10, 0, 10, 0),
             VerticalContentAlignment = VerticalAlignment.Center,
-            FontSize = 12.5,
+            FontSize = TypeScale.Body,
             FontFamily = mono ? monoFont : dialog.FontFamily,
             Background = inputBg,
             Foreground = primaryBrush,
@@ -1276,7 +1300,7 @@ public partial class MainWindow : Window
         TextBlock CreateLabel(string text, double topMargin = 12) => new()
         {
             Text = text,
-            FontSize = 12.5,
+            FontSize = TypeScale.Caption,
             FontWeight = FontWeights.SemiBold,
             Foreground = primaryBrush,
             Margin = new Thickness(0, topMargin, 0, 4),
@@ -1290,7 +1314,7 @@ public partial class MainWindow : Window
         var headerText = new TextBlock
         {
             Text = "游戏属性与启动设置",
-            FontSize = 17,
+            FontSize = TypeScale.Title,
             FontWeight = FontWeights.SemiBold,
             Foreground = primaryBrush,
             Margin = new Thickness(0, 0, 0, 4),
@@ -1368,7 +1392,7 @@ public partial class MainWindow : Window
             var candidateHint = new TextBlock
             {
                 Text = "快速切换目录内候选：",
-                FontSize = 11.5,
+                FontSize = TypeScale.Caption,
                 Foreground = secondaryBrush,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 8, 0),
@@ -1380,7 +1404,7 @@ public partial class MainWindow : Window
             {
                 Height = 28,
                 FontFamily = monoFont,
-                FontSize = 11.5,
+                FontSize = TypeScale.Meta,
                 ItemsSource = req.CandidateExecutables,
                 SelectedItem = req.CandidateExecutables.FirstOrDefault(
                     c => string.Equals(c, req.ExecutableRelPath, StringComparison.OrdinalIgnoreCase)),
@@ -1459,7 +1483,7 @@ public partial class MainWindow : Window
         };
         var tierBlockedText = new TextBlock
         {
-            FontSize = 12,
+            FontSize = TypeScale.Caption,
             LineHeight = 18,
             Foreground = dangerBrush,
             TextWrapping = TextWrapping.Wrap,
@@ -1478,7 +1502,7 @@ public partial class MainWindow : Window
         };
         var officialSteamText = new TextBlock
         {
-            FontSize = 12,
+            FontSize = TypeScale.Caption,
             LineHeight = 18,
             Foreground = primaryBrush,
             TextWrapping = TextWrapping.Wrap,
@@ -1495,7 +1519,7 @@ public partial class MainWindow : Window
         {
             Content = "使用 Steam AppID 作为快捷方式名（解锁 Steam 社区手柄布局）",
             IsChecked = initialSteamSettings.UseSteamAppIdAsShortcutName,
-            FontSize = 12.5,
+            FontSize = TypeScale.Caption,
             Margin = new Thickness(0, 2, 0, 0),
         };
         nonSteamOptionsPanel.Children.Add(useAppIdNameCheckBox);
@@ -1503,7 +1527,7 @@ public partial class MainWindow : Window
         var missingAppIdHintText = new TextBlock
         {
             Text = "提示：请先在上方填写正整数 Steam AppID 后方可启用社区手柄布局匹配。",
-            FontSize = 11.5,
+            FontSize = TypeScale.Caption,
             Foreground = mutedBrush,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(23, 3, 0, 0),
@@ -1524,7 +1548,7 @@ public partial class MainWindow : Window
         };
         var steamLiveStatusText = new TextBlock
         {
-            FontSize = 12,
+            FontSize = TypeScale.Caption,
             LineHeight = 18,
             Foreground = secondaryBrush,
             TextWrapping = TextWrapping.Wrap,
@@ -1743,7 +1767,7 @@ public partial class MainWindow : Window
                             steamWarningsPanel.Children.Add(new TextBlock
                             {
                                 Text = "兼容性提示（不阻塞启动）：",
-                                FontSize = 12,
+                                FontSize = TypeScale.Caption,
                                 FontWeight = FontWeights.SemiBold,
                                 Foreground = warningAmberBrush,
                                 Margin = new Thickness(0, 0, 0, 4),
@@ -1754,7 +1778,7 @@ public partial class MainWindow : Window
                                 steamWarningsPanel.Children.Add(new TextBlock
                                 {
                                     Text = $"• {warning.Message}",
-                                    FontSize = 11.5,
+                                    FontSize = TypeScale.Caption,
                                     LineHeight = 17,
                                     Foreground = primaryBrush,
                                     TextWrapping = TextWrapping.Wrap,
@@ -1893,7 +1917,7 @@ public partial class MainWindow : Window
         {
             Text = req.InstallDir,
             FontFamily = monoFont,
-            FontSize = 11.5,
+            FontSize = TypeScale.Meta,
             Foreground = secondaryBrush,
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center,
@@ -1907,7 +1931,7 @@ public partial class MainWindow : Window
             Content = "打开目录",
             Height = 28,
             Padding = new Thickness(12, 0, 12, 0),
-            FontSize = 12,
+            FontSize = TypeScale.Caption,
             Style = ResolveStyle("SecondaryCapsuleButtonStyle"),
         };
         openDirBtn.Click += (_, _) =>
@@ -1936,7 +1960,7 @@ public partial class MainWindow : Window
         var footerContainer = new StackPanel();
         var validationText = new TextBlock
         {
-            FontSize = 12,
+            FontSize = TypeScale.Caption,
             Foreground = dangerBrush,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 10, 0, 0),

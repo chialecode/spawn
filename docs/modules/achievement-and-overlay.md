@@ -3,7 +3,7 @@
 | 元数据项 | 规格定义 |
 | :--- | :--- |
 | **模块代号** | `spawn.achievement` |
-| **承载子工程** | `Spawn.Modules.Achievement`（15+ 模拟器/GOG/正版解析、四层监听、Schema 瀑布流、无桩赋能器）、`Spawn.OverlayHost`（独立高刷透明渲染进程）、`Spawn.LegacyHook.Helper`（仅限 `Tier 0` 远古独占全屏可选隔离件，默认禁用），统一基于 `.NET 10 LTS`（`net10.0-windows`） |
+| **承载子工程** | `Spawn.Modules.Achievement`（15+ 模拟器/GOG/正版解析、四层监听、Schema 瀑布流、无桩赋能器）、`Spawn.OverlayHost`（独立高刷透明渲染进程）、`Spawn.LegacyHook.Helper`（仅限 `Tier 0` 远古独占全屏可选隔离件，默认禁用），统一基于 `.NET 11`（`net11.0-windows`） |
 | **所属进程域与权限** | 成就监听与入库运行于 `Spawn.Host.exe`（`Medium IL 0x2000`）；游戏内解锁弹窗与交互面板运行于独立纯净进程 `Spawn.OverlayHost.exe`（`Medium+UIAccess IL 0x2010`，绝对零敏感导入表） |
 | **覆盖需求与决策** | `REQ-ACH-01` ~ `REQ-ACH-06`、`REQ-SEC-01` ~ `REQ-SEC-03`、`D-01`、`D-02`、`D-07`、`A-05`、`NFR-02` |
 | **目标交付里程碑** | `M2`（首发核心闭环：15+ Steam 模拟器实时监听、GOG 离线版 `127.0.0.1:9977` Comet 免改 DLL 捕获、无成就桩/FLT 游戏一键无损 `gbe_fork` 激活器、中文成就 Schema/隐藏描述/图标自动拉取缓存、`Spawn.OverlayHost` 144Hz 游戏内实时弹窗与桌面成就管理面板） · `M4`（`Alt+Z` 与手柄组合键游戏内交互式大面板及跨模块存档/Profile/单机急冻深度联动） |

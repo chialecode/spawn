@@ -8,11 +8,11 @@
 
 ## 1. 递增演进总体路线图
 
-遵循用户确认的 **`D-01`（升级锁定 `.NET 10 LTS`）** 与 **`D-19`（`M2` 优先打通“启动器 + Steamrip/GOG 单机成就自动捕获与实时弹窗管理闭环”）** 战略，SPAWN 按六阶段有序演进：
+遵循用户确认的 **`D-01`（纯原生 `.NET 11` 技术栈并解除固定版本锁定）** 与 **`D-19`（`M2` 优先打通“启动器 + Steamrip/GOG 单机成就自动捕获与实时弹窗管理闭环”）** 战略，SPAWN 按六阶段有序演进：
 
 ```mermaid
 flowchart LR
-    M1["M1: 治理与架构契约基线<br/>GitHub 规则集 · 47 项需求/ADR/设计<br/>五大模块规格 · check_docs.py 门禁"] --> M2["M2: 启动器与单机成就首发闭环<br/>.NET 10 WPF-UI 主壳 · PEReader 门禁<br/>Steamrip/GOG 库刮削 · 启动追踪与基础反作弊<br/>15+ 模拟器/GOG 9977/gbe_fork · 实时弹窗面板"]
+    M1["M1: 治理与架构契约基线<br/>GitHub 规则集 · 47 项需求/ADR/设计<br/>五大模块规格 · check_docs.py 门禁"] --> M2["M2: 启动器与单机成就首发闭环<br/>.NET 原生 WPF 主壳 · PEReader 门禁<br/>Steamrip/GOG 库刮削 · 启动追踪与基础反作弊<br/>15+ 模拟器/GOG 9977/gbe_fork · 实时弹窗面板"]
     M2 --> M3["M3: 单机外部修改器安全管家<br/>洁净室 FLiNG 发现 · 显式下载 · 本地导入<br/>A0+A 零注入静音 · TrainerWorker 热键代理<br/>四层 Tier 0 · 急停看门狗 · 启动前存档快照"]
     M3 --> M4["M4: 非侵入 Mod 中枢与高阶环境<br/>CAS 硬链接 · XxHash3 配置回收 · 四大加载器<br/>多维 Profile <100ms Junction 原子切换<br/>存档时间机器与 SPPK 云同步轨道 · Alt+Z 联动"]
     M4 --> M5["M5: 二次元并发 DAG 顶层编排<br/>MAA 预写 · Maa.Framework C# 内嵌<br/>MaaFgo+BBChannel 双端口桥接 · 米哈游系 CLI<br/>四维资源锁 · RTC 唤醒黑屏与战报推送"]
@@ -24,7 +24,7 @@ flowchart LR
 ## 2. 分阶段范围、交付物与准出标准
 
 ### 2.1 `M1`：文档治理、远端安全基线与系统架构契约（当前阶段）
-- **核心目标**：在写下第一行 C# 业务代码前，100% 消除架构模糊地带，完成远端 GitHub 保护规则配置、全套需求/ADR/顶层设计/五大模块规格与自动化文档追踪门禁建设，并确认本机 `.NET 10 SDK` 构建环境就位。
+- **核心目标**：在写下第一行 C# 业务代码前，100% 消除架构模糊地带，完成远端 GitHub 保护规则配置、全套需求/ADR/顶层设计/五大模块规格与自动化文档追踪门禁建设，并确认本机 `.NET SDK` 构建环境就位。
 - **核心交付物**：
   - 远端不可变初始提交基线（`ad7454c1ab58bb2019e0f0ba6810c5928f8a335e`）与激活态 `main-protection` 规则集；
   - 根治理套件（`README.md`、`AGENTS.md`、`CONTRIBUTING.md`、`REVIEW.md`、`SECURITY.md`、`DESIGN.md`、`USER-ACTIONS.md`、`LICENSE`）；
@@ -33,9 +33,9 @@ flowchart LR
 - **准出标准**：满足 `AC-01`，本地 `feat/m1-foundation` 形成唯一带 DCO 签名的原子提交并通过独立审查。
 
 ### 2.2 `M2`：Clean Host 主壳、Steamrip/GOG 游戏库启动接管与单机成就自动捕获闭环（首发代码交付阶段）
-- **准入前置条件**：M1 经用户 `ACT-002` 授权合并入 `main`（本机 `.NET 10 SDK 10.0.404` `ACT-001` 已就绪，无需额外阻塞等待）。
+- **准入前置条件**：M1 经用户 `ACT-002` 授权合并入 `main`（本机 `.NET SDK` `ACT-001` 已就绪，2026-12-06 经 [#109](https://github.com/chialecode/spawn/issues/109) 升级至 `.NET 11 SDK 11.0.100`）。
 - **核心交付物**：
-  - `.NET 10`（`net10.0` / `net10.0-windows10.0.26100.0`）解决方案 `Spawn.sln`（含 `Spawn.Contracts`、`Spawn.Core`、`Spawn.Modules.Launcher`、`Spawn.Modules.Achievement`、`Spawn.Host`、`Spawn.OverlayHost` 及 `Spawn.Architecture.GateTests` 等测试工程）与 `.github/workflows/ci-dotnet.yml`；
+  - `.NET 11`（`net11.0` / `net11.0-windows`）解决方案 `Spawn.sln`（含 `Spawn.Contracts`、`Spawn.Core`、`Spawn.Modules.Launcher`、`Spawn.Modules.Achievement`、`Spawn.Host`、`Spawn.OverlayHost` 及 `Spawn.Architecture.GateTests` 等测试工程）与 `.github/workflows/ci.yml`；
   - 纯净 `WPF-UI` 桌面主壳（Mica 材质、海报墙虚拟化视图、`H.NotifyIcon` 原生托盘、成就管理殿堂页）、`spawn.db` SQLite WAL 单写者底座、DPAPI 凭据加密及 `spawn` / `spawn-dev` 双通道物理隔离；
   - **游戏库管理与封面刮削**：支持添加、自动识别、手动编辑 Steamrip 免安装单机、GOG 离线安装版与本地正版游戏，落地三级瀑布流离线/多源高清封面元数据刮削缓存；
   - **Spawn 游戏启动接管与基础反作弊防线**：无 `KILL_ON_JOB_CLOSE` 的 `JobObject` IOCP + `0x1000` 35s 破壳双引擎进程追踪、`Active`/`Background`/`AFK` 三态游玩计时，以及 `Anti-Cheat Guard` 四级识别、Explorer COM 血缘脱钩与 15 秒反作弊残影冷却状态机；
@@ -82,7 +82,7 @@ flowchart LR
 - **核心交付物**：
   - 主界面 `Nodify` 千节点 60FPS 可视化蓝图工坊 + 独立进程 `Spawn.BlueprintWorker`（Kismet 异步状态机、实时节点发光脉冲、红点断点挂起、`Step Over`、`Pin Watch`、全局刹停热键、`MMF` 三缓冲 60FPS 零拷贝预览、`WGC`/`OpenCvSharp4`/`Sdcb.PaddleOCR` 与 `L1~L4` 输入执行器）；
   - Nexus 六大极客扩展工具箱：便携沙箱化、WOF 熵值感知透明压缩（$H>7.85$ 跳过 + `dstorage.dll` 熔断）、DLSS 4 / FSR 3.1 / XeSS 官方签名校验热替换、Sunshine/Moonlight 动态虚拟屏、进程独立音频端点路由与单机战术应急工具箱；
-  - 二期收窄原生修改后端（声明式原生修改包 + 静态指针链 / 基础纯汇编 `.CT` 子集：CE `<Offsets>` 逆序解引用、`.NET 10` `Vector256`/`Avx2` 自研 AOB 扫描与 `Iced` 安全跳板；复杂 Lua/C/Mono 表经模式 C 外部唤起 Cheat Engine）落地于 `TrainerWorker`（`D-29`）；
+  - 二期收窄原生修改后端（声明式原生修改包 + 静态指针链 / 基础纯汇编 `.CT` 子集：CE `<Offsets>` 逆序解引用、`.NET` BCL `Vector256`/`Avx2` 自研 AOB 扫描与 `Iced` 安全跳板；复杂 Lua/C/Mono 表经模式 C 外部唤起 Cheat Engine）落地于 `TrainerWorker`（`D-29`）；
   - NSIS 正式发行打包脚本（[D-35](../decisions/confirmed-decisions.md#d-35)）、`THIRD-PARTY-NOTICES` 动态链接合规包与全链路回归验收。
 - **准出标准**：满足 `AC-21` ~ `AC-24`。
 
@@ -93,7 +93,7 @@ flowchart LR
 | 验收编号 | 归属阶段 | 关联需求范围 | 确定性验收断言与验证手段 |
 | :--- | :---: | :--- | :--- |
 | `AC-01` | `M1` | `NFR-07`, `NFR-08` | 不可变初始提交 `ad7454c1ab58bb2019e0f0ba6810c5928f8a335e` 完好，远端 `main-protection` 规则集激活，`python -B scripts/check_docs.py` 零告警通过，全部 `REQ-*`/`NFR-*` 100% 闭环映射至 `traceability.json`。 |
-| `AC-02` | `M2` | `REQ-SEC-01`, `REQ-SEC-02`, `REQ-SEC-06`, `NFR-01`, `NFR-04`, `NFR-05` | `.NET 10` `Spawn.sln` 编译通过，`Spawn.Architecture.GateTests` 通过 `PEReader` 验证 `Spawn.Host` 与 `Spawn.OverlayHost` 零黑名单 API 导入、进程探测恒定 `0x1000`、命名管道强制绑定当前用户 SID 并 `Deny` `NetworkSid`、开发与正式通道物理隔离且全部测试后台静默。 |
+| `AC-02` | `M2` | `REQ-SEC-01`, `REQ-SEC-02`, `REQ-SEC-06`, `NFR-01`, `NFR-04`, `NFR-05` | `.NET` `Spawn.sln` 编译通过，`Spawn.Architecture.GateTests` 通过 `PEReader` 验证 `Spawn.Host` 与 `Spawn.OverlayHost` 零黑名单 API 导入、进程探测恒定 `0x1000`、命名管道强制绑定当前用户 SID 并 `Deny` `NetworkSid`、开发与正式通道物理隔离且全部测试后台静默。 |
 | `AC-03` | `M2` | `REQ-SEC-03`, `REQ-SEC-04`, `REQ-SEC-05` | 四级 `AntiCheatTier` 准确分级；模拟启动 `Tier 2/3` 游戏前自动销毁敏感 Worker、拦截高危驱动，并通过 Explorer COM 使游戏父进程 PID 归属 `explorer.exe`；退出后严格执行伴生守护进程监测 + **15 秒强制静默冷却**。 |
 | `AC-04` | `M2` | `REQ-SPW-01`, `REQ-SPW-02` | 无 `KILL_ON_JOB_CLOSE` 的 `JobObject` IOCP 与 `0x1000` 35s 破壳慢速追踪准确捕获自杀启动器派生的真实游戏进程退出（强杀宿主不误杀游戏）；`Active`/`Background`/`AFK` 三态计时准确覆盖手柄与音频活跃态。 |
 | `AC-05` | `M2` | `REQ-SPW-06`, `NFR-06` | Steamrip 免安装版、GOG 离线版与 Steam 游戏库添加/编辑及三级瀑布流元数据刮削器在断网下 100% 识别本地指纹与 `RJ` 号，联网拉取高清封面后支持纯离线极速浏览。 |
@@ -116,5 +116,5 @@ flowchart LR
 | `AC-21` | `M6` | `REQ-WFL-07`, `NFR-01` | `Nodify` 画布 1000 节点平移缩放 `>=60FPS`；`BlueprintWorker` 异步 Kismet 状态机实时驱动节点发光脉冲、断点挂起、`Step Over`、`Pin Watch`、全局刹停与按 `D-11` 分级提权拉起（免 UAC 计划任务仅限 `LOOP-07` 受保护提权包）。 |
 | `AC-22` | `M6` | `REQ-WFL-07` | 蓝图视觉与输入执行管线（`WGC` + `MMF` 60FPS 零拷贝预览、`OpenCvSharp4`、`Sdcb.PaddleOCR` 及 `L1~L4` 输入执行器）端到端测试通过且仅在白名单安全等级放行。 |
 | `AC-23` | `M6` | `REQ-NEX-04`, `REQ-NEX-05`, `REQ-NEX-06` | 六大极客扩展工具达标：便携沙箱化收拢存档、WOF 压缩跳过 $H>7.85$ 高熵文件并熔断 `dstorage.dll`、超分替换强制校验官方数字签名、Sunshine 串流动态虚拟屏、单进程音频路由与 `Tier 0` 应急工具箱可靠运行。 |
-| `AC-24` | `M6` | `REQ-PRG-07`, `NFR-07` | 二期收窄原生修改后端在 `TrainerWorker` 内安全支持声明式原生修改包与静态指针 / 基础纯汇编 `.CT` 子集（逆序指针链、`.NET 10` `Vector256` 自研 AOB 扫描、`Iced` 安全跳板，退出原子还原），不支持的复杂表给出外部 Cheat Engine 指引；传递依赖树零 `GPL`/`AGPL` 包（无 `Reloaded.Memory` 家族）；NSIS 安装包构建成功并附完整 `MIT` / `Apache-2.0` / `LGPL-3.0` 第三方合规声明。 |
+| `AC-24` | `M6` | `REQ-PRG-07`, `NFR-07` | 二期收窄原生修改后端在 `TrainerWorker` 内安全支持声明式原生修改包与静态指针 / 基础纯汇编 `.CT` 子集（逆序指针链、`.NET` BCL `Vector256` 自研 AOB 扫描、`Iced` 安全跳板，退出原子还原），不支持的复杂表给出外部 Cheat Engine 指引；传递依赖树零 `GPL`/`AGPL` 包（无 `Reloaded.Memory` 家族）；NSIS 安装包构建成功并附完整 `MIT` / `Apache-2.0` / `LGPL-3.0` 第三方合规声明。 |
 | `AC-25` | `M3` | `NFR-09`, `NFR-05`, `NFR-06`, `REQ-SEC-01` | 正式版自包含安装包不含 `*.pdb` 且隔离安装演练通过；每周构建校验工作流（`Release Build Check`）仅定时/无参手动触发、每周一无条件在 `main` 上执行 `plan → check → build` 三任务并留存 7 天产物、全程零 `contents: write` 且无自动发布（无 `publish` / `gh release` / `RELEASE_PUBLISH`）、全部 Action 以 SHA 钉扎；更新器在零真实网络夹具下验证验签、拒绝降级、主机/URL 白名单、大小与 SHA-256 校验、开发版永不检查、空闲安装判定与重启标记写入，Clean Host 门禁保持全绿 |

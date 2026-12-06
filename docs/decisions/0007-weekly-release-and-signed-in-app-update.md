@@ -15,7 +15,7 @@
 
 2026-11-22 `M3` 集中审查时核查现有打包链路（`scripts/package.py` + `installer/spawn.iss`），确认它只适合本机开发版：
 
-1. **正式版换机不可用**：默认依赖框架发布，安装器不检测 `.NET 10` 桌面运行时，缺运行时的电脑装完无法启动。
+1. **正式版换机不可用**：默认依赖框架发布，安装器不检测 `.NET` 桌面运行时，缺运行时的电脑装完无法启动。
 2. **调试符号随包分发**：`app\` 共 `107MB`，其中 `*.pdb` 占 `82MB`（仅 `libSkiaSharp.pdb` 一个文件就有 `84MB`）。
 3. **正式版版本号固定**：`NEXT_BASE_VERSION = "0.1.1"` 直接作为正式版版本，每周构建无法区分新旧，安装器也无法判断升级方向。
 4. **没有发布与更新通道**：没有正式版构建工作流，也没有应用内更新；开发版只在交接节点才重装。
@@ -31,7 +31,7 @@
 | WiX（MSI）/ NSIS / ClickOnce | WiX MS-RL（官方二进制另有 OSMF）；NSIS zlib；ClickOnce 随 SDK | **否决**：均无内置签名更新；WiX 按用户安装编写繁重，NSIS 与 Inno 同类无收益，ClickOnce 定制能力弱且与 `Workers\Trainer\` 多进程布局不匹配 |
 | `NetSparkleUpdater/NetSparkle` | MIT，`3.1.0`（2026-05-05） | **否决**：Ed25519 验签需引入 BouncyCastle 等第三方加密库进 Clean Host，appcast 体系与现有 Inno 安装器重叠 |
 | **自研最小更新器**（Inno Setup 安装包 + 签名清单 + 现有重启契约） | 零新增 NuGet 包 | **采纳**：复用 `RequestQuitForUpdateAsync`、`UpdateRestartReason.Update` 与 5 分钟重启标记；验签使用 BCL `ECDsa` |
-| Ed25519（原 `LOOP-05` 设想） | `.NET 10` BCL 仅在 `CompositeMLDsa` 组合算法中出现，无独立 Ed25519 API | **改用 ECDSA P-256 / SHA-256**（BCL + Windows CNG，零依赖；签名采用 DER 编码，CI 端可用 `openssl` 独立复核） |
+| Ed25519（原 `LOOP-05` 设想） | `.NET` BCL 仅在 `CompositeMLDsa` 组合算法中出现，无独立 Ed25519 API | **改用 ECDSA P-256 / SHA-256**（BCL + Windows CNG，零依赖；签名采用 DER 编码，CI 端可用 `openssl` 独立复核） |
 | GitHub `windows-2025` runner | 预装 Inno Setup `6.7.1`，不是本地使用的 `7.x` | 发布工作流固定下载官方 Inno Setup `7.1.1`（2026-10-28，已过 7 天冷却）并钉扎 SHA-256 |
 
 ## 3. 决策

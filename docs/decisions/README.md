@@ -16,7 +16,7 @@
 | 编号 | 标题 | 状态 | 核心决策摘要 |
 | :--- | :--- | :--- | :--- |
 | [ADR-0001](0001-document-governance-and-collaboration.md) | 文档即契约治理、双 Agent / Swarm 协作与单阶段单提交规则 | Accepted（协作、远端授权与提交规则部分被 [D-34](confirmed-decisions.md#d-34) 替代） | 确立不可变空 `README.md` 第一提交基线、阶段分支单提交 DCO `amend` 纪律、`document-registry.json` + `check_docs.py` 机械门禁及保守远端授权边界。 |
-| [ADR-0002](0002-pure-native-wpf-and-nodify-ui-stack.md) | 纯原生 `.NET 10 (LTS)` + WPF（`WPF-UI` + `Nodify`）桌面与蓝图技术栈 | Accepted | 否决 Electron/Tauri/`WebView2` 混合套壳与 WinUI 3 多窗口缺陷，锁定纯原生 C# 14 + `.NET 10 (LTS)` + `lepoco/wpfui` + `miroiu/nodify` 实现毫秒级响应与 60FPS 千节点蓝图。 |
+| [ADR-0002](0002-pure-native-wpf-and-nodify-ui-stack.md) | 纯原生 `.NET 11` + WPF（`WPF-UI` + `Nodify`）桌面与蓝图技术栈 | Accepted | 否决 Electron/Tauri/`WebView2` 混合套壳与 WinUI 3 多窗口缺陷，采用纯原生 C# 15 + `.NET 11`（随稳定版本演进）+ `lepoco/wpfui` + `miroiu/nodify` 实现毫秒级响应与 60FPS 千节点蓝图。 |
 | [ADR-0003](0003-anti-cheat-guard-and-process-isolation.md) | Clean Host 多进程完整性物理隔离与四级反作弊联锁护栏 | Accepted | 将敏感能力剥离至按需启停的独立 Worker 进程，主宿主维持 Medium IL 纯净导入表（CI `PEReader` 门禁），建立 `Tier 0~3` 联锁、Explorer 血缘脱钩与 15 秒 `SGuard64` 退出冷却状态机。 |
 | [ADR-0004](0004-cas-fastcdc-storage-and-mod-junction-topology.md) | `FastCDC` 内容寻址存档库、`32MB SPPK` 云同步与 NTFS Junction Mod 拓扑 | Accepted | 采用确定性 Gear-Hash `FastCDC` + `BLAKE3` + `Zstd` 构建存档时间机器与 `32MB SPPK` 自建云同步；采用 CAS 硬链接 + `MutableCopy` `XxHash3` 回收 + 顶层 NTFS Junction WAL 实现 `<100ms` 多维 Profile 原子切换。 |
 | [ADR-0005](0005-external-ecosystem-orchestration-and-uiaccess-overlay.md) | 二次元外部生态顶层编排、零报毒外部修改器管家与 `ZBID_UIACCESS` 高刷图层 | Accepted | 坚持顶层元调度定位（内嵌 `Maa.Framework` C# + `_ctypes.pyd` 桥接 `MaaFgo/BBChannel` + 统管 CLI 生态）；一期采用 `A0+A` 零注入静音管理外部 FLiNG 并预留二期 `.CT` 接口；采用 `DirectComposition` + `SkiaSharp` + `ZBID_UIACCESS` 实现 144Hz 零侵入 Overlay。（修改器静音参数与二期后端表述由 ADR-0006 细化修订） |

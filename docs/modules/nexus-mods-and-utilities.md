@@ -3,7 +3,7 @@
 | 元数据项 | 规格定义 |
 | :--- | :--- |
 | **模块代号** | `spawn.nexus` |
-| **承载子工程** | `Spawn.Modules.Nexus`（CAS 仓库、引擎编排、Profile 事务与系统级极客工具）、`Spawn.TrainerWorker`（仅受托执行 `Tier 0` 进程挂起急冻），统一基于 `.NET 10 LTS`（`net10.0-windows`） |
+| **承载子工程** | `Spawn.Modules.Nexus`（CAS 仓库、引擎编排、Profile 事务与系统级极客工具）、`Spawn.TrainerWorker`（仅受托执行 `Tier 0` 进程挂起急冻），统一基于 `.NET 11`（`net11.0-windows`） |
 | **所属进程域与权限** | 文件拓扑与设备控制运行于 `Spawn.Host.exe`（`Medium IL 0x2000`）；`NtSuspendProcess` 战术急冻物理隔离在 `Spawn.TrainerWorker.exe`（`High IL 0x3000`） |
 | **覆盖需求与决策** | `REQ-NEX-01` ~ `REQ-NEX-07`、`REQ-SEC-01`、`REQ-SEC-03`、`D-01`、`D-08`、`D-10`、`A-06`、`NFR-03` |
 | **目标交付里程碑** | `M4`（CAS 硬链接仓库、`XxHash3` 可变配置回收、四大引擎加载器编排、五位一体多维 Profile `<100ms` NTFS Junction 原子快照切换） · `M6`（6 大极客扩展工具箱：便携沙箱、WOF 熵值无损压缩、DLSS 4 官方签名热替换、Sunshine 虚拟屏串流、进程独立声卡路由、单机战术急救箱） |

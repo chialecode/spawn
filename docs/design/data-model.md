@@ -56,7 +56,7 @@ SPAWN 的全部状态由**关系型元数据索引库（`spawn.db`）**与**不�
 
 ## 2. `spawn.db` SQLite 连接与并发规范
 
-1. **驱动选型**：统一使用 `Microsoft.Data.Sqlite`（`.NET 10`）配合编译期类型安全的微 ORM / 参数化映射，零 `EF Core` 运行时重型反射开销。
+1. **驱动选型**：统一使用 `Microsoft.Data.Sqlite`（`.NET 11`）配合编译期类型安全的微 ORM / 参数化映射，零 `EF Core` 运行时重型反射开销。
 2. **强制连接初始化指令（Connection Pragmas）**：每次打开连接必须立即执行：
    ```sql
    PRAGMA journal_mode = WAL;

@@ -2,7 +2,7 @@
 
 Requires Python 3.12+ standard library only (zero pip dependencies).
 `--plan` runs on both Linux (ubuntu-24.04) and Windows without Windows-only imports.
-`--build` and `--drill-install` require Windows + .NET 10 SDK (package.py fetches the pinned NSIS 3.13).
+`--build` and `--drill-install` require Windows + .NET SDK (per global.json; package.py fetches the pinned NSIS 3.13).
 
 Usage examples:
   python3 -B scripts/release.py --plan
@@ -430,7 +430,7 @@ def generate_release_notes(
     )
     body = (
         f"# SPAWN v{version}\n\n"
-        f"- 通道：`release`（Windows x64 自包含安装器，无需预装 .NET 10 桌面运行时）\n"
+        f"- 通道：`release`（Windows x64 自包含安装器，无需预装 .NET 桌面运行时）\n"
         f"- 提交：`{commit_sha}`\n"
         f"- 构建时间：`{published_utc}`\n"
         f"{compare_line}\n"

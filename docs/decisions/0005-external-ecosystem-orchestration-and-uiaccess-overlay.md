@@ -33,7 +33,7 @@
 
 ### 3.2 零注入修改器管家与二期原生后端预留（2026-11-21 由 [ADR-0006](0006-m3-external-trainer-manager-elevation-and-ipc.md) 细化修订）
 1. **一期（M3）纯外部管家**：通过 `A0`（配置与 27 字节静音 SMF 预置）+ `A`（专用 MTA 线程全端点 WASAPI 会话静音控制器）实现 **SPAWN 零注入、零改写修改器二进制**；沙箱目录 `vault\Sandbox\Trainers\` 由用户 Opt-in 单次 UAC 添加 Defender 单目录排除并回读核验（不承诺“0 报毒”，Smart App Control 无法被排除项绕过）；`Spawn.TrainerWorker` 按 `D-11` 分级按需提权并提供 `MAPVK_VK_TO_VSC_EX` 交错 `65–80ms` 小键盘代理。
-2. **二期（M6）原生后端预留（目标收窄，`D-29`）**：抽象 `ITrainerBackend` 接口，二期在不触碰主宿主的前提下于 `TrainerWorker` 内扩展声明式原生修改包与静态指针 / 基础纯汇编 `.CT` 子集（CE `.CT` 逆序指针链 + `.NET 10` `Vector256` 自研 AOB 扫描 + `Iced` 安全跳板）；`Reloaded.Memory` 家族因传递污染 `GPL-3.0` 全仓禁用。
+2. **二期（M6）原生后端预留（目标收窄，`D-29`）**：抽象 `ITrainerBackend` 接口，二期在不触碰主宿主的前提下于 `TrainerWorker` 内扩展声明式原生修改包与静态指针 / 基础纯汇编 `.CT` 子集（CE `.CT` 逆序指针链 + `.NET` BCL `Vector256` 自研 AOB 扫描 + `Iced` 安全跳板）；`Reloaded.Memory` 家族因传递污染 `GPL-3.0` 全仓禁用。
 
 ### 3.3 `ZBID_UIACCESS` 零注入高刷图层架构
 1. 独立进程 `Spawn.OverlayHost.exe` 创建 `WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE` 窗口，挂载 `DirectComposition` 视觉树与 `DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL` + `SkiaSharp` GPU 上下文渲染多主题弹窗与 `Alt+Z` 战术面板。

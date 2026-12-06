@@ -1148,7 +1148,15 @@ public sealed partial class SynthesizedUnlockSoundPlayer : IDisposable
             }
 
             output.Play();
-            await Task.WhenAny(done.Task, Task.Delay(TimeSpan.FromSeconds(maxWaitSeconds))).ConfigureAwait(false);
+            try
+            {
+                await done.Task.WaitAsync(TimeSpan.FromSeconds(maxWaitSeconds)).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                // Max playback guard elapsed before PlaybackStopped fired; stop output below.
+            }
+
             output.Stop();
         }
         finally

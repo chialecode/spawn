@@ -1,6 +1,6 @@
 """Per-user NSIS 3.13 packager and automatic SPAWN Dev installer.
 
-Requires Python 3.12+ standard library only (zero pip dependencies) + .NET 10 SDK. The pinned
+Requires Python 3.12+ standard library only (zero pip dependencies) + .NET SDK (per global.json). The pinned
 NSIS 3.13 build is fetched on first use (SHA-256 checked) into the Git-ignored .tools/nsis-3.13/.
 
 Usage examples:

@@ -237,12 +237,40 @@ public sealed class TrainerElevationAndChordTests
 
     private static string LocateBinary(string repoRoot, string projectName, string fileName)
     {
-        foreach (string cfg in new[] { "Release", "Debug" })
+        string activeConfig = AppContext.BaseDirectory.Contains(
+            $"{Path.DirectorySeparatorChar}Release{Path.DirectorySeparatorChar}",
+            StringComparison.OrdinalIgnoreCase)
+            ? "Release"
+            : "Debug";
+
+        string[] preferredConfigs = activeConfig == "Release"
+            ? ["Release", "Debug"]
+            : ["Debug", "Release"];
+
+        string currentTfm = new DirectoryInfo(
+            AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)).Name;
+
+        foreach (string cfg in preferredConfigs)
         {
-            string candidate = Path.Combine(repoRoot, "src", projectName, "bin", cfg, "net10.0-windows", fileName);
-            if (File.Exists(candidate))
+            string binConfigDir = Path.Combine(repoRoot, "src", projectName, "bin", cfg);
+            if (!Directory.Exists(binConfigDir))
             {
-                return candidate;
+                continue;
+            }
+
+            string exactTfmCandidate = Path.Combine(binConfigDir, currentTfm, fileName);
+            if (File.Exists(exactTfmCandidate))
+            {
+                return exactTfmCandidate;
+            }
+
+            foreach (string tfmDir in Directory.GetDirectories(binConfigDir).OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase))
+            {
+                string candidate = Path.Combine(tfmDir, fileName);
+                if (File.Exists(candidate))
+                {
+                    return candidate;
+                }
             }
         }
 

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
 using Microsoft.Win32;
 using Spawn.Core;
 using Xunit;
@@ -219,28 +220,68 @@ print(json.dumps({"ok": True, "selfInJob": bool(in_job_out.value)}))
         string? repoRoot = TestSandbox.TryLocateRepositoryRoot();
         Assert.False(string.IsNullOrWhiteSpace(repoRoot));
 
-        // 1. Repository root THIRD-PARTY-NOTICES.txt must cover M3 MIT packages, embedded AWACY dataset, M2 packages & LGPL-3.0 gbe_fork
+        // 1. Repository root LICENSE (MIT) and THIRD-PARTY-NOTICES.txt (MIT/BSD/Apache-2.0/LGPL-3.0 third-party compliance)
+        string licensePath = Path.Combine(repoRoot!, "LICENSE");
+        Assert.True(File.Exists(licensePath), $"Missing repository root license file: {licensePath}");
+        string rootLicense = File.ReadAllText(licensePath);
+        Assert.Contains("MIT License", rootLicense, StringComparison.Ordinal);
+        Assert.Contains("Copyright (c) 2026 ChialeCode", rootLicense, StringComparison.Ordinal);
+
         string noticesPath = Path.Combine(repoRoot!, "THIRD-PARTY-NOTICES.txt");
         Assert.True(File.Exists(noticesPath), $"Missing repository root compliance file: {noticesPath}");
         string notices = File.ReadAllText(noticesPath);
         string[] requiredTokens =
         [
-            "SharpCompress 0.50.9",
-            "AngleSharp 1.10.3",
-            "Microsoft.Windows.CsWin32 0.3.371",
-            "NAudio.Wasapi 2.4.0",
+            "SPAWN itself is licensed under the MIT License (see LICENSE).",
             "AreWeAntiCheatYet",
-            "WPF-UI",
-            "SkiaSharp",
-            "CommunityToolkit.Mvvm",
-            "Google.Protobuf",
-            "Microsoft.Data.Sqlite",
+            "SourceGear, LLC",
+            "Version 2.0, January 2004",
+            "END OF TERMS AND CONDITIONS",
             "Detanup01/gbe_fork",
             "LGPL-3.0",
         ];
         foreach (string token in requiredTokens)
         {
             Assert.Contains(token, notices, StringComparison.Ordinal);
+        }
+
+        // 1b. Drift-guard: every centrally pinned NuGet package in Directory.Packages.props
+        //     (plus transitive Apache-2.0 SQLitePCLRaw.* in Spawn.Core project.assets.json)
+        //     must match its documented version in THIRD-PARTY-NOTICES.txt.
+        Dictionary<string, string> cpmVersions = LoadCentralPackageVersions(repoRoot!);
+        Assert.NotEmpty(cpmVersions);
+        foreach ((string packageId, string version) in cpmVersions)
+        {
+            if (IsDotNetRuntimeExtensionPackage(packageId))
+            {
+                Assert.Contains(
+                    $".NET 10 Runtime Extensions & System Packages {version}",
+                    notices,
+                    StringComparison.Ordinal);
+                Assert.Contains(packageId, notices, StringComparison.Ordinal);
+            }
+            else
+            {
+                Assert.Contains(
+                    $"{packageId} {version}",
+                    notices,
+                    StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        string coreAssetsPath = Path.Combine(repoRoot!, "src", "Spawn.Core", "obj", "project.assets.json");
+        if (File.Exists(coreAssetsPath))
+        {
+            using var assetsDoc = JsonDocument.Parse(File.ReadAllText(coreAssetsPath));
+            if (assetsDoc.RootElement.TryGetProperty("libraries", out JsonElement libraries))
+            {
+                string? sqlitePclVersion = libraries.EnumerateObject()
+                    .Select(p => p.Name)
+                    .FirstOrDefault(n => n.StartsWith("SQLitePCLRaw.core/", StringComparison.OrdinalIgnoreCase))
+                    ?.Split('/', 2)[1];
+                Assert.False(string.IsNullOrWhiteSpace(sqlitePclVersion), "Expected SQLitePCLRaw.core in Spawn.Core project.assets.json.");
+                Assert.Contains($"SQLitePCLRaw.* {sqlitePclVersion}", notices, StringComparison.Ordinal);
+            }
         }
 
         // 2. installer/spawn.nsi installs the staged app folder as is (Workers\Trainer\ and
@@ -263,6 +304,8 @@ print(json.dumps({"ok": True, "selfInJob": bool(in_job_out.value)}))
         Assert.Contains("!define SPAWN_START_MENU_DIR \"$SMPROGRAMS\"", activeNsiText, StringComparison.Ordinal);
         Assert.Contains("!define SPAWN_DESKTOP_DIR \"$DESKTOP\"", activeNsiText, StringComparison.Ordinal);
         Assert.Contains("${ElseIfNot} ${Silent}", activeNsiText, StringComparison.Ordinal);
+        Assert.Contains("Copyright (c) 2026 ChialeCode. MIT.", activeNsiText, StringComparison.Ordinal);
+        Assert.DoesNotContain("Apache-2.0", activeNsiText, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("TerminateProcess", activeNsiText, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("taskkill", activeNsiText, StringComparison.OrdinalIgnoreCase);
         string[] recursiveRemovals = activeNsiLines
@@ -379,9 +422,11 @@ print(json.dumps({"ok": True, "selfInJob": bool(in_job_out.value)}))
             string stagedTrainerExe = Path.Combine(stagedAppDir, "Workers", "Trainer", "Spawn.TrainerWorker.exe");
             string stagedTrainerDll = Path.Combine(stagedAppDir, "Workers", "Trainer", "Spawn.TrainerWorker.dll");
             string stagedNotices = Path.Combine(stagedAppDir, "THIRD-PARTY-NOTICES.txt");
+            string stagedLicense = Path.Combine(stagedAppDir, "LICENSE");
             Assert.True(File.Exists(stagedTrainerExe), $"Missing staged worker executable: {stagedTrainerExe}");
             Assert.True(File.Exists(stagedTrainerDll), $"Missing staged worker assembly: {stagedTrainerDll}");
             Assert.True(File.Exists(stagedNotices), $"Missing staged THIRD-PARTY-NOTICES.txt: {stagedNotices}");
+            Assert.True(File.Exists(stagedLicense), $"Missing staged LICENSE: {stagedLicense}");
             Assert.Empty(Directory.GetFiles(stagedAppDir, "Spawn.TrainerWorker*", SearchOption.TopDirectoryOnly));
             AssertCleanHostPackagedRootIsolation(stagedAppDir);
             // W10: Dev channel strips native *.pdb (e.g., libSkiaSharp.pdb) while preserving managed Spawn.*.pdb
@@ -402,20 +447,26 @@ print(json.dumps({"ok": True, "selfInJob": bool(in_job_out.value)}))
             string installedTrainerExe = Path.Combine(isolatedInstallDir, "Workers", "Trainer", "Spawn.TrainerWorker.exe");
             string installedTrainerDll = Path.Combine(isolatedInstallDir, "Workers", "Trainer", "Spawn.TrainerWorker.dll");
             string installedNoticesPath = Path.Combine(isolatedInstallDir, "THIRD-PARTY-NOTICES.txt");
+            string installedLicensePath = Path.Combine(isolatedInstallDir, "LICENSE");
             Assert.True(File.Exists(installedExe));
             Assert.True(File.Exists(installedOverlayExe));
             Assert.True(File.Exists(installedTrainerExe), $"Missing installed worker executable: {installedTrainerExe}");
             Assert.True(File.Exists(installedTrainerDll), $"Missing installed worker assembly: {installedTrainerDll}");
             Assert.True(File.Exists(Path.Combine(isolatedInstallDir, "VERSION.txt")));
             Assert.True(File.Exists(installedNoticesPath));
+            Assert.True(File.Exists(installedLicensePath));
             Assert.Empty(Directory.GetFiles(isolatedInstallDir, "Spawn.TrainerWorker*", SearchOption.TopDirectoryOnly));
             AssertCleanHostPackagedRootIsolation(isolatedInstallDir);
             Assert.Empty(Directory.GetFiles(isolatedInstallDir, "libSkiaSharp.pdb", SearchOption.AllDirectories));
             Assert.True(File.Exists(Path.Combine(isolatedInstallDir, "Spawn.Core.pdb")));
             Assert.True(File.Exists(Path.Combine(isolatedInstallDir, "Workers", "Trainer", "Spawn.TrainerWorker.pdb")));
+            Dictionary<string, string> cpmVersions = LoadCentralPackageVersions(repoRoot!);
             string installedNotices = await File.ReadAllTextAsync(installedNoticesPath);
-            Assert.Contains("SharpCompress 0.50.9", installedNotices, StringComparison.Ordinal);
-            Assert.Contains("AngleSharp 1.10.3", installedNotices, StringComparison.Ordinal);
+            string installedLicense = await File.ReadAllTextAsync(installedLicensePath);
+            Assert.Contains("MIT License", installedLicense, StringComparison.Ordinal);
+            Assert.Contains($"SharpCompress {cpmVersions["SharpCompress"]}", installedNotices, StringComparison.Ordinal);
+            Assert.Contains($"AngleSharp {cpmVersions["AngleSharp"]}", installedNotices, StringComparison.Ordinal);
+            Assert.Contains("Version 2.0, January 2004", installedNotices, StringComparison.Ordinal);
             Assert.Contains("AreWeAntiCheatYet", installedNotices, StringComparison.Ordinal);
             Assert.Contains("Detanup01/gbe_fork", installedNotices, StringComparison.Ordinal);
             Assert.True(File.Exists(Path.Combine(sandbox.DataDirectory, SpawnPaths.DevWorkspaceFileName)));
@@ -599,4 +650,29 @@ print(json.dumps({"ok": True, "selfInJob": bool(in_job_out.value)}))
         await proc.WaitForExitAsync(new CancellationTokenSource(TimeSpan.FromMinutes(3)).Token);
         return (proc.ExitCode, await outTask, await errTask);
     }
+
+    private static Dictionary<string, string> LoadCentralPackageVersions(string repoRoot)
+    {
+        string propsPath = Path.Combine(repoRoot, "Directory.Packages.props");
+        Assert.True(File.Exists(propsPath), $"Missing central package versions file: {propsPath}");
+        XDocument doc = XDocument.Load(propsPath);
+        var versions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (XElement elem in doc.Descendants().Where(e => e.Name.LocalName == "PackageVersion"))
+        {
+            string? id = elem.Attribute("Include")?.Value?.Trim();
+            string? ver = elem.Attribute("Version")?.Value?.Trim();
+            if (!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(ver))
+            {
+                versions[id] = ver;
+            }
+        }
+
+        return versions;
+    }
+
+    private static bool IsDotNetRuntimeExtensionPackage(string packageId) =>
+        packageId.StartsWith("Microsoft.Extensions.", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(packageId, "System.Drawing.Common", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(packageId, "System.IO.Hashing", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(packageId, "System.Security.Cryptography.ProtectedData", StringComparison.OrdinalIgnoreCase);
 }

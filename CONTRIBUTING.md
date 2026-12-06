@@ -23,7 +23,7 @@ SPAWN 面向 **Windows 10 (21H1, Build 19043+) / Windows 11 x64** 开发与运�
 ## 2. 最小开发与交付闭环
 
 1. **对齐契约**：确认目标所属里程碑（`M1`~`M6`）、需求编号（`REQ-*`）、架构决策（`D-*` / `ADR-*`）与模块规格（`docs/modules/*`）。
-2. **开源先行**：新增通用能力前按 [开源与架构规则](docs/dev-rules/architecture-and-open-source.md) 核查成熟活跃且兼容 `Apache-2.0` 的开源方案；上游限制记入[上游事项台账](docs/decisions/open-questions.md)。
+2. **开源先行**：新增通用能力前按 [开源与架构规则](docs/dev-rules/architecture-and-open-source.md) 核查成熟活跃且兼容 `MIT` 的开源方案；上游限制记入[上游事项台账](docs/decisions/open-questions.md)。
 3. **边界内实现**：严守 `Spawn.sln` 项目引用方向（见 [仓库地图](docs/dev-rules/repo-map.md)），绝不将内存修改、输入注入或机器视觉依赖引入 `Spawn.Host` 或 `Spawn.OverlayHost`。公共契约、SQLite Schema 或行为变更必须同轮同步对应文档与 `document-registry.json`。
 4. **本地门禁与自检**：运行下述质量门禁并对照 [REVIEW.md](REVIEW.md) 逐项自查；未执行的实机或外部环境检查诚实记录为 `not-run`。
 5. **小 PR、独立审查与合并**：按[开发流程](docs/dev-rules/development-workflow.md#change-loop)一个 issue 一个小 PR（分支 `<type>/<issue号>-<简短描述>`），PR 按模板写验证证据；CI 通过后由非作者按 [REVIEW.md](REVIEW.md) 审查，低风险由 Agent 合并，碰到[高风险清单](docs/dev-rules/development-workflow.md#high-risk)的等用户合并。
@@ -54,5 +54,5 @@ SPAWN 面向 **Windows 10 (21H1, Build 19043+) / Windows 11 x64** 开发与运�
 ## 5. 变更材料模板与开源许可
 
 - 按变更规模按需选用 [文档模板](docs/templates/README.md)：跨模块方案使用 [变更提案](docs/templates/change-proposal.md)，长期架构取舍使用 [ADR 模板](docs/templates/decision-record.md)，新增业务子域使用 [模块规格模板](docs/templates/module-spec.md)。
-- 本仓库自有代码与文档采用 [Apache License 2.0](LICENSE) 授权。提交代码或文档即代表贡献者确认其原创内容符合 DCO 声明并同意按 Apache-2.0 协议分发。
+- 本仓库自有代码与文档采用 [MIT License](LICENSE) 授权。提交代码或文档即代表贡献者确认其原创内容符合 DCO 声明并同意按 MIT 协议分发。
 - Issues 与 Pull Request 只允许协作者创建；外部反馈、问题交流与功能建议请用 [Discussions](https://github.com/chialecode/spawn/discussions)。安全漏洞请按 [SECURITY.md](SECURITY.md) 通过 GitHub 私密漏洞报告通道提交。

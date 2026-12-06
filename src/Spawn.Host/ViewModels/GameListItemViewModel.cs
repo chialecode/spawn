@@ -49,6 +49,9 @@ public sealed partial class GameListItemViewModel : ObservableObject
     private ActiveGameSession? _activeSession;
 
     [ObservableProperty]
+    private GameSteamLaunchSettings _steamLaunchSettings = new();
+
+    [ObservableProperty]
     private int _unlockedAchievements;
 
     [ObservableProperty]
@@ -120,6 +123,23 @@ public sealed partial class GameListItemViewModel : ObservableObject
     public bool HasAntiCheatBadge => Record.AntiCheatTier != AntiCheatTier.Tier0 && !HasVerifiedOfflineBypassBadge;
     public string VerifiedOfflineBypassBadgeText => HasVerifiedOfflineBypassBadge ? "离线模式 · 可用修改器" : string.Empty;
 
+    public bool IsOfficialSteamLaunchTarget =>
+        Record.PlatformSource == PlatformSource.SteamLocal && Record.SteamAppId is > 0;
+
+    public bool IsSteamLaunchBlockedByAntiCheat =>
+        !IsOfficialSteamLaunchTarget && Record.AntiCheatTier >= AntiCheatTier.Tier2;
+
+    public bool IsSteamLaunchConfigured =>
+        SteamLaunchSettings.LaunchMode == GameLaunchMode.Steam && !IsSteamLaunchBlockedByAntiCheat;
+
+    public string LaunchModeBadgeText => IsSteamLaunchConfigured ? "通过 Steam 启动" : string.Empty;
+
+    public string LaunchModeBadgeToolTip => IsSteamLaunchConfigured
+        ? (IsOfficialSteamLaunchTarget
+            ? $"默认通过 Steam 官方协议（steam://rungameid/{Record.SteamAppId}）启动，启用 Steam Input 手柄映射"
+            : "默认通过 Steam 非 Steam 快捷方式启动，启用 Steam Input 手柄映射（可在「游戏属性与启动设置」修改）")
+        : string.Empty;
+
     /// <summary>
     /// True when <see cref="CoverImage"/> comes from a dedicated poster/cover/hero asset (safe for UniformToFill poster card rendering).
     /// </summary>
@@ -155,7 +175,9 @@ public sealed partial class GameListItemViewModel : ObservableObject
     public string LiveActivityStateText => LiveActivityState switch
     {
         PlaySessionActivityState.Launching => "正在启动",
-        PlaySessionActivityState.ShellBreakingWatch => "等待游戏窗口",
+        PlaySessionActivityState.ShellBreakingWatch => ActiveSession?.LaunchedViaSteam == true
+            ? "等待 Steam 启动"
+            : "等待游戏窗口",
         PlaySessionActivityState.Active => "游玩中",
         PlaySessionActivityState.Background => "在后台",
         PlaySessionActivityState.Afk => "挂机中",
@@ -394,6 +416,20 @@ public sealed partial class GameListItemViewModel : ObservableObject
 
         ActiveSession = session;
         NotifyDerivedProperties();
+    }
+
+    public void UpdateSteamLaunchSettings(GameSteamLaunchSettings? settings)
+    {
+        GameSteamLaunchSettings normalized = settings ?? new GameSteamLaunchSettings();
+        if (Equals(SteamLaunchSettings, normalized))
+        {
+            return;
+        }
+
+        SteamLaunchSettings = normalized;
+        OnPropertyChanged(nameof(IsSteamLaunchConfigured));
+        OnPropertyChanged(nameof(LaunchModeBadgeText));
+        OnPropertyChanged(nameof(LaunchModeBadgeToolTip));
     }
 
     public void UpdateAchievementCounts(int unlocked, int total, string? channelStatus = null)
@@ -652,6 +688,11 @@ public sealed partial class GameListItemViewModel : ObservableObject
         OnPropertyChanged(nameof(HasAntiCheatBadge));
         OnPropertyChanged(nameof(AntiCheatTechnicalText));
         OnPropertyChanged(nameof(VerifiedOfflineBypassBadgeText));
+        OnPropertyChanged(nameof(IsOfficialSteamLaunchTarget));
+        OnPropertyChanged(nameof(IsSteamLaunchBlockedByAntiCheat));
+        OnPropertyChanged(nameof(IsSteamLaunchConfigured));
+        OnPropertyChanged(nameof(LaunchModeBadgeText));
+        OnPropertyChanged(nameof(LaunchModeBadgeToolTip));
         OnPropertyChanged(nameof(HasPosterCover));
         OnPropertyChanged(nameof(HasFallbackIcon));
         OnPropertyChanged(nameof(IsCoverIconFallback));

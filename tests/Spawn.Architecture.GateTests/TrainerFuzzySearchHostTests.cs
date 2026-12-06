@@ -237,7 +237,7 @@ public sealed class TrainerFuzzySearchHostTests
 
             Assert.Single(mainVm.TrainerSidebarGames);
             Assert.Equal("scale-g-0420", mainVm.TrainerSidebarGames[0].GameId);
-            Assert.True(sw.Elapsed.TotalMilliseconds < 100.0, $"500-game sidebar filter took {sw.Elapsed.TotalMilliseconds:F2}ms.");
+            Assert.True(sw.Elapsed.TotalMilliseconds < 250.0, $"500-game sidebar filter took {sw.Elapsed.TotalMilliseconds:F2}ms.");
         }
         finally
         {

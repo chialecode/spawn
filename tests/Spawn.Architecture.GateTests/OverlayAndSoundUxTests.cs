@@ -105,7 +105,7 @@ public sealed class OverlayAndSoundUxTests
     }
 
     [Fact]
-    public void OverlayToastWindow_SteamHeaderGridEllipsisAndTwoLineDescription_NeverPushesRareBadgeOffscreen()
+    public void OverlayToastWindow_SteamDesktopStyle_Enforces283x70LayoutSharp44IconRareHaloAndDynamicThreeLineBudget()
     {
         RunOnSta(() =>
         {
@@ -113,62 +113,244 @@ public sealed class OverlayAndSoundUxTests
             var window = new OverlayToastWindow(silentPlayer);
             try
             {
-                string veryLongTitle = "The Elder Scrolls V: Skyrim Anniversary Definitive Ultra Director's Cut Extended Edition (2026)";
-                string twoLineDesc = "在不死亡超过五次且不触发任何隐藏机关的前提下连续完成全部核心章节并开启最终秘境终点大门";
+                const int steamW = 283;
+                const int steamH = 70;
+                string longDesc = "在不死亡超过五次且不触发任何隐藏机关的前提下连续完成全部核心章节并开启最终秘境终点大门";
 
+                // 1. Non-rare Steam toast with 1-line title + long description -> 2-line description budget (MaxHeight=32), rare halo hidden.
                 window.PrepareForHeadlessRender(new OverlayToastRequest
                 {
-                    GameTitle = veryLongTitle,
-                    AchievementApiName = "ACH_LONG",
-                    DisplayName = "超长标题成就验证测试条目名称不会撑破布局",
-                    Description = twoLineDesc,
+                    GameTitle = "LIMBO",
+                    AchievementApiName = "ACH_COMMON_STEAM",
+                    DisplayName = "方向错误",
+                    Description = longDesc,
                     Theme = OverlayThemeKind.Steam,
-                    IsRare = true,
+                    IsRare = false,
+                    GlobalPercent = 42.5,
+                    MuteSound = true,
+                    SoundVolume = 0.0,
+                });
+
+                Assert.Equal(OverlayToastWindow.SteamWindowWidthDip, window.Width);
+                Assert.Equal(OverlayToastWindow.SteamWindowHeightDip, window.Height);
+
+                FrameworkElement stage = window.VisualStage;
+                Assert.Equal(new Thickness(0), stage.Margin);
+                Assert.True(stage.ClipToBounds);
+
+                stage.Measure(new Size(steamW, steamH));
+                stage.Arrange(new Rect(0, 0, steamW, steamH));
+                stage.UpdateLayout();
+
+                // UseLayoutRounding="True" snaps odd DIP widths (e.g., 283 at 150% DPI = 424.5px -> 424px = 282.67 DIP) within <= 1 DIP.
+                Assert.InRange(stage.ActualWidth, steamW - 1.0, steamW + 1.0);
+                Assert.InRange(stage.ActualHeight, steamH - 1.0, steamH + 1.0);
+
+                // Obsolete non-authentic Steam header row, amber pill badge, and bottom progress bar must be removed.
+                Assert.Null(window.FindName("SteamHeaderText"));
+                Assert.Null(window.FindName("SteamRareBadge"));
+                Assert.Null(window.FindName("SteamProgressScale"));
+
+                var steamCard = Assert.IsType<Border>(window.FindName("SteamCard"));
+                var steamWatermark = Assert.IsType<Grid>(window.FindName("SteamWatermarkLayer"));
+                var steamIconFrame = Assert.IsType<Border>(window.FindName("SteamIconFrame"));
+                var steamRareGlow = Assert.IsType<Grid>(window.FindName("SteamRareGlowLayer"));
+                var steamTitle = Assert.IsType<TextBlock>(window.FindName("SteamTitleText"));
+                var steamDesc = Assert.IsType<TextBlock>(window.FindName("SteamDescText"));
+                var shimmerCanvas = Assert.IsType<Canvas>(window.FindName("ShimmerCanvas"));
+
+                Assert.Equal(Visibility.Visible, steamCard.Visibility);
+                Assert.Equal(Visibility.Collapsed, shimmerCanvas.Visibility);
+                Assert.Equal(new CornerRadius(0), steamCard.CornerRadius);
+                Assert.Equal(new Thickness(0), steamCard.BorderThickness);
+                Assert.True(steamCard.ClipToBounds);
+                Assert.Equal(0.05, steamWatermark.Opacity, precision: 3);
+
+                var bgBrush = Assert.IsType<RadialGradientBrush>(steamCard.Background);
+                Assert.Equal(BrushMappingMode.RelativeToBoundingBox, bgBrush.MappingMode);
+                Assert.Equal(new Point(0, 0), bgBrush.Center);
+                Assert.Equal(new Point(0, 0), bgBrush.GradientOrigin);
+                Assert.Equal(1.5542, bgBrush.RadiusX, precision: 4);
+                Assert.Equal(1.0, bgBrush.RadiusY, precision: 3);
+                Assert.Equal(Color.FromRgb(0x23, 0x26, 0x2E), bgBrush.GradientStops[0].Color);
+                Assert.Equal(Color.FromRgb(0x0E, 0x14, 0x1B), bgBrush.GradientStops[1].Color);
+
+                // 44x44 sharp square icon with zero corner radius and zero border.
+                Assert.Equal(44.0, steamIconFrame.Width);
+                Assert.Equal(44.0, steamIconFrame.Height);
+                Assert.Equal(new CornerRadius(0), steamIconFrame.CornerRadius);
+                Assert.Equal(new Thickness(0), steamIconFrame.BorderThickness);
+
+                // Non-rare achievement hides SteamRareGlowLayer completely.
+                Assert.Equal(Visibility.Collapsed, steamRareGlow.Visibility);
+                int commonGoldenPixels = CountGoldenHaloPixels(stage, steamW, steamH);
+
+                // Typography & 1-line title -> 2-line description (MaxHeight = 32, total <= 48px inside 50px content area).
+                Assert.Equal(12.0, steamTitle.FontSize);
+                Assert.Equal(16.0, steamTitle.LineHeight);
+                Assert.Equal(Color.FromRgb(0xFF, 0xFF, 0xFF), Assert.IsType<SolidColorBrush>(steamTitle.Foreground).Color);
+                Assert.Equal(TextTrimming.CharacterEllipsis, steamTitle.TextTrimming);
+                Assert.Equal(12.0, steamDesc.FontSize);
+                Assert.Equal(16.0, steamDesc.LineHeight);
+                Assert.Equal(Color.FromRgb(0x8B, 0x92, 0x9A), Assert.IsType<SolidColorBrush>(steamDesc.Foreground).Color);
+                Assert.Equal(TextTrimming.CharacterEllipsis, steamDesc.TextTrimming);
+                Assert.Equal(Visibility.Visible, steamDesc.Visibility);
+                Assert.True(steamTitle.ActualHeight <= 16.5, $"Expected 1-line title <= 16.5px, got {steamTitle.ActualHeight}");
+                Assert.Equal(32.0, steamDesc.MaxHeight);
+                Assert.True(steamDesc.ActualHeight > 20.0 && steamDesc.ActualHeight <= 32.5, $"Expected 2-line desc in (20, 32.5], got {steamDesc.ActualHeight}");
+                Assert.True(steamTitle.ActualHeight + steamDesc.ActualHeight <= 48.5);
+
+                // 2. Rare (<10%) Steam toast with 2-line title + long description -> dynamically tightens desc to 1 line (MaxHeight=16) and reveals golden halo.
+                window.PrepareForHeadlessRender(new OverlayToastRequest
+                {
+                    GameTitle = "The Elder Scrolls V: Skyrim",
+                    AchievementApiName = "ACH_RARE_LONG_TITLE",
+                    DisplayName = "超长两行标题成就验证条目名称确保动态收紧描述行高不溢出",
+                    Description = longDesc,
+                    Theme = OverlayThemeKind.Steam,
+                    IsRare = false,
                     GlobalPercent = 1.8,
                     MuteSound = true,
                     SoundVolume = 0.0,
                 });
 
-                var stage = window.VisualStage;
-                const double renderW = 404;
-                const double renderH = 112;
-                stage.Measure(new Size(renderW, renderH));
-                stage.Arrange(new Rect(0, 0, renderW, renderH));
+                stage.Measure(new Size(steamW, steamH));
+                stage.Arrange(new Rect(0, 0, steamW, steamH));
                 stage.UpdateLayout();
 
-                var steamHeader = Assert.IsType<TextBlock>(window.FindName("SteamHeaderText"));
-                var steamRareBadge = Assert.IsType<Border>(window.FindName("SteamRareBadge"));
-                var steamTitle = Assert.IsType<TextBlock>(window.FindName("SteamTitleText"));
-                var steamDesc = Assert.IsType<TextBlock>(window.FindName("SteamDescText"));
+                Assert.Equal(Visibility.Visible, steamRareGlow.Visibility);
+                int rareGoldenPixels = CountGoldenHaloPixels(stage, steamW, steamH);
+                Assert.True(
+                    rareGoldenPixels > commonGoldenPixels + 40,
+                    $"Expected rare golden halo to render visible amber/gold pixels around icon (rare={rareGoldenPixels}, common={commonGoldenPixels}).");
+
+                Assert.True(steamTitle.ActualHeight > 20.0 && steamTitle.ActualHeight <= 32.5, $"Expected 2-line title in (20, 32.5], got {steamTitle.ActualHeight}");
+                Assert.Equal(16.0, steamDesc.MaxHeight);
+                Assert.True(steamDesc.ActualHeight <= 16.5, $"Expected desc dynamically clamped to 1 line (<= 16.5px), got {steamDesc.ActualHeight}");
+                Assert.True(steamTitle.ActualHeight + steamDesc.ActualHeight <= 48.5, $"Combined Steam text height overflowed 48px budget: {steamTitle.ActualHeight + steamDesc.ActualHeight}");
+                Point descBottomLeft = steamDesc.TransformToAncestor(stage).Transform(new Point(0, steamDesc.ActualHeight));
+                Assert.True(descBottomLeft.Y <= steamH, $"Steam description overflowed 70px card height ({descBottomLeft.Y} > {steamH}).");
+
+                // 3. Empty description collapses SteamDescText cleanly without fabricating a header fallback.
+                window.PrepareForHeadlessRender(new OverlayToastRequest
+                {
+                    GameTitle = "LIMBO",
+                    AchievementApiName = "ACH_NO_DESC",
+                    DisplayName = "无描述成就",
+                    Description = "   ",
+                    Theme = OverlayThemeKind.Steam,
+                    IsRare = true,
+                    GlobalPercent = null,
+                    MuteSound = true,
+                    SoundVolume = 0.0,
+                });
+                Assert.Equal(Visibility.Visible, steamRareGlow.Visibility);
+                Assert.Equal(Visibility.Collapsed, steamDesc.Visibility);
+
+                // 4. PS5 & Xbox themes preserve their 424x132 capsule dimensions, 10px stage margin, shimmer canvas, and text wrapping intact.
+                window.PrepareForHeadlessRender(new OverlayToastRequest
+                {
+                    GameTitle = "LIMBO",
+                    AchievementApiName = "ACH_PS5_KEEP",
+                    DisplayName = "金杯回归保护",
+                    Description = longDesc,
+                    Theme = OverlayThemeKind.Ps5Trophy,
+                    IsRare = true,
+                    GlobalPercent = 4.2,
+                    MuteSound = true,
+                    SoundVolume = 0.0,
+                });
+                Assert.Equal(OverlayToastWindow.ClassicWindowWidthDip, window.Width);
+                Assert.Equal(OverlayToastWindow.ClassicWindowHeightDip, window.Height);
+                Assert.Equal(new Thickness(OverlayToastWindow.ClassicStageMarginDip), stage.Margin);
+                Assert.False(stage.ClipToBounds);
+                Assert.Equal(Visibility.Visible, shimmerCanvas.Visibility);
+
                 var ps5Grade = Assert.IsType<TextBlock>(window.FindName("Ps5GradeLabel"));
                 var ps5Desc = Assert.IsType<TextBlock>(window.FindName("Ps5DescText"));
                 var xboxHeader = Assert.IsType<TextBlock>(window.FindName("XboxHeaderText"));
                 var xboxDesc = Assert.IsType<TextBlock>(window.FindName("XboxDescText"));
-
-                // Steam header container must be a Grid(*, Auto) rather than a DockPanel so long titles shrink cleanly.
-                var headerGrid = Assert.IsType<Grid>(VisualTreeHelper.GetParent(steamHeader));
-                Assert.Equal(2, headerGrid.ColumnDefinitions.Count);
-                Assert.True(headerGrid.ColumnDefinitions[0].Width.IsStar);
-                Assert.True(headerGrid.ColumnDefinitions[1].Width.IsAuto);
-
-                // All headers and titles must trim with CharacterEllipsis.
-                Assert.Equal(TextTrimming.CharacterEllipsis, steamHeader.TextTrimming);
-                Assert.Equal(TextTrimming.CharacterEllipsis, steamTitle.TextTrimming);
                 Assert.Equal(TextTrimming.CharacterEllipsis, ps5Grade.TextTrimming);
                 Assert.Equal(TextTrimming.CharacterEllipsis, xboxHeader.TextTrimming);
-
-                // All 3 theme descriptions support 2-line wrap without single-line truncation.
-                Assert.Equal(TextWrapping.Wrap, steamDesc.TextWrapping);
                 Assert.Equal(TextWrapping.Wrap, ps5Desc.TextWrapping);
                 Assert.Equal(TextWrapping.Wrap, xboxDesc.TextWrapping);
-                Assert.True(steamDesc.MaxHeight >= 30, $"Expected SteamDesc MaxHeight >= 30 for 2 lines, got {steamDesc.MaxHeight}");
-                Assert.True(steamDesc.ActualHeight > 20, $"Expected wrapped description to span 2 lines (>20px), got {steamDesc.ActualHeight}");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
 
-                // SteamRareBadge remains completely visible inside the card bounds despite the 95-char game title.
-                Assert.Equal(Visibility.Visible, steamRareBadge.Visibility);
-                Assert.True(steamRareBadge.ActualWidth >= 40, $"Expected SteamRareBadge ActualWidth >= 40, got {steamRareBadge.ActualWidth}");
-                Point badgeTopRight = steamRareBadge.TransformToAncestor(stage).Transform(new Point(steamRareBadge.ActualWidth, 0));
-                Assert.True(badgeTopRight.X <= renderW, $"SteamRareBadge overflowed stage width ({badgeTopRight.X} > {renderW}).");
+    [Fact]
+    public void OverlayToastWindow_SteamFlushCornerPositioningSlideOffsetsAndHoldDuration_PreservePs5AndXboxMetrics()
+    {
+        // 1. Hold duration: Steam defaults to 5000ms while honoring explicit DisplayDurationMs and custom DurationMs.
+        Assert.Equal(5000, OverlayToastWindow.ResolveHoldDurationMs(MakeToast("STEAM_DEF", durationMs: 4500, theme: OverlayThemeKind.Steam)));
+        Assert.Equal(2200, OverlayToastWindow.ResolveHoldDurationMs(MakeToast("STEAM_ACCEL", durationMs: 4500, theme: OverlayThemeKind.Steam) with { DisplayDurationMs = 2200 }));
+        Assert.Equal(4500, OverlayToastWindow.ResolveHoldDurationMs(MakeToast("STEAM_EXPLICIT_DISP", durationMs: 4500, theme: OverlayThemeKind.Steam) with { DisplayDurationMs = 4500 }));
+        Assert.Equal(3200, OverlayToastWindow.ResolveHoldDurationMs(MakeToast("STEAM_CUSTOM", durationMs: 3200, theme: OverlayThemeKind.Steam)));
+        Assert.Equal(4500, OverlayToastWindow.ResolveHoldDurationMs(MakeToast("PS5_DEF", durationMs: 4500, theme: OverlayThemeKind.Ps5Trophy)));
+        Assert.Equal(4500, OverlayToastWindow.ResolveHoldDurationMs(MakeToast("XBOX_DEF", durationMs: 4500, theme: OverlayThemeKind.XboxRare)));
+
+        // 2. Slide offsets & duration: Steam slides ±70px over 300ms linear; PS5/Xbox stay ±22px.
+        Assert.Equal(300, OverlayToastWindow.SteamSlideDurationMs);
+        Assert.Equal(70.0, OverlayToastWindow.ComputeSlideOffsetY(OverlayThemeKind.Steam, OverlayPositionKind.BottomRight));
+        Assert.Equal(70.0, OverlayToastWindow.ComputeSlideOffsetY(OverlayThemeKind.Steam, OverlayPositionKind.BottomLeft));
+        Assert.Equal(70.0, OverlayToastWindow.ComputeSlideOffsetY(OverlayThemeKind.Steam, OverlayPositionKind.BottomCenter));
+        Assert.Equal(-70.0, OverlayToastWindow.ComputeSlideOffsetY(OverlayThemeKind.Steam, OverlayPositionKind.TopRight));
+        Assert.Equal(-70.0, OverlayToastWindow.ComputeSlideOffsetY(OverlayThemeKind.Steam, OverlayPositionKind.TopLeft));
+        Assert.Equal(-70.0, OverlayToastWindow.ComputeSlideOffsetY(OverlayThemeKind.Steam, OverlayPositionKind.TopCenter));
+        Assert.Equal(22.0, OverlayToastWindow.ComputeSlideOffsetY(OverlayThemeKind.Ps5Trophy, OverlayPositionKind.BottomRight));
+        Assert.Equal(-22.0, OverlayToastWindow.ComputeSlideOffsetY(OverlayThemeKind.XboxRare, OverlayPositionKind.TopLeft));
+
+        // 3. Corner placement: Steam sits 0px flush at 100% and 150% DPI; PS5/Xbox keep 18 DIP screen margin.
+        Assert.Equal(0.0, OverlayToastWindow.GetScreenMarginDip(OverlayThemeKind.Steam));
+        Assert.Equal(18.0, OverlayToastWindow.GetScreenMarginDip(OverlayThemeKind.Ps5Trophy));
+        Assert.Equal(18.0, OverlayToastWindow.GetScreenMarginDip(OverlayThemeKind.XboxRare));
+
+        var work150 = new OverlayMonitorPlacement.MonitorPlacementBounds(0, 0, 2560, 1392, 144, 144, UsesFullscreenMonitorBounds: false);
+        int steamW150 = (int)Math.Round(OverlayToastWindow.SteamWindowWidthDip * 1.5);
+        int steamH150 = (int)Math.Round(OverlayToastWindow.SteamWindowHeightDip * 1.5);
+
+        Assert.Equal((2560 - steamW150, 1392 - steamH150), OverlayToastWindow.ComputeTargetPhysicalPosition(work150, steamW150, steamH150, OverlayPositionKind.BottomRight, OverlayThemeKind.Steam));
+        Assert.Equal((0, 1392 - steamH150), OverlayToastWindow.ComputeTargetPhysicalPosition(work150, steamW150, steamH150, OverlayPositionKind.BottomLeft, OverlayThemeKind.Steam));
+        Assert.Equal((2560 - steamW150, 0), OverlayToastWindow.ComputeTargetPhysicalPosition(work150, steamW150, steamH150, OverlayPositionKind.TopRight, OverlayThemeKind.Steam));
+        Assert.Equal((0, 0), OverlayToastWindow.ComputeTargetPhysicalPosition(work150, steamW150, steamH150, OverlayPositionKind.TopLeft, OverlayThemeKind.Steam));
+        Assert.Equal(((2560 - steamW150) / 2, 0), OverlayToastWindow.ComputeTargetPhysicalPosition(work150, steamW150, steamH150, OverlayPositionKind.TopCenter, OverlayThemeKind.Steam));
+        Assert.Equal(((2560 - steamW150) / 2, 1392 - steamH150), OverlayToastWindow.ComputeTargetPhysicalPosition(work150, steamW150, steamH150, OverlayPositionKind.BottomCenter, OverlayThemeKind.Steam));
+
+        int classicW150 = (int)Math.Round(OverlayToastWindow.ClassicWindowWidthDip * 1.5);
+        int classicH150 = (int)Math.Round(OverlayToastWindow.ClassicWindowHeightDip * 1.5);
+        int margin150 = (int)Math.Round(18.0 * 1.5); // 27px
+        Assert.Equal((2560 - classicW150 - margin150, 1392 - classicH150 - margin150), OverlayToastWindow.ComputeTargetPhysicalPosition(work150, classicW150, classicH150, OverlayPositionKind.BottomRight, OverlayThemeKind.Ps5Trophy));
+        Assert.Equal((margin150, margin150), OverlayToastWindow.ComputeTargetPhysicalPosition(work150, classicW150, classicH150, OverlayPositionKind.TopLeft, OverlayThemeKind.XboxRare));
+
+        // 4. Entrance pre-show setup keeps Opacity=0, TranslateY=±70, Scale=1.0 for Steam (vs TranslateY=±22, Scale=0.96 for PS5).
+        RunOnSta(() =>
+        {
+            using var silentPlayer = new SynthesizedUnlockSoundPlayer(forceSilent: true);
+            var window = new OverlayToastWindow(silentPlayer);
+            try
+            {
+                var translate = Assert.IsType<TranslateTransform>(window.FindName("StageTranslate"));
+                var scale = Assert.IsType<ScaleTransform>(window.FindName("StageScale"));
+
+                window.PrepareForEntranceBeforeAnimation(MakeToast("STEAM_ENTER", theme: OverlayThemeKind.Steam) with { Position = OverlayPositionKind.BottomRight });
+                Assert.Equal(0.0, window.VisualStage.Opacity, precision: 3);
+                Assert.Equal(70.0, translate.Y, precision: 3);
+                Assert.Equal(1.0, scale.ScaleX, precision: 3);
+                Assert.Equal(1.0, scale.ScaleY, precision: 3);
+
+                window.PrepareForEntranceBeforeAnimation(MakeToast("STEAM_ENTER_TOP", theme: OverlayThemeKind.Steam) with { Position = OverlayPositionKind.TopRight });
+                Assert.Equal(0.0, window.VisualStage.Opacity, precision: 3);
+                Assert.Equal(-70.0, translate.Y, precision: 3);
+
+                window.PrepareForEntranceBeforeAnimation(MakeToast("PS5_ENTER", theme: OverlayThemeKind.Ps5Trophy) with { Position = OverlayPositionKind.BottomRight });
+                Assert.Equal(0.0, window.VisualStage.Opacity, precision: 3);
+                Assert.Equal(22.0, translate.Y, precision: 3);
+                Assert.Equal(0.96, scale.ScaleX, precision: 3);
+                Assert.Equal(0.96, scale.ScaleY, precision: 3);
             }
             finally
             {
@@ -643,6 +825,29 @@ public sealed class OverlayAndSoundUxTests
         Assert.True(
             color.B > color.G + 30 && color.R > color.G + 15,
             $"Expected Xbox purple-dominant color for {label}, got #{color.R:X2}{color.G:X2}{color.B:X2}.");
+    }
+
+    private static int CountGoldenHaloPixels(FrameworkElement stage, int width, int height)
+    {
+        var rtb = new RenderTargetBitmap(width, height, 96.0, 96.0, PixelFormats.Pbgra32);
+        rtb.Render(stage);
+        byte[] pixels = new byte[width * height * 4];
+        rtb.CopyPixels(pixels, width * 4, 0);
+
+        int goldenPixels = 0;
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            byte b = pixels[i];
+            byte g = pixels[i + 1];
+            byte r = pixels[i + 2];
+            byte a = pixels[i + 3];
+            if (a > 20 && r >= 120 && g >= 80 && r > b + 45 && g > b + 20)
+            {
+                goldenPixels++;
+            }
+        }
+
+        return goldenPixels;
     }
 
     private static void RunOnSta(Action action)

@@ -398,7 +398,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public IReadOnlyList<NamedOption<OverlayThemeKind>> OverlayThemeOptions { get; } =
     [
-        new(OverlayThemeKind.Steam, "Steam 经典"),
+        new(OverlayThemeKind.Steam, "Steam 原版样式"),
         new(OverlayThemeKind.Ps5Trophy, "PS5 奖杯（100% 自动白金连发）"),
         new(OverlayThemeKind.XboxRare, "Xbox 稀有紫钻"),
     ];

@@ -1212,6 +1212,19 @@
                                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                                    VerticalAlignment="Center" />
                                         <Border CornerRadius="4"
+                                                Background="{DynamicResource InfoBannerBackgroundBrush}"
+                                                BorderBrush="{DynamicResource InfoBannerBorderBrush}"
+                                                BorderThickness="1"
+                                                Padding="6,1.5"
+                                                Margin="8,0,0,0"
+                                                VerticalAlignment="Center"
+                                                Visibility="{Binding HasActiveTrainerArtifactBadge, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="{Binding ActiveTrainerArtifactBadgeText}"
+                                                       FontSize="{StaticResource FontSizeMeta}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource AccentBrush}" />
+                                        </Border>
+                                        <Border CornerRadius="4"
                                                 BorderThickness="1"
                                                 Padding="6,1.5"
                                                 Margin="8,0,0,0"
@@ -1416,7 +1429,7 @@
                                             </Popup>
                                         </Grid>
                                     </WrapPanel>
-                                    <TextBlock Text="点「匹配修改器」在线搜索；已有修改器文件可以直接拖进来，或从「⋯」导入（.exe .zip .rar .7z）"
+                                    <TextBlock Text="点「匹配修改器」在线搜索；已有修改器或修改表可以直接拖进来，或从「⋯」导入（.exe .ct .cetrainer .zip .rar .7z）"
                                                FontSize="{StaticResource FontSizeCaption}"
                                                Foreground="{DynamicResource SecondaryTextBrush}"
                                                TextWrapping="Wrap"
@@ -1711,7 +1724,102 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Multi-EXE Archive Selection Card -->
+                    <!-- Cheat Engine Missing / Invalid Guidance Card (Mode C, zero bundling/downloading) -->
+                    <Border CornerRadius="8"
+                            Background="{DynamicResource WarningSoftBannerBackgroundBrush}"
+                            BorderBrush="{DynamicResource WarningSoftBannerBorderBrush}"
+                            BorderThickness="1"
+                            Padding="12,10"
+                            Margin="0,8,0,0"
+                            Visibility="{Binding ShowCheatEngineMissingCard, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <TextBlock Text="需要本机安装官方 Cheat Engine 才能打开此修改表"
+                                       FontSize="{StaticResource FontSizeBody}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource Tier1BadgeForegroundBrush}"
+                                       TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding CheatEngineMissingMessage}"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Foreground="{DynamicResource PrimaryTextBrush}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,4,0,8" />
+                            <WrapPanel Orientation="Horizontal">
+                                <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
+                                        Height="28"
+                                        Padding="12,0"
+                                        FontSize="{StaticResource FontSizeCaption}"
+                                        Margin="0,0,8,0"
+                                        Content="前往修改器设置"
+                                        Command="{Binding OpenTrainerSettingsCommand}" />
+                                <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
+                                        Height="28"
+                                        Padding="12,0"
+                                        FontSize="{StaticResource FontSizeCaption}"
+                                        Content="前往官网"
+                                        ToolTip="在浏览器打开 https://www.cheatengine.org/"
+                                        Command="{Binding OpenCheatEngineOfficialWebsiteCommand}" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Collapsible Read-Only Companion Readme Preview (随包说明) -->
+                    <Border CornerRadius="8"
+                            Background="{DynamicResource SubtleSurfaceBrush}"
+                            BorderBrush="{DynamicResource DividerBrush}"
+                            BorderThickness="1"
+                            Padding="12,8"
+                            Margin="0,8,0,0"
+                            Visibility="{Binding HasCompanionReadmes, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <DockPanel LastChildFill="False">
+                                <TextBlock Text="{Binding CompanionReadmeHeaderText}"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource PrimaryTextBrush}"
+                                           VerticalAlignment="Center"
+                                           DockPanel.Dock="Left" />
+                                <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
+                                        Height="24"
+                                        Padding="10,0"
+                                        FontSize="{StaticResource FontSizeCaption}"
+                                        Content="{Binding CompanionReadmeToggleText}"
+                                        Command="{Binding ToggleReadmePreviewCommand}"
+                                        DockPanel.Dock="Right" />
+                            </DockPanel>
+                            <StackPanel Margin="0,8,0,0"
+                                        Visibility="{Binding IsReadmePreviewExpanded, Converter={StaticResource BoolToVis}}">
+                                <ComboBox Width="280"
+                                          Height="28"
+                                          HorizontalAlignment="Left"
+                                          Margin="0,0,0,6"
+                                          ItemsSource="{Binding CompanionReadmes}"
+                                          SelectedItem="{Binding SelectedCompanionReadme, Mode=TwoWay}"
+                                          DisplayMemberPath="RelativePath"
+                                          Visibility="{Binding HasMultipleCompanionReadmes, Converter={StaticResource BoolToVis}}" />
+                                <TextBox Text="{Binding ActiveCompanionReadmeContent, Mode=OneWay}"
+                                         IsReadOnly="True"
+                                         TextWrapping="Wrap"
+                                         AcceptsReturn="True"
+                                         MaxHeight="180"
+                                         VerticalScrollBarVisibility="Auto"
+                                         HorizontalScrollBarVisibility="Disabled"
+                                         Padding="8,6"
+                                         FontSize="{StaticResource FontSizeCaption}"
+                                         Background="{DynamicResource PageBackgroundBrush}"
+                                         Foreground="{DynamicResource PrimaryTextBrush}"
+                                         BorderBrush="{DynamicResource DividerBrush}"
+                                         BorderThickness="1" />
+                                <TextBlock Text="说明文件较长，已仅展示前 64 KB；可从右上角「⋯ → 打开修改器文件夹」查看完整内容。"
+                                           FontSize="{StaticResource FontSizeCaption}"
+                                           Foreground="{DynamicResource MutedTextBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,4,0,0"
+                                           Visibility="{Binding IsActiveCompanionReadmeTruncated, Converter={StaticResource BoolToVis}}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Multi-EXE / Multi-Table Archive Selection Card -->
                     <Border CornerRadius="8"
                             Background="{DynamicResource SubtleSurfaceBrush}"
                             BorderBrush="{DynamicResource AccentBrush}"
@@ -1720,17 +1828,17 @@
                             Margin="0,8,0,0"
                             Visibility="{Binding ShowMultiExecutablePicker, Converter={StaticResource BoolToVis}}">
                         <StackPanel>
-                            <TextBlock Text="压缩包里有多个程序，请选择修改器主程序（其他程序不会运行）"
+                            <TextBlock Text="压缩包里有多个可选文件，请选择要使用的修改器或修改表（其他文件不会运行）"
                                        FontSize="{StaticResource FontSizeBody}"
                                        FontWeight="SemiBold"
                                        TextWrapping="Wrap" />
                             <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
-                                <ComboBox Width="340"
+                                <ComboBox Width="380"
                                           Height="30"
                                           Margin="0,0,8,4"
                                           ItemsSource="{Binding PendingExecutableChoices}"
                                           SelectedItem="{Binding SelectedExecutableChoice, Mode=TwoWay}"
-                                          DisplayMemberPath="RelativePath" />
+                                          DisplayMemberPath="DisplaySummary" />
                                 <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
                                         Height="30"
                                         Padding="14,0"
@@ -5363,6 +5471,19 @@
                                                                Foreground="{DynamicResource SecondaryTextBrush}"
                                                                VerticalAlignment="Center" />
                                                     <Border CornerRadius="4"
+                                                            Background="{DynamicResource InfoBannerBackgroundBrush}"
+                                                            BorderBrush="{DynamicResource InfoBannerBorderBrush}"
+                                                            BorderThickness="1"
+                                                            Padding="6,1"
+                                                            Margin="8,0,0,0"
+                                                            VerticalAlignment="Center"
+                                                            Visibility="{Binding HasArtifactKindBadge, Converter={StaticResource BoolToVis}}">
+                                                        <TextBlock Text="{Binding ArtifactKindBadgeText}"
+                                                                   FontSize="{StaticResource FontSizeMeta}"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource AccentBrush}" />
+                                                    </Border>
+                                                    <Border CornerRadius="4"
                                                             Background="{DynamicResource SubtleSurfaceBrush}"
                                                             BorderBrush="{DynamicResource DividerBrush}"
                                                             BorderThickness="1"
@@ -7156,6 +7277,143 @@
                                                     VerticalAlignment="Center" />
                                         </Grid>
                                     </Border>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 2.5 Cheat Engine (.ct / .cetrainer) Local Executable Configuration (Mode C) -->
+                            <Border BorderBrush="{DynamicResource DividerBrush}"
+                                    BorderThickness="0,0,0,1"
+                                    Padding="0,16,0,18">
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                                            <TextBlock Text="Cheat Engine（.ct 修改表）"
+                                                       FontSize="{StaticResource FontSizeBody}"
+                                                       FontWeight="SemiBold"
+                                                       VerticalAlignment="Center" />
+                                            <Border CornerRadius="5"
+                                                    Background="{DynamicResource SubtleSurfaceBrush}"
+                                                    BorderBrush="{DynamicResource DividerBrush}"
+                                                    BorderThickness="1"
+                                                    Padding="7,2"
+                                                    Margin="10,0,0,0"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding CheatEngineStatusBadgeText}"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource SecondaryTextBrush}" />
+                                            </Border>
+                                        </WrapPanel>
+                                        <Button Grid.Column="1"
+                                                Style="{StaticResource SecondaryCapsuleButtonStyle}"
+                                                Height="30"
+                                                Padding="12,0"
+                                                FontSize="{StaticResource FontSizeCaption}"
+                                                Content="前往官网"
+                                                ToolTip="在浏览器打开官方站点 https://www.cheatengine.org/"
+                                                Command="{Binding OpenCheatEngineOfficialWebsiteCommand}" />
+                                    </Grid>
+
+                                    <TextBlock Text="{Binding CheatEngineStatusSummaryText}"
+                                               FontSize="{StaticResource FontSizeCaption}"
+                                               Foreground="{DynamicResource SecondaryTextBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,8,0,10" />
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Grid.Column="0"
+                                                Height="34"
+                                                Margin="0,0,10,0"
+                                                CornerRadius="17"
+                                                Background="{DynamicResource CapsuleInputBackgroundBrush}"
+                                                BorderBrush="{DynamicResource ControlBorderBrush}"
+                                                BorderThickness="1"
+                                                Padding="14,0">
+                                            <Grid>
+                                                <TextBlock Text="留空自动检测，或选择本机官方 cheatengine-x86_64.exe"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Foreground="{DynamicResource MutedTextBrush}"
+                                                           VerticalAlignment="Center"
+                                                           IsHitTestVisible="False"
+                                                           Visibility="{Binding CheatEngineExecutablePathInput, Converter={StaticResource StrNotEmptyToVis}, ConverterParameter=Invert}" />
+                                                <TextBox Text="{Binding CheatEngineExecutablePathInput, UpdateSourceTrigger=PropertyChanged}"
+                                                         Background="Transparent"
+                                                         BorderThickness="0"
+                                                         Foreground="{DynamicResource PrimaryTextBrush}"
+                                                         CaretBrush="{DynamicResource AccentBrush}"
+                                                         FontFamily="{StaticResource SpawnMonoFont}"
+                                                         FontSize="{StaticResource FontSizeBody}"
+                                                         VerticalContentAlignment="Center" />
+                                            </Grid>
+                                        </Border>
+                                        <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
+                                                    Height="34"
+                                                    Padding="12,0"
+                                                    Content="浏览选择…"
+                                                    Command="{Binding BrowseCheatEngineExecutableCommand}" />
+                                            <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
+                                                    Height="34"
+                                                    Padding="12,0"
+                                                    Margin="6,0,0,0"
+                                                    Content="应用"
+                                                    Command="{Binding ApplyCheatEnginePathCommand}" />
+                                            <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
+                                                    Height="34"
+                                                    Padding="12,0"
+                                                    Margin="6,0,0,0"
+                                                    Content="自动检测"
+                                                    Command="{Binding AutoDetectCheatEngineCommand}" />
+                                            <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
+                                                    Height="34"
+                                                    Padding="12,0"
+                                                    Margin="6,0,0,0"
+                                                    Content="清除"
+                                                    Command="{Binding ClearCheatEnginePathCommand}"
+                                                    Visibility="{Binding HasConfiguredCheatEnginePath, Converter={StaticResource BoolToVis}}" />
+                                        </WrapPanel>
+                                    </Grid>
+
+                                    <Border CornerRadius="8"
+                                            Background="{DynamicResource InfoBannerBackgroundBrush}"
+                                            BorderBrush="{DynamicResource InfoBannerBorderBrush}"
+                                            BorderThickness="1"
+                                            Padding="12,10"
+                                            Margin="0,10,0,0"
+                                            Visibility="{Binding IsCheatEngineMissing, Converter={StaticResource BoolToVis}}">
+                                        <DockPanel LastChildFill="False">
+                                            <TextBlock Text="本机未安装或未找到官方 Cheat Engine。SPAWN 不内置也不代下载，请自行前往官网安装后点「自动检测」。"
+                                                       FontSize="{StaticResource FontSizeCaption}"
+                                                       Foreground="{DynamicResource PrimaryTextBrush}"
+                                                       TextWrapping="Wrap"
+                                                       VerticalAlignment="Center"
+                                                       MaxWidth="560"
+                                                       DockPanel.Dock="Left" />
+                                            <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
+                                                    Height="28"
+                                                    Padding="12,0"
+                                                    FontSize="{StaticResource FontSizeCaption}"
+                                                    Content="打开官网"
+                                                    ToolTip="https://www.cheatengine.org/"
+                                                    Command="{Binding OpenCheatEngineOfficialWebsiteCommand}"
+                                                    VerticalAlignment="Center"
+                                                    DockPanel.Dock="Right" />
+                                        </DockPanel>
+                                    </Border>
+
+                                    <CheckBox Style="{StaticResource ModernSwitchCheckBoxStyle}"
+                                              Content="以管理员身份启动 Cheat Engine（修改游戏内存通常需要）"
+                                              ToolTip="开启时按需单次 UAC 提权启动（Level 2 High IL）；关闭时以普通权限启动（Level 1 Medium IL），严禁注册计划任务" helpers:TechnicalDetail.ToolTipOnly="True"
+                                              IsChecked="{Binding CheatEnginePreferElevated, Mode=TwoWay}"
+                                              Margin="0,12,0,0" />
                                 </StackPanel>
                             </Border>
 

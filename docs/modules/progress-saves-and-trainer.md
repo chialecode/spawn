@@ -34,7 +34,7 @@
 
 - **严禁触碰任何受保护联网游戏**：修改器检索、下载、沙箱启动与热键代理**仅对 `Tier 0` 或已通过零 AC 硬验票的 `VerifiedOfflineBypass` 混合单机开放**；守卫处于 `ProtectedRunning` / `ResidualGuardWatch` / `MandatoryCooldown15s` 任一锁定态时，Host 与 Worker 双重拒绝执行。
 - **严禁对外部修改器注入 Hook DLL 或改写其二进制**：否决 `MinHook` 拦截 `PlaySoundW` / `winmm.dll`，否决 `UpdateResourceW` 替换 PE `MID`/`MIDI` 资源（保 SHA-256 钉扎、降杀软启发式）。
-- **`M3` 不做 `.CT` 执行引擎与内存数值扫描器**；不接入 FearlessRevolution、OpenCheatTables 或任何商业聚合门户的自动抓取；不建设任何修改器二进制中转/镜像服务器。
+- **`M3` 不做自研 `.CT` 内存执行引擎与内存数值扫描器**（归属 `M6`）；但前置交付 **Cheat Engine 合规模式 C 与 `.ct` / `.cetrainer` 本地安全托管**（详见 §4.9，严格零内置、零镜像、零代下载 CE 二进制）；不接入 FearlessRevolution、OpenCheatTables 或任何商业聚合门户的自动抓取；不建设任何修改器二进制中转/镜像服务器。
 - **严禁复制或移植 `GPL`/`AGPL` 参考管理器代码、正则或标题词典**（`D-29`、`NFR-07`）。
 
 ---
@@ -386,7 +386,22 @@ stateDiagram-v2
 - 安全视觉：修复 `AntiCheatBadgeText` 硬编码绿色——`Tier 0` 不显示徽标、`Tier 1` 琥珀 `#F59E0B`、`Tier 2/3` 警戒红 `#DC2626`（玩家文案：`Tier 1/3`「网游 · 不能用修改器」，`Tier 2`「有反作弊 · 修改器受限」），`VerifiedOfflineBypass` 显示「离线模式 · 可用修改器」；受保护联网游戏的 `修改器` 页签仅渲染安全围栏说明卡（物理不渲染下载/启动控件）；混合单机渲染可展开离线校验面板（实时 AC 进程/驱动清零状态 + 显式确认勾选）；守卫非 `IdleSafe` 时顶部常驻等宽倒计时横幅并置灰运行/热键控件；`vgk.sys` 空闲驻留显示可折叠橙色警示条。
 - 热键列表虚拟化；深浅主题与 `1000 DIP` 窄窗口无截断。
 
-### 4.9 `M6` 收窄原生修改后端（`REQ-PRG-07`、`D-29`，预留）
+### 4.9 Cheat Engine 合规模式 C 与 `.ct` / `.cetrainer` 本地安全托管（`#120`，`D-29` 前置交付）
+
+1. **本机官方 Cheat Engine 探测与严格零分发红线**：
+   - `CheatEngineLocator`（`ICheatEngineLocator`）只读扫描 `%ProgramFiles%\Cheat Engine*`、`%ProgramFiles(x86)%\Cheat Engine*` 及 `HKLM`/`HKCU` 卸载注册表，按版本号降序与架构优先级（`cheatengine-x86_64-SSE4-AVX2.exe` > `cheatengine-x86_64.exe` > `Cheat Engine.exe` > `cheatengine-i386.exe`）定位本机已安装的官方 Cheat Engine，或校验用户在「设置 → 修改器」手动指定的路径（拒绝 UNC/设备路径/相对穿越/重解析点/非 PE 或 DLL）；
+   - 配置项 `trainer.cheat_engine_exe_path` 与独立提权偏好 `trainer.cheat_engine_prefer_elevated`（默认 `true`，可关闭以 Level 1 Medium IL 启动）持久化至既有 `app_settings`（零数据库 Schema 版本升级）；
+   - 本机缺失或未配置时仅展示面向玩家的引导与官方主站外链 `https://www.cheatengine.org/`，**严禁随包分发、内置、镜像或自动代下载任何 Cheat Engine 安装包或二进制**。
+2. **本地导入一等公民扩展与随包说明保留**：
+   - 本地文件选择与窗口拖放一等公民支持直接导入 `.ct`、`.cetrainer` 及含上述文件的 `.zip`/`.rar`/`.7z`；
+   - `.ct` XML 使用 `DtdProcessing.Prohibit` + `XmlResolver = null` + `MaxCharactersFromEntities = 0`（上限 `16 MiB`）严格校验根节点 `<CheatTable>` 并拒绝任何 DTD/XXE/损坏伪装负载；`.cetrainer` 支持 `<CheatTable>` XML、`CHEAT` 二进制头及合法 PE 形态（上限 `64 MiB`）；多条目压缩包沿用显式选择器由用户指定主条目，不静默猜测执行；
+   - 保留同包内伴随纯文本说明文件（`.txt`/`.md`/`.nfo`，单文件预览上限 `64 KiB`，拒绝重解析点，只读纯文本展示、绝不执行）及 `.ct` 内置 `<Comments>`，在修改器工作台提供折叠式「随包说明」只读预览；目录卡片载体类型由 `SandboxRelativePath` 扩展名推导为 `TrainerArtifactKind`（`Executable` / `CheatTable` / `CheatEngineTrainer`），来源标示为「本地导入 · Cheat Engine 表格」。
+3. **全链路反作弊围栏、TOCTOU 与 Worker 模式 C 启动**：
+   - 启动 `.ct`/`.cetrainer` 完整经过 `ITrainerSafetyGate`（`Tier 0` / `VerifiedOfflineBypass` 硬验票、15 秒余温冷却锁、运行期 2 秒急停看门狗、`ISensitiveWorkerShutdownHook` 清场）、启动前轻量存档快照与 `StopWithGameExit` 退出联动，并跳过 FLiNG `A0` INI/MIDI 预写；
+   - `Spawn.TrainerWorker` 的 `TrainerLaunchValidator` 独立复核沙箱内 `.ct`/`.cetrainer` 边界、无重解析点与钉扎 `SHA-256`（并持 `FileShare.Read` 锁防 TOCTOU），同时独立校验本机官方 CE `.exe` 的合法 PE 结构；
+   - `CheatEngineSandboxJob` 在 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = ON`、`BREAKAWAY_OK = OFF`、`SILENT_BREAKAWAY_OK = OFF` 作业对象内原子拉起 CE，仅以严格边界转义传递单个已钉扎表格路径（非 ASCII 路径优先 `GetShortPathNameW`，8.3 不可用时通过临时纯 ASCII NTFS Directory Junction 桥接并在结束时严格非递归摘除）；`Spawn.Host`、`Spawn.OverlayHost` 与 `Spawn.TrainerWorker` 继续保持既有零敏感 API 导入表门禁。
+
+### 4.10 `M6` 收窄原生修改后端（`REQ-PRG-07`、`D-29`，预留）
 
 - **范围**：声明式原生修改包 + 静态指针链 / 基础纯汇编 `.CT` 子集；复杂 Lua / `{$c}` / Mono 表经模式 C 外部唤起用户本机 Cheat Engine。
 - **CE `<Offsets>` 逆序解引用铁律**：经核验 Cheat Engine `MemoryRecordUnit.pas`，`<Offsets><Offset>18</Offset><Offset>A0</Offset><Offset>48</Offset></Offsets>` 自底向上存储，解引用必须 `offsets.Reverse()`：`ReadPtr(ReadPtr(ModuleBase + BaseDisp) + 0x48) + 0xA0` 最后 `+ 0x18`。

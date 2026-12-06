@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Spawn.Contracts;
 using Spawn.Core;
+using Spawn.Modules.Progress.Catalog;
 
 namespace Spawn.Modules.Progress.Runtime;
 
@@ -23,6 +24,7 @@ public sealed class TrainerRuntimeService : ITrainerRuntimeService, IDisposable,
     private readonly ITrainerBackend _backend;
     private readonly IGameLaunchService _gameLaunchService;
     private readonly ITrainerElevationAdvisor _elevationAdvisor;
+    private readonly ICheatEngineLocator _cheatEngineLocator;
     private readonly ILogger<TrainerRuntimeService> _logger;
     private readonly ISaveTimeMachineService? _saveTimeMachineService;
     private readonly Func<string, IReadOnlyList<SafeProcessEntry>> _directoryProcessFinder;
@@ -74,7 +76,8 @@ public sealed class TrainerRuntimeService : ITrainerRuntimeService, IDisposable,
         ILogger<TrainerRuntimeService>? logger = null,
         ISaveTimeMachineService? saveTimeMachineService = null,
         Func<string, IReadOnlyList<SafeProcessEntry>>? directoryProcessFinder = null,
-        TimeSpan? preTrainerSnapshotTimeout = null)
+        TimeSpan? preTrainerSnapshotTimeout = null,
+        ICheatEngineLocator? cheatEngineLocator = null)
     {
         _database = database ?? throw new ArgumentNullException(nameof(database));
         _paths = paths ?? throw new ArgumentNullException(nameof(paths));
@@ -85,6 +88,7 @@ public sealed class TrainerRuntimeService : ITrainerRuntimeService, IDisposable,
         _backend = backend ?? throw new ArgumentNullException(nameof(backend));
         _gameLaunchService = gameLaunchService ?? throw new ArgumentNullException(nameof(gameLaunchService));
         _elevationAdvisor = elevationAdvisor ?? new TrainerElevationAdvisor();
+        _cheatEngineLocator = cheatEngineLocator ?? new CheatEngineLocator();
         _logger = logger ?? NullLogger<TrainerRuntimeService>.Instance;
         _saveTimeMachineService = saveTimeMachineService;
         _directoryProcessFinder = directoryProcessFinder
@@ -216,6 +220,34 @@ public sealed class TrainerRuntimeService : ITrainerRuntimeService, IDisposable,
 
             TrainerSettingsDto settings = await _database.GetTrainerSettingsAsync(launchToken).ConfigureAwait(false);
             string sandboxRoot = _paths.ResolveTrainerSandboxDirectory(settings.CustomSandboxRoot, requirePureAscii: false);
+            bool isCheatEngineArtifact = trainer.IsCheatEngineArtifact;
+            CheatEngineDetectionResult? cheatEngineResolution = null;
+
+            // 2.5 Mode C: resolve & validate user-installed official Cheat Engine executable (strictly zero download/bundling).
+            if (isCheatEngineArtifact)
+            {
+                cheatEngineResolution = _cheatEngineLocator.Resolve(settings.CheatEngineExecutablePath);
+                if (!cheatEngineResolution.IsAvailable || string.IsNullOrWhiteSpace(cheatEngineResolution.ExecutablePath))
+                {
+                    TrainerLaunchFailureKind ceFailKind = cheatEngineResolution.Source == CheatEngineResolutionSource.InvalidConfiguredPath
+                        ? TrainerLaunchFailureKind.CheatEngineExecutableInvalid
+                        : TrainerLaunchFailureKind.CheatEngineNotConfigured;
+                    string ceErrorMessage = ceFailKind == TrainerLaunchFailureKind.CheatEngineExecutableInvalid
+                        ? $"已配置的 Cheat Engine 路径无效：{cheatEngineResolution.ValidationError} 请前往「设置 → 修改器」重新指定，或访问官网 {CheatEngineDetectionResult.OfficialWebsiteUrl} 安装。"
+                        : $"未检测到本机安装的官方 Cheat Engine，无法打开此修改表。SPAWN 不内置也不代下载 Cheat Engine，请前往官网 {CheatEngineDetectionResult.OfficialWebsiteUrl} 自行安装，并在「设置 → 修改器」中配置路径。";
+
+                    TransitionState(game.GameId, trainer.TrainerId, null, TrainerRuntimeState.Ready, ceErrorMessage);
+                    return new TrainerLaunchOutcome
+                    {
+                        Succeeded = false,
+                        FailureKind = ceFailKind,
+                        AllowanceDecision = allowance,
+                        IntegrityReport = integrity,
+                        GuidanceUrl = CheatEngineDetectionResult.OfficialWebsiteUrl,
+                        Message = ceErrorMessage,
+                    };
+                }
+            }
 
             // 3. Non-blocking pre-trainer save snapshot: prefer unified Save Time Machine, fallback to legacy engine.
             PreTrainerSnapshotResult? preSnapshot = null;
@@ -226,11 +258,20 @@ public sealed class TrainerRuntimeService : ITrainerRuntimeService, IDisposable,
             }
 
             // 4. Prepare zero-injection A0+A audio mute prior to spawning the external trainer.
-            TransitionState(game.GameId, trainer.TrainerId, null, TrainerRuntimeState.Launching, "正在拉起隔离 Worker 并启动修改器…");
-            TrainerAudioPolicy audioPolicy = options.AudioPolicyOverride ?? settings.ToAudioPolicy();
+            //    When launching Cheat Engine (Mode C), strictly skip FLiNG A0 INI/MIDI pre-write!
+            TransitionState(
+                game.GameId,
+                trainer.TrainerId,
+                null,
+                TrainerRuntimeState.Launching,
+                isCheatEngineArtifact ? "正在拉起隔离 Worker 并通过 Cheat Engine 打开修改表…" : "正在拉起隔离 Worker 并启动修改器…");
+            TrainerAudioPolicy baseAudioPolicy = options.AudioPolicyOverride ?? settings.ToAudioPolicy();
+            TrainerAudioPolicy effectiveAudioPolicy = isCheatEngineArtifact
+                ? baseAudioPolicy with { EnableA0 = false }
+                : baseAudioPolicy;
             try
             {
-                await _audioController.PrepareAsync(audioPolicy, sandboxRoot, launchToken).ConfigureAwait(false);
+                await _audioController.PrepareAsync(effectiveAudioPolicy, sandboxRoot, launchToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -246,9 +287,15 @@ public sealed class TrainerRuntimeService : ITrainerRuntimeService, IDisposable,
             string resolvedExePath = !string.IsNullOrWhiteSpace(integrity.ResolvedExecutablePath)
                 ? integrity.ResolvedExecutablePath!
                 : Path.GetFullPath(Path.Combine(sandboxRoot, trainer.SandboxRelativePath));
-            bool peRequiresAdmin = trainer.RequiresAdmin || _elevationAdvisor.InspectExecutableManifest(resolvedExePath).RequiresAdministrator;
+            bool cePreferElevated = options.CheatEnginePreferElevatedOverride ?? settings.CheatEnginePreferElevated;
+            bool peRequiresAdmin = isCheatEngineArtifact
+                ? cePreferElevated
+                : trainer.RequiresAdmin || _elevationAdvisor.InspectExecutableManifest(resolvedExePath).RequiresAdministrator;
 
             string sessionId = SpawnId.NewUlid();
+            TrainerLaunchOptions effectiveOptions = isCheatEngineArtifact
+                ? options with { HideOriginalWindow = false }
+                : options;
             var spec = new TrainerLaunchSpec
             {
                 SessionId = sessionId,
@@ -257,10 +304,13 @@ public sealed class TrainerRuntimeService : ITrainerRuntimeService, IDisposable,
                 SandboxRoot = sandboxRoot,
                 SandboxRelativePath = trainer.SandboxRelativePath,
                 ExpectedSha256 = trainer.FileSha256,
-                ExpectedArchitecture = trainer.PeMachine,
+                ExpectedArchitecture = isCheatEngineArtifact ? cheatEngineResolution!.PeMachine : trainer.PeMachine,
                 RequiresAdmin = peRequiresAdmin,
                 TargetGameIsElevated = targetGameElevated,
-                Options = options,
+                ArtifactKind = trainer.ArtifactKind,
+                CheatEngineExecutablePath = cheatEngineResolution?.ExecutablePath,
+                CheatEnginePreferElevated = cePreferElevated,
+                Options = effectiveOptions,
             };
 
             // 6. Activate isolated backend session.

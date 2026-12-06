@@ -77,6 +77,8 @@ public sealed record TrainerLaunchRequest
     public bool ScanCodeMode { get; init; }
     public bool StrictVanguardMode { get; init; }
     public string? GuardStateFilePath { get; init; }
+    public TrainerArtifactKind ArtifactKind { get; init; } = TrainerArtifactKind.Executable;
+    public string? CheatEngineExecutablePath { get; init; }
 }
 
 /// <summary>

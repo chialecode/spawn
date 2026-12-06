@@ -53,6 +53,7 @@ internal sealed class TrainerWorkerApplication
     private readonly Lock _sessionGate = new();
     private readonly Lock _windowVisibilityGate = new();
     private TrainerSandboxJob? _activeJob;
+    private CheatEngineSandboxJob? _activeCheatEngineJob;
     private string? _activeSessionId;
     private int _activeHoldMs = TrainerSettingsDto.DefaultHotkeyHoldMs;
     private CancellationTokenSource? _autoHideCts;
@@ -355,15 +356,30 @@ internal sealed class TrainerWorkerApplication
             });
         }
 
-        // Hold a deny-write handle on the verified image until CreateProcessW has mapped it (TOCTOU guard).
-        using FileStream? imageLock = TrainerLaunchValidator.OpenVerifiedImageLock(validated.ExecutableFullPath!, request.Sha256);
+        // Hold a deny-write handle on the verified sandbox target (trainer .exe or pinned .ct/.cetrainer) until CreateProcessW returns (TOCTOU guard).
+        string lockedTargetPath = validated.PinnedTableFullPath ?? validated.ExecutableFullPath!;
+        using FileStream? imageLock = TrainerLaunchValidator.OpenVerifiedImageLock(lockedTargetPath, request.Sha256);
         if (imageLock is null)
         {
             return Task.FromResult(new TrainerLaunchResponse
             {
                 Succeeded = false,
                 ErrorCode = "SHA256_MISMATCH",
-                ErrorMessage = "Trainer image changed or could not be locked after SHA-256 verification; launch refused.",
+                ErrorMessage = "Trainer image or table changed or could not be locked after SHA-256 verification; launch refused.",
+            });
+        }
+
+        // For Mode C, also hold a deny-write handle on the validated official Cheat Engine executable until CreateProcessW returns.
+        using FileStream? ceExecutableLock = validated.ArtifactKind != TrainerArtifactKind.Executable
+            ? TrainerLaunchValidator.OpenVerifiedCheatEnginePeLock(validated.ExecutableFullPath!)
+            : null;
+        if (validated.ArtifactKind != TrainerArtifactKind.Executable && ceExecutableLock is null)
+        {
+            return Task.FromResult(new TrainerLaunchResponse
+            {
+                Succeeded = false,
+                ErrorCode = "CHEAT_ENGINE_NOT_PE",
+                ErrorMessage = "Cheat Engine executable changed or could not be locked after PE verification; launch refused.",
             });
         }
 
@@ -375,10 +391,16 @@ internal sealed class TrainerWorkerApplication
             return Task.FromResult(safetyRejection);
         }
 
+        if (validated.ArtifactKind != TrainerArtifactKind.Executable)
+        {
+            return Task.FromResult(HandleCheatEngineModeCLaunch(client, request, validated));
+        }
+
         TrainerSandboxJob job;
         lock (_sessionGate)
         {
-            if (_activeJob is not null && !_activeJob.IsDisposed)
+            if ((_activeJob is not null && !_activeJob.IsDisposed)
+                || (_activeCheatEngineJob is not null && !_activeCheatEngineJob.IsDisposed))
             {
                 return Task.FromResult(new TrainerLaunchResponse
                 {
@@ -544,12 +566,16 @@ internal sealed class TrainerWorkerApplication
         }
 
         TrainerSandboxJob? job;
+        CheatEngineSandboxJob? ceJob;
         lock (_sessionGate)
         {
             job = _activeJob;
+            ceJob = _activeCheatEngineJob;
         }
 
-        if (job is null || job.IsDisposed)
+        bool hasStd = job is not null && !job.IsDisposed;
+        bool hasCe = ceJob is not null && !ceJob.IsDisposed;
+        if (!hasStd && !hasCe)
         {
             return new TrainerSetWindowVisibilityResponse
             {
@@ -565,7 +591,9 @@ internal sealed class TrainerWorkerApplication
                 CancelAutoHideSweep();
             }
 
-            int affected = job.SetWindowVisibility(request.Visible, _windowInterop);
+            int affected = hasCe
+                ? ceJob!.SetWindowVisibility(request.Visible, _windowInterop)
+                : job!.SetWindowVisibility(request.Visible, _windowInterop);
             return new TrainerSetWindowVisibilityResponse
             {
                 Succeeded = true,
@@ -619,17 +647,25 @@ internal sealed class TrainerWorkerApplication
     {
         CancelAutoHideSweep();
         TrainerSandboxJob? job;
+        CheatEngineSandboxJob? ceJob;
         string? sessionId;
         lock (_sessionGate)
         {
             job = _activeJob;
+            ceJob = _activeCheatEngineJob;
             sessionId = _activeSessionId ?? requestedSessionId;
             _activeJob = null;
+            _activeCheatEngineJob = null;
             _activeSessionId = null;
         }
 
         SandboxStopResult stopResult = new(Succeeded: true, TerminatedForcefully: false, TerminatedProcessCount: 0);
-        if (job is not null)
+        if (ceJob is not null)
+        {
+            Interlocked.Exchange(ref _sessionEndedSent, 1);
+            stopResult = await ceJob.StopAsync(Math.Max(0, gracefulTimeoutMs), _windowInterop, cancellationToken).ConfigureAwait(false);
+        }
+        else if (job is not null)
         {
             Interlocked.Exchange(ref _sessionEndedSent, 1);
             stopResult = await job.StopAsync(Math.Max(0, gracefulTimeoutMs), _windowInterop, cancellationToken).ConfigureAwait(false);
@@ -790,14 +826,137 @@ internal sealed class TrainerWorkerApplication
         public DateTimeOffset WrittenAtUtc { get; init; }
     }
 
+    private TrainerLaunchResponse HandleCheatEngineModeCLaunch(
+        TrainerPipeClient client,
+        TrainerLaunchRequest request,
+        ValidatedTrainerLaunchTarget validated)
+    {
+        CheatEngineSandboxJob ceJob;
+        lock (_sessionGate)
+        {
+            if ((_activeJob is not null && !_activeJob.IsDisposed)
+                || (_activeCheatEngineJob is not null && !_activeCheatEngineJob.IsDisposed))
+            {
+                return new TrainerLaunchResponse
+                {
+                    Succeeded = false,
+                    ErrorCode = "ALREADY_RUNNING",
+                    ErrorMessage = "Worker already hosts an active trainer sandbox job.",
+                };
+            }
+
+            ceJob = new CheatEngineSandboxJob();
+            _activeCheatEngineJob = ceJob;
+            _activeSessionId = request.SessionId;
+            _activeHoldMs = Math.Clamp(request.HotkeyHoldMs, TrainerSettingsDto.MinHotkeyHoldMs, TrainerSettingsDto.MaxHotkeyHoldMs);
+            Interlocked.Exchange(ref _sessionEndedSent, 0);
+        }
+
+        string sessionId = request.SessionId;
+        ceJob.ProcessCreated += (pid, imagePath) =>
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    if (client.IsConnected)
+                    {
+                        await client.NotifyAsync(
+                            TrainerIpcMethods.ProcessCreated,
+                            new TrainerProcessCreatedNotification
+                            {
+                                SessionId = sessionId,
+                                ProcessId = pid,
+                                ImagePath = imagePath,
+                                OccurredUtc = DateTimeOffset.UtcNow,
+                            },
+                            CancellationToken.None).ConfigureAwait(false);
+                    }
+                }
+                catch
+                {
+                    // Ignore notification errors during teardown.
+                }
+            });
+        };
+
+        ceJob.ActiveProcessZero += exitCode =>
+        {
+            if (Interlocked.Exchange(ref _sessionEndedSent, 1) != 0)
+            {
+                return;
+            }
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    if (client.IsConnected)
+                    {
+                        await client.NotifyAsync(
+                            TrainerIpcMethods.SessionEnded,
+                            new TrainerSessionEndedNotification
+                            {
+                                SessionId = sessionId,
+                                Reason = TrainerShutdownReason.TrainerExitedNaturally,
+                                ExitCode = exitCode,
+                                OccurredUtc = DateTimeOffset.UtcNow,
+                            },
+                            CancellationToken.None).ConfigureAwait(false);
+                    }
+                }
+                catch
+                {
+                    // Ignore notification errors during teardown.
+                }
+            });
+        };
+
+        SandboxLaunchResult launchResult = CheatEngineLaunchHelper.LaunchValidated(
+            ceJob,
+            validated,
+            request.HideOriginalWindow,
+            request.Sha256);
+        if (!launchResult.Succeeded)
+        {
+            lock (_sessionGate)
+            {
+                _activeCheatEngineJob = null;
+                _activeSessionId = null;
+            }
+
+            ceJob.Dispose();
+            return new TrainerLaunchResponse
+            {
+                Succeeded = false,
+                Win32ErrorCode = launchResult.Win32ErrorCode == 0 ? null : launchResult.Win32ErrorCode,
+                ErrorCode = launchResult.Win32ErrorCode is 225 or 226
+                    ? "ANTIVIRUS_QUARANTINED"
+                    : launchResult.Win32ErrorCode == 4551
+                        ? "SMART_APP_CONTROL_BLOCKED"
+                        : "CREATE_PROCESS_FAILED",
+                ErrorMessage = launchResult.ErrorMessage,
+            };
+        }
+
+        return new TrainerLaunchResponse
+        {
+            Succeeded = true,
+            TrainerPid = launchResult.RootProcessId,
+        };
+    }
+
     private void TerminateActiveJobImmediate()
     {
         CancelAutoHideSweep();
         TrainerSandboxJob? job;
+        CheatEngineSandboxJob? ceJob;
         lock (_sessionGate)
         {
             job = _activeJob;
+            ceJob = _activeCheatEngineJob;
             _activeJob = null;
+            _activeCheatEngineJob = null;
             _activeSessionId = null;
         }
 
@@ -805,6 +964,12 @@ internal sealed class TrainerWorkerApplication
         {
             job.TerminateNow();
             job.Dispose();
+        }
+
+        if (ceJob is not null)
+        {
+            ceJob.TerminateNow();
+            ceJob.Dispose();
         }
     }
 

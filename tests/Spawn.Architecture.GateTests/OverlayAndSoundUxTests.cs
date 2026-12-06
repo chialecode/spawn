@@ -1097,13 +1097,14 @@ public sealed class OverlayAndSoundUxTests
                 await vm.InitializeAsync();
                 Assert.False(vm.OverlayEnhanceRareAndPlatinumSound);
 
-                // 1. Steam theme test toast: non-rare (>=10%), ReplaceActivePreview=true, EnhanceRareAndPlatinumSound=false.
+                // 1. Steam theme test toast: non-rare (>=10%), default 5000ms Steam hold, ReplaceActivePreview=true, EnhanceRareAndPlatinumSound=false.
                 vm.SelectedOverlayTheme = OverlayThemeKind.Steam;
                 await vm.TriggerTestToastCommand.ExecuteAsync(null);
                 OverlayToastRequest steamToast = Assert.Single(recordingIpc.SentToasts);
                 Assert.True(steamToast.ReplaceActivePreview);
                 Assert.False(steamToast.IsRare);
                 Assert.Equal(42.5, steamToast.GlobalPercent);
+                Assert.Equal(OverlayToastWindow.SteamDefaultHoldDurationMs, OverlayToastWindow.ResolveHoldDurationMs(steamToast));
                 Assert.False(steamToast.EnhanceRareAndPlatinumSound);
                 Assert.False(SynthesizedUnlockSoundPlayer.ShouldUseEnhancedRareOrPlatinumSound(steamToast));
 

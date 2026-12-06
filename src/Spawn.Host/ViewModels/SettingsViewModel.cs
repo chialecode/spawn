@@ -1859,7 +1859,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             AudioOutputDeviceId = SelectedAudioOutputDeviceId,
             SoundVolume = Math.Clamp(OverlayVolumePercent / 100.0, 0.0, 1.0),
             MuteSound = OverlayMuteSound,
-            DurationMs = 4200,
             ReplaceActivePreview = true,
             EnhanceRareAndPlatinumSound = OverlayEnhanceRareAndPlatinumSound,
             SteamInstallDirectoryOverride = AppliedSteamInstallDirectoryOverride,

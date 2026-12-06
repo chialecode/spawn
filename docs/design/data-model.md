@@ -1,6 +1,6 @@
 # SPAWN 数据模型与存储格式正本（Data Model & Storage Specification）
 
-> **文档状态**：Active（M1 基线锁定；M3 同步 SQLite Schema `v4` 修改器四表与沙箱布局；M4 存档时间机器轨道同步 Schema `v5` 分支树、FastCDC CAS 与 32MB SPPK 云同步七表）
+> **文档状态**：Active（M1 基线锁定；M3 同步 SQLite Schema `v4` 修改器四表与沙箱布局；M4 存档时间机器轨道同步 Schema `v5` 分支树、FastCDC CAS 与 32MB SPPK 云同步七表；Schema `v6` 一次性复位存量 `overlay.enhance_rare_platinum_sound` 回归配置）
 > **适用范围**：`spawn.db` SQLite WAL 数据库契约、核心表结构 DDL、`SPAWN_Vault` 物理目录拓扑、`FastCDC` 分块算法与 `32MB SPPK` 云同步二进制协议
 > **关联文档**：[ADR-0004 存储与 Junction 拓扑](../decisions/0004-cas-fastcdc-storage-and-mod-junction-topology.md) · [系统顶层架构](system-architecture.md) · [存档与修改器规格](../modules/progress-saves-and-trainer.md) · [Mod 与极客工具规格](../modules/nexus-mods-and-utilities.md)
 

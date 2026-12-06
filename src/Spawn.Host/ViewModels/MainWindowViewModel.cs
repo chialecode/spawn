@@ -4547,10 +4547,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
-    private async Task HandlePreviewSingleAchievementToastAsync(AchievementRowViewModel row)
+    public static OverlayToastRequest BuildSingleAchievementPreviewToastRequest(
+        AchievementRowViewModel row,
+        OverlaySettingsDto overlayCfg,
+        string? steamInstallDirectoryOverride = null)
     {
-        OverlaySettingsDto overlayCfg = await _db.GetOverlaySettingsAsync().ConfigureAwait(true);
-        var req = new OverlayToastRequest
+        ArgumentNullException.ThrowIfNull(row);
+        ArgumentNullException.ThrowIfNull(overlayCfg);
+        return new OverlayToastRequest
         {
             GameId = row.GameId,
             GameTitle = row.GameTitle,
@@ -4569,7 +4573,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             SoundVolume = overlayCfg.SoundVolume,
             MuteSound = overlayCfg.MuteSound,
             DurationMs = 4200,
+            ReplaceActivePreview = true,
+            EnhanceRareAndPlatinumSound = overlayCfg.EnhanceRareAndPlatinumSound,
+            SteamInstallDirectoryOverride = steamInstallDirectoryOverride,
         };
+    }
+
+    private async Task HandlePreviewSingleAchievementToastAsync(AchievementRowViewModel row)
+    {
+        OverlaySettingsDto overlayCfg = await _db.GetOverlaySettingsAsync().ConfigureAwait(true);
+        string? steamOverride = await _db.GetSteamInstallDirectoryOverrideAsync().ConfigureAwait(true);
+        var req = BuildSingleAchievementPreviewToastRequest(row, overlayCfg, steamOverride);
 
         bool sent = await _overlayIpcClient.SendToastAsync(req).ConfigureAwait(true);
         ShowStatusBanner(sent ? $"已在弹窗中预览「{row.DisplayName}」" : "弹窗没能显示，请稍后再试", isError: !sent);

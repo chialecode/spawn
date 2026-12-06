@@ -361,6 +361,41 @@ public sealed class SpawnPathsDatabaseAndCredentialTests
     }
 
     [Fact]
+    public async Task Database_MigrationV6_ResetsLegacyEnhanceRarePlatinumSettingOnceAndPreservesLaterOptIn()
+    {
+        await using var sandbox = new TestSandbox();
+        await sandbox.Database.InitializeAsync();
+        Assert.Equal(SpawnDatabase.CurrentSchemaVersion, await sandbox.Database.GetSchemaVersionAsync());
+        Assert.False((await sandbox.Database.GetOverlaySettingsAsync()).EnhanceRareAndPlatinumSound);
+
+        // Simulate a pre-v6 database where PR #67 unconditionally persisted overlay.enhance_rare_platinum_sound = 'true'.
+        await sandbox.Database.SetSettingAsync(AppSettingKeys.OverlayEnhanceRareAndPlatinumSound, "true");
+        await using (var conn = new SqliteConnection($"Data Source={sandbox.Paths.DatabaseFilePath};Pooling=False"))
+        {
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM schema_migrations WHERE version = 6;";
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        using (var upgraded = new SpawnDatabase(sandbox.Paths))
+        {
+            await upgraded.InitializeAsync();
+            Assert.Equal(6, await upgraded.GetSchemaVersionAsync());
+            Assert.False((await upgraded.GetOverlaySettingsAsync()).EnhanceRareAndPlatinumSound);
+            Assert.Equal("false", await upgraded.GetSettingAsync(AppSettingKeys.OverlayEnhanceRareAndPlatinumSound));
+
+            // A user who later explicitly opts back in keeps 'true' across subsequent restarts (v6 is strictly one-shot).
+            await upgraded.SetSettingAsync(AppSettingKeys.OverlayEnhanceRareAndPlatinumSound, "true");
+        }
+
+        using var restarted = new SpawnDatabase(sandbox.Paths);
+        await restarted.InitializeAsync();
+        Assert.Equal(6, await restarted.GetSchemaVersionAsync());
+        Assert.True((await restarted.GetOverlaySettingsAsync()).EnhanceRareAndPlatinumSound);
+    }
+
+    [Fact]
     public async Task SpawnPaths_SteamClientSoundLocator_PrefersDesktopAchievementToastOverGamepadUiInSandbox()
     {
         await using var sandbox = new TestSandbox();

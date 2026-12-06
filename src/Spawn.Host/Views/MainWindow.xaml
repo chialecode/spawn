@@ -6798,6 +6798,27 @@
                                             </WrapPanel>
                                         </Grid>
                                     </Border>
+                                    <Border Padding="0,16,0,0"
+                                            Visibility="{Binding ShowSteamSoundStatus, Converter={StaticResource BoolToVis}}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                                <TextBlock Text="稀有与全成就播放专属合成音" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                <TextBlock Text="关闭时（默认），所有成就都播放 Steam 原版提示音；开启后，稀有成就与 100% 全成就改为播放 SPAWN 专属和弦提示音"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                                           Margin="0,4,0,0"
+                                                           TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <CheckBox Grid.Column="1"
+                                                      Style="{StaticResource ModernSwitchCheckBoxStyle}"
+                                                      IsChecked="{Binding OverlayEnhanceRareAndPlatinumSound, Mode=TwoWay}"
+                                                      VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
                                 </StackPanel>
                             </Expander>
                         </StackPanel>

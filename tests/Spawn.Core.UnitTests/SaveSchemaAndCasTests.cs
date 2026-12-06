@@ -18,7 +18,7 @@ public sealed class SaveSchemaAndCasTests
     {
         await using var sandbox = new TestSandbox();
         await sandbox.Database.InitializeAsync();
-        Assert.Equal(5, await sandbox.Database.GetSchemaVersionAsync());
+        Assert.Equal(SpawnDatabase.CurrentSchemaVersion, await sandbox.Database.GetSchemaVersionAsync());
 
         string gameId = SpawnId.NewUlid();
         await sandbox.Database.UpsertGameAsync(new GameRecord
@@ -60,7 +60,7 @@ public sealed class SaveSchemaAndCasTests
 
         using var reopened = new SpawnDatabase(sandbox.Paths);
         await reopened.InitializeAsync();
-        Assert.Equal(5, await reopened.GetSchemaVersionAsync());
+        Assert.Equal(SpawnDatabase.CurrentSchemaVersion, await reopened.GetSchemaVersionAsync());
         Assert.NotNull(await reopened.GetGameByIdAsync(gameId));
     }
 

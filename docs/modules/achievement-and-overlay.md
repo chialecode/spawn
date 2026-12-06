@@ -146,6 +146,7 @@ C# 解析引擎基于 `Span<T>` / `Utf8JsonReader` 实现，针对各流派历�
 1. **`gbe_fork` 无损赋能安全事务**：
    - 前置门禁：确认 `AntiCheatTier == Tier 0` 且路径不含 `\steamapps\common\`；
    - 将原 `steam_api(64).dll` 计算 `SHA-256` 后重命名为 `steam_api(64).dll.spawn_orig_bak` 写入 `achievement_enabler_backups`，再投射对应位数的开源 `Detanup01/gbe_fork` DLL 并在同级生成含完整中英文 Schema 的 `steam_settings\achievements.json` 与 `steam_appid.txt`。一键还原时校验备份哈希原位恢复并清理 `steam_settings\`。
+   - **既有 `configs.user.ini` 无损保留与非中文语言提示**：仅在目标 `steam_settings\` 尚不存在 `configs.user.ini` 时新建默认简体中文配置；若游戏目录已自带 `configs.user.ini`，则严格保持原文件逐字节不改写（保全玩家已有 `account_steamid` 与自定义语言设置），仅只读解析 `[user::general]` 下的 `language=` 并经 `GameLanguageCatalog` 归一化。若检测到保留配置为非中文（非 `schinese`/`tchinese`），通过 `GbeForkActivationResult`（`PreservedConfigLanguageCode`、`HasPreservedNonChineseConfig`）向宿主返回符合 `D-37` 玩家文案规范的非侵入式状态提示，并在全局反馈条提供可点击的「切换语言」快捷按钮，无论从游戏库还是成就中心触发激活均可直达该游戏的「游戏属性与启动设置…」并自动滚动定位至「游戏语言」卡片，由玩家显式决定是否一键切换为简体中文。
 2. **隐藏成就中文真相补全与可选 API Key 增强瀑布流**：
    - 官方 Steam `GetSchemaForGame/v2` 接口默认要求个人 Web API Key，且会将所有 `hidden=1` 隐藏成就的达成描述直接抹空！
    - SPAWN 采用默认零配置三级瀑布流（并兼容玩家在设置中可选填入个人免费 Steam Web API Key 走 DPAPI `.sec` 加密作为 Steamrip 官方 `schinese` Schema 高速增强源，不配亦 100% 正常运作）：① 优先读取游戏目录自带的 `steam_settings\achievements.json` 或本机 `<Steam>\appcache\stats\UserGameStatsSchema_<AppId>.bin`；② 调用免 Key 公共接口 `ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2` 获取全球解锁率（`< 10.0%` 标记为稀有成就）；③ 从社区成就百科镜像（SteamHunters / Exophase `zh-CN` 页解析）补全隐藏成就揭晓描述。

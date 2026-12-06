@@ -3131,7 +3131,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             GbeForkActivationResult res = await _achievementService.ActivateGbeForkAsync(game.GameId).ConfigureAwait(true);
             await EnqueueLibraryReloadAsync(
                 LibraryReloadRequest.PreserveCurrent(dirtyAchievementGameId: game.GameId)).ConfigureAwait(true);
-            ShowStatusBanner(res.Message, isError: !res.Succeeded);
+            string bannerMessage = FormatGbeForkActivationStatusMessage(res, UiPreferences.Instance.ShowTechnicalDetails);
+            ShowStatusBanner(
+                bannerMessage,
+                isError: !res.Succeeded,
+                autoDismiss: !(res.Succeeded && res.HasPreservedNonChineseConfig));
         }
         catch (Exception ex)
         {
@@ -3141,6 +3145,19 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             IsBusyWorking = false;
         }
+    }
+
+    /// <summary>
+    /// Formats the status banner shown after activating the offline achievement patch,
+    /// adding a non-intrusive D-37 switch-language hint when an existing non-Chinese
+    /// user language configuration was preserved untouched.
+    /// </summary>
+    public static string FormatGbeForkActivationStatusMessage(
+        GbeForkActivationResult result,
+        bool showTechnicalDetails = false)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        return result.FormatActivationStatusMessage(showTechnicalDetails);
     }
 
     [RelayCommand]

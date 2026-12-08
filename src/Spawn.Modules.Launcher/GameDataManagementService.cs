@@ -94,15 +94,26 @@ public sealed class GameDataManagementService : IGameDataManagementService
         bool refreshOnlineRules = false,
         CancellationToken cancellationToken = default)
     {
+        var (entries, _, _) = await InspectGameDataInternalAsync(gameId, refreshOnlineRules, cancellationToken)
+            .ConfigureAwait(false);
+        return entries;
+    }
+
+    private async Task<(IReadOnlyList<GameDataEntryDto> Entries, HashSet<string> TrustedRuleEntryIds, HashSet<string> UserCustomEntryIds)>
+        InspectGameDataInternalAsync(
+            string gameId,
+            bool refreshOnlineRules,
+            CancellationToken cancellationToken)
+    {
         if (string.IsNullOrWhiteSpace(gameId))
         {
-            return [];
+            return ([], new HashSet<string>(StringComparer.OrdinalIgnoreCase), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
         }
 
         var game = await _database.GetGameByIdAsync(gameId, cancellationToken).ConfigureAwait(false);
         if (game is null)
         {
-            return [];
+            return ([], new HashSet<string>(StringComparer.OrdinalIgnoreCase), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
         }
 
         var effectiveOptions = await ResolveEffectiveOptionsAsync(cancellationToken).ConfigureAwait(false);
@@ -110,7 +121,7 @@ public sealed class GameDataManagementService : IGameDataManagementService
         var builder = new CandidateListBuilder(game.GameId, game.InstallDir, identity, _paths, effectiveOptions);
 
         // 1. PCGamingWiki online + SQLite cached rules.
-        var pcgwRules = await ResolvePcGamingWikiRulesAsync(game, refreshOnlineRules, cancellationToken)
+        var pcgwRules = await ResolvePcGamingWikiRulesAsync(game, identity, refreshOnlineRules, cancellationToken)
             .ConfigureAwait(false);
         foreach (var rawRule in pcgwRules)
         {
@@ -126,23 +137,31 @@ public sealed class GameDataManagementService : IGameDataManagementService
             }
         }
 
+        // 1b. SQLite Ludusavi rules (ludusavi_rules) & user-configured custom locations (save_custom_locations).
+        await AddLudusaviAndCustomLocationsAsync(game, identity, effectiveOptions, builder, cancellationToken)
+            .ConfigureAwait(false);
+
         // 2. Zero-config Unity & Unreal Engine inference.
-        AddUnityEngineLocations(game, builder);
-        AddUnrealEngineLocations(game, identity, builder);
+        AddUnityEngineLocations(game, effectiveOptions, builder);
+        AddUnrealEngineLocations(game, identity, effectiveOptions, builder);
 
         // 3. Publisher-customized Documents / LocalAppData & Social Club locations (e.g., Rockstar Games, My Games).
-        AddPublisherAndSocialClubLocations(game, identity, builder);
+        AddPublisherAndSocialClubLocations(game, identity, effectiveOptions, builder);
 
-        // 4. Steam local userdata\<uid>\<AppId>\remote offline save discovery.
-        AddSteamUserdataLocations(game, builder, effectiveOptions);
+        // 4. Steam local userdata\<uid>\<AppId>\{remote, local, remotecache.vdf} offline save discovery.
+        AddSteamUserdataLocations(game, identity, builder, effectiveOptions);
 
-        // 5. Offline Steam Emulators (CODEX, RUNE, Goldberg, gbe_fork, TENOKE, Online-Fix, ALI213, 3DM, SSE, EMPRESS).
-        AddSteamEmulatorLocations(game, builder);
+        // 5. Offline Steam Emulators (CODEX, RUNE, PLAZA, Goldberg, gbe_fork, TENOKE, Online-Fix, ALI213, 3DM, SSE, EMPRESS, RLD!, FLT, SKIDROW, Hoodlum, Razor1911, CreamAPI, GreenLuma + dynamic Steam\<Group>\<AppId> + INI custom paths + sibling residuals).
+        AddSteamEmulatorLocations(game, identity, effectiveOptions, builder);
 
-        // 6. Native / DRM-free game save & config rules (e.g., LIMBO GOG 1724299977).
-        AddNativeAndPortableLocations(game, builder);
+        // 6. Native / DRM-free game save & config rules (e.g., LIMBO GOG 1724299977 + in-game portable folders).
+        AddNativeAndPortableLocations(game, effectiveOptions, builder);
 
-        return builder.BuildSorted();
+        // 7. Existing-only known Windows data roots & HKCU registry fallback (strictly gated by GameDataSafetyFence,
+        //    so saves under LocalLow / Saved Games / AppData / Documents are still found offline or after InstallDir removal).
+        AddKnownRootAndRegistryFallbackLocations(game, identity, effectiveOptions, builder, _paths);
+
+        return (builder.BuildSorted(), builder.TrustedRuleEntryIds, builder.UserCustomEntryIds);
     }
 
     public async Task<IReadOnlyList<GameDataEntryDto>> EnumerateSaveLocationsAsync(
@@ -303,8 +322,10 @@ public sealed class GameDataManagementService : IGameDataManagementService
 
         var effectiveOptions = await ResolveEffectiveOptionsAsync(cancellationToken).ConfigureAwait(false);
         var identity = await BuildTargetIdentityAsync(game, cancellationToken).ConfigureAwait(false);
-        var discovered = await InspectGameDataAsync(game.GameId, refreshOnlineRules: false, cancellationToken)
-            .ConfigureAwait(false);
+        var (discovered, trustedRuleEntryIds, userCustomEntryIds) = await InspectGameDataInternalAsync(
+            game.GameId,
+            refreshOnlineRules: false,
+            cancellationToken).ConfigureAwait(false);
         var entryById = discovered.ToDictionary(e => e.EntryId, StringComparer.OrdinalIgnoreCase);
 
         var requestedIds = request.EntryIds ?? [];
@@ -358,12 +379,21 @@ public sealed class GameDataManagementService : IGameDataManagementService
             }
             else
             {
-                var (safe, reason) = GameDataSafetyFence.ValidateFilesystemTarget(
-                    entry.PathOrRegistryKey,
-                    game.InstallDir,
-                    identity,
-                    _paths,
-                    effectiveOptions);
+                bool isTrustedRule = trustedRuleEntryIds.Contains(entry.EntryId);
+                bool isUserCustom = userCustomEntryIds.Contains(entry.EntryId);
+                var (safe, reason) = isTrustedRule
+                    ? GameDataSafetyFence.ValidateTrustedSaveTarget(
+                        entry.PathOrRegistryKey,
+                        game.InstallDir,
+                        _paths,
+                        effectiveOptions,
+                        isUserCustomPath: isUserCustom)
+                    : GameDataSafetyFence.ValidateFilesystemTarget(
+                        entry.PathOrRegistryKey,
+                        game.InstallDir,
+                        identity,
+                        _paths,
+                        effectiveOptions);
                 if (!safe)
                 {
                     warnings.Add(reason ?? $"文件系统安全围栏拦截：{entry.PathOrRegistryKey}");
@@ -463,7 +493,7 @@ public sealed class GameDataManagementService : IGameDataManagementService
             {
                 if (entry.IsRegistryEntry)
                 {
-                    var (safe, subKey, _) = GameDataSafetyFence.ValidateRegistryTarget(entry.PathOrRegistryKey, _options);
+                    var (safe, subKey, _) = GameDataSafetyFence.ValidateRegistryTarget(entry.PathOrRegistryKey, effectiveOptions);
                     if (!safe || string.IsNullOrWhiteSpace(subKey))
                     {
                         continue;
@@ -514,6 +544,8 @@ public sealed class GameDataManagementService : IGameDataManagementService
                     }
 
                     var (_, dirBytes, _) = InspectFilesystemStats(entry.PathOrRegistryKey);
+                    bool isTrustedDir = trustedRuleEntryIds.Contains(entry.EntryId);
+                    bool isCustomDir = userCustomEntryIds.Contains(entry.EntryId);
                     if (shouldWriteBackup)
                     {
                         string dirRel = Path.Combine("files", $"dir_{i:D3}");
@@ -528,6 +560,8 @@ public sealed class GameDataManagementService : IGameDataManagementService
                             OriginalPathOrKey = entry.PathOrRegistryKey,
                             BackupRelPath = dirRel,
                             SizeBytes = dirBytes,
+                            IsTrustedRule = isTrustedDir,
+                            IsUserCustomPath = isCustomDir,
                         };
                         await AppendJournalItemAsync(manifestPath, manifest!, journalItem, totalBytesProcessed, cancellationToken).ConfigureAwait(false);
                     }
@@ -539,7 +573,7 @@ public sealed class GameDataManagementService : IGameDataManagementService
                         continue;
                     }
 
-                    Directory.Delete(entry.PathOrRegistryKey, recursive: true);
+                    DeleteDirectorySafely(entry.PathOrRegistryKey);
                     TrackPotentialEmptyCleanupParent(entry, game, identity, emptyEmulatorParentDirsToPrune, effectiveOptions);
                     affectedCount++;
                     totalBytesProcessed += dirBytes;
@@ -554,6 +588,8 @@ public sealed class GameDataManagementService : IGameDataManagementService
                     }
 
                     long fileBytes = new FileInfo(entry.PathOrRegistryKey).Length;
+                    bool isTrustedFile = trustedRuleEntryIds.Contains(entry.EntryId);
+                    bool isCustomFile = userCustomEntryIds.Contains(entry.EntryId);
                     if (shouldWriteBackup)
                     {
                         string fileRel = Path.Combine("files", $"file_{i:D3}_{Path.GetFileName(entry.PathOrRegistryKey)}");
@@ -569,11 +605,13 @@ public sealed class GameDataManagementService : IGameDataManagementService
                             OriginalPathOrKey = entry.PathOrRegistryKey,
                             BackupRelPath = fileRel,
                             SizeBytes = fileBytes,
+                            IsTrustedRule = isTrustedFile,
+                            IsUserCustomPath = isCustomFile,
                         };
                         await AppendJournalItemAsync(manifestPath, manifest!, journalItem, totalBytesProcessed, cancellationToken).ConfigureAwait(false);
                     }
 
-                    File.Delete(entry.PathOrRegistryKey);
+                    DeleteFileSafely(entry.PathOrRegistryKey);
                     TrackPotentialEmptyCleanupParent(entry, game, identity, emptyEmulatorParentDirsToPrune, effectiveOptions);
                     affectedCount++;
                     totalBytesProcessed += fileBytes;
@@ -917,12 +955,19 @@ public sealed class GameDataManagementService : IGameDataManagementService
                     case "Directory":
                         if (Directory.Exists(payloadPath))
                         {
-                            var (safe, reason) = GameDataSafetyFence.ValidateFilesystemTarget(
-                                item.OriginalPathOrKey,
-                                game.InstallDir,
-                                restoreIdentity,
-                                _paths,
-                                effectiveOptions);
+                            var (safe, reason) = item.IsTrustedRule
+                                ? GameDataSafetyFence.ValidateTrustedSaveTarget(
+                                    item.OriginalPathOrKey,
+                                    game.InstallDir,
+                                    _paths,
+                                    effectiveOptions,
+                                    isUserCustomPath: item.IsUserCustomPath)
+                                : GameDataSafetyFence.ValidateFilesystemTarget(
+                                    item.OriginalPathOrKey,
+                                    game.InstallDir,
+                                    restoreIdentity,
+                                    _paths,
+                                    effectiveOptions);
                             if (!safe)
                             {
                                 warnings.Add(reason ?? $"跳过恢复受保护目录：{item.OriginalPathOrKey}");
@@ -945,12 +990,19 @@ public sealed class GameDataManagementService : IGameDataManagementService
                     case "File":
                         if (File.Exists(payloadPath))
                         {
-                            var (safe, reason) = GameDataSafetyFence.ValidateFilesystemTarget(
-                                item.OriginalPathOrKey,
-                                game.InstallDir,
-                                restoreIdentity,
-                                _paths,
-                                effectiveOptions);
+                            var (safe, reason) = item.IsTrustedRule
+                                ? GameDataSafetyFence.ValidateTrustedSaveTarget(
+                                    item.OriginalPathOrKey,
+                                    game.InstallDir,
+                                    _paths,
+                                    effectiveOptions,
+                                    isUserCustomPath: item.IsUserCustomPath)
+                                : GameDataSafetyFence.ValidateFilesystemTarget(
+                                    item.OriginalPathOrKey,
+                                    game.InstallDir,
+                                    restoreIdentity,
+                                    _paths,
+                                    effectiveOptions);
                             if (!safe)
                             {
                                 warnings.Add(reason ?? $"跳过恢复受保护文件：{item.OriginalPathOrKey}");
@@ -969,6 +1021,7 @@ public sealed class GameDataManagementService : IGameDataManagementService
                                 Directory.CreateDirectory(parentDir);
                             }
 
+                            ClearReadOnlyIfRegularFile(item.OriginalPathOrKey);
                             File.Copy(payloadPath, item.OriginalPathOrKey, overwrite: true);
                             restoredCount++;
                             restoredBytes += item.SizeBytes;
@@ -1065,6 +1118,7 @@ public sealed class GameDataManagementService : IGameDataManagementService
 
     private async Task<IReadOnlyList<PcGamingWikiRawRule>> ResolvePcGamingWikiRulesAsync(
         GameRecord game,
+        GameDataTargetIdentity identity,
         bool refreshOnlineRules,
         CancellationToken cancellationToken)
     {
@@ -1082,29 +1136,37 @@ public sealed class GameDataManagementService : IGameDataManagementService
         if (_options.AllowOnlinePcGamingWikiLookup)
         {
             var titleMap = await _database.GetTrainerTitleMapAsync(game.GameId, cancellationToken).ConfigureAwait(false);
-            string primaryLookupTitle = !string.IsNullOrWhiteSpace(titleMap?.EnglishTitle)
-                ? titleMap.EnglishTitle
-                : game.Title;
+            var lookupTitles = new List<string>(3);
+            var seenTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            var fetched = await PcGamingWikiRuleParser.FetchOnlineRulesAsync(
-                _httpClient,
-                game.SteamAppId,
-                game.GogGameId,
-                primaryLookupTitle,
-                _options.OnlineLookupTimeout,
-                cancellationToken).ConfigureAwait(false);
+            void AddLookupTitle(string? candidate)
+            {
+                if (!string.IsNullOrWhiteSpace(candidate) && seenTitles.Add(candidate.Trim()))
+                {
+                    lookupTitles.Add(candidate.Trim());
+                }
+            }
 
-            if (fetched is null
-                && !string.IsNullOrWhiteSpace(game.Title)
-                && !string.Equals(primaryLookupTitle, game.Title, StringComparison.OrdinalIgnoreCase))
+            AddLookupTitle(titleMap?.EnglishTitle);
+            AddLookupTitle(identity.EnglishTitle);
+            AddLookupTitle(GameTitleCleaner.CleanEnglishTitle(game.Title));
+            AddLookupTitle(game.Title);
+
+            IReadOnlyList<PcGamingWikiRawRule>? fetched = null;
+            foreach (string lookupTitle in lookupTitles)
             {
                 fetched = await PcGamingWikiRuleParser.FetchOnlineRulesAsync(
                     _httpClient,
                     game.SteamAppId,
                     game.GogGameId,
-                    game.Title,
+                    lookupTitle,
                     _options.OnlineLookupTimeout,
                     cancellationToken).ConfigureAwait(false);
+
+                if (fetched is not null)
+                {
+                    break;
+                }
             }
 
             if (fetched is not null)
@@ -1134,6 +1196,423 @@ public sealed class GameDataManagementService : IGameDataManagementService
         }
 
         return cachedRecord is not null ? DeserializeCachedRules(cachedRecord.RulesJson) : [];
+    }
+
+    private async Task AddLudusaviAndCustomLocationsAsync(
+        GameRecord game,
+        GameDataTargetIdentity identity,
+        GameDataManagementOptions effectiveOptions,
+        CandidateListBuilder builder,
+        CancellationToken cancellationToken)
+    {
+        // 1. User-configured custom save/config/registry locations (save_custom_locations).
+        IReadOnlyList<SaveCustomLocationRecord> customLocations = [];
+        try
+        {
+            customLocations = await _database.GetSaveCustomLocationsByGameAsync(game.GameId, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // Ignore best-effort lookup failure.
+        }
+
+        foreach (SaveCustomLocationRecord custom in customLocations)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(custom.PathOrRegistryKey))
+            {
+                continue;
+            }
+
+            string customLabel = string.IsNullOrWhiteSpace(custom.Label) ? "自定义路径" : $"自定义 · {custom.Label}";
+            if (custom.LocationKind == SaveCustomLocationKind.RegistryKey)
+            {
+                string effectiveKey = PcGamingWikiRuleParser.RewriteHkcuSoftwarePrefix(
+                    custom.PathOrRegistryKey.Trim(),
+                    effectiveOptions.HkcuSoftwarePrefix);
+                builder.TryAdd(
+                    GameDataCategory.RegistryData,
+                    GameDataSourceRule.NativeRule,
+                    customLabel,
+                    effectiveKey,
+                    "用户自定义注册表存档项",
+                    defaultSelected: true);
+                continue;
+            }
+
+            GameDataCategory cat = custom.Category == SaveFileCategory.Config
+                ? GameDataCategory.ConfigAndLogs
+                : GameDataCategory.SaveData;
+            foreach (string expanded in ExpandLudusaviPathTemplate(custom.PathOrRegistryKey, game, effectiveOptions))
+            {
+                builder.TryAddTrusted(
+                    cat,
+                    GameDataSourceRule.NativeRule,
+                    customLabel,
+                    expanded,
+                    cat == GameDataCategory.ConfigAndLogs ? "用户自定义配置文件位置" : "用户自定义存档位置",
+                    defaultSelected: cat != GameDataCategory.ConfigAndLogs,
+                    isUserCustomPath: true);
+            }
+        }
+
+        // 2. Indexed Ludusavi rules (ludusavi_rules table — seeded built-in rules & user-imported manifests).
+        LudusaviRuleRecord? rule = null;
+        try
+        {
+            if (identity.SteamAppId is > 0)
+            {
+                rule = await _database.FindLudusaviRuleAsync(steamAppId: identity.SteamAppId, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            if (rule is null && !string.IsNullOrWhiteSpace(game.GogGameId))
+            {
+                rule = await _database.FindLudusaviRuleAsync(gogId: game.GogGameId, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            if (rule is null)
+            {
+                foreach (string titleCandidate in BuildLudusaviTitleCandidates(game, identity))
+                {
+                    rule = await _database.FindLudusaviRuleAsync(title: titleCandidate, cancellationToken: cancellationToken)
+                        .ConfigureAwait(false);
+                    if (rule is not null)
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // Ignore best-effort Ludusavi table lookup failure.
+        }
+
+        if (rule is null)
+        {
+            return;
+        }
+
+        bool hasWindowsNativeSave = rule.SavePaths.Any(static p => !UsesLinuxXdgPlaceholder(p));
+        foreach (string template in rule.SavePaths)
+        {
+            if (UsesLinuxXdgPlaceholder(template) && hasWindowsNativeSave)
+            {
+                continue;
+            }
+
+            foreach (string expanded in ExpandLudusaviPathTemplate(template, game, effectiveOptions))
+            {
+                builder.TryAddTrusted(
+                    GameDataCategory.SaveData,
+                    GameDataSourceRule.Ludusavi,
+                    "Ludusavi",
+                    expanded,
+                    "Ludusavi 规则存档位置",
+                    defaultSelected: true,
+                    isUserCustomPath: false);
+            }
+        }
+
+        bool hasWindowsNativeConfig = rule.ConfigPaths.Any(static p => !UsesLinuxXdgPlaceholder(p));
+        foreach (string template in rule.ConfigPaths)
+        {
+            if (UsesLinuxXdgPlaceholder(template) && hasWindowsNativeConfig)
+            {
+                continue;
+            }
+
+            foreach (string expanded in ExpandLudusaviPathTemplate(template, game, effectiveOptions))
+            {
+                builder.TryAddTrusted(
+                    GameDataCategory.ConfigAndLogs,
+                    GameDataSourceRule.Ludusavi,
+                    "Ludusavi",
+                    expanded,
+                    "Ludusavi 规则配置文件位置",
+                    defaultSelected: false,
+                    isUserCustomPath: false);
+            }
+        }
+
+        foreach (string rawRegKey in rule.RegistryRules)
+        {
+            if (string.IsNullOrWhiteSpace(rawRegKey))
+            {
+                continue;
+            }
+
+            string effectiveReg = PcGamingWikiRuleParser.RewriteHkcuSoftwarePrefix(rawRegKey.Trim(), effectiveOptions.HkcuSoftwarePrefix);
+            builder.TryAdd(
+                GameDataCategory.RegistryData,
+                GameDataSourceRule.Ludusavi,
+                "Ludusavi",
+                effectiveReg,
+                "Ludusavi 规则注册表项",
+                defaultSelected: true);
+        }
+    }
+
+    private static List<string> BuildLudusaviTitleCandidates(GameRecord game, GameDataTargetIdentity identity)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void TryYield(List<string> list, string? candidate)
+        {
+            if (!string.IsNullOrWhiteSpace(candidate)
+                && !string.Equals(candidate.Trim(), "Unknown Game", StringComparison.OrdinalIgnoreCase)
+                && seen.Add(candidate.Trim()))
+            {
+                list.Add(candidate.Trim());
+            }
+        }
+
+        var list = new List<string>(6);
+        TryYield(list, identity.EnglishTitle);
+        TryYield(list, game.Title);
+        TryYield(list, GameTitleCleaner.CleanEnglishTitle(game.Title));
+        TryYield(list, GameTitleCleaner.CleanTitle(game.Title, preserveRemasterEdition: true));
+        foreach (string prod in identity.ProductNames)
+        {
+            TryYield(list, prod);
+        }
+
+        return list;
+    }
+
+    private static bool UsesLinuxXdgPlaceholder(string? template) =>
+        !string.IsNullOrWhiteSpace(template)
+        && (template.Contains("<xdgData>", StringComparison.OrdinalIgnoreCase)
+            || template.Contains("<xdgConfig>", StringComparison.OrdinalIgnoreCase));
+
+    private static List<string> ExpandLudusaviPathTemplate(
+        string rawTemplate,
+        GameRecord game,
+        GameDataManagementOptions options)
+    {
+        if (string.IsNullOrWhiteSpace(rawTemplate))
+        {
+            return [];
+        }
+
+        string template = rawTemplate.Trim().Replace('/', '\\');
+        string installDir = string.IsNullOrWhiteSpace(game.InstallDir)
+            ? string.Empty
+            : Path.TrimEndingDirectorySeparator(game.InstallDir.Trim());
+        string gameFolderName = string.IsNullOrWhiteSpace(installDir) ? string.Empty : Path.GetFileName(installDir);
+        string? steamRoot = options.ResolveSteamInstallDir();
+
+        // Compound store-root prefixes resolve directly to installDir.
+        if (!string.IsNullOrWhiteSpace(installDir))
+        {
+            if (template.StartsWith(@"<root>\steamapps\common\<game>", StringComparison.OrdinalIgnoreCase))
+            {
+                template = installDir + template[@"<root>\steamapps\common\<game>".Length..];
+            }
+            else if (template.StartsWith(@"<root>\<game>", StringComparison.OrdinalIgnoreCase))
+            {
+                template = installDir + template[@"<root>\<game>".Length..];
+            }
+        }
+
+        // Resolve <root>: Steam install root for <root>\userdata\..., else parent of installDir.
+        if (template.Contains("<root>", StringComparison.OrdinalIgnoreCase))
+        {
+            string? rootVal = template.StartsWith(@"<root>\userdata", StringComparison.OrdinalIgnoreCase)
+                ? steamRoot
+                : (string.IsNullOrWhiteSpace(installDir) ? null : Directory.GetParent(installDir)?.FullName);
+            if (string.IsNullOrWhiteSpace(rootVal))
+            {
+                return [];
+            }
+
+            template = template.Replace("<root>", Path.TrimEndingDirectorySeparator(rootVal), StringComparison.OrdinalIgnoreCase);
+        }
+
+        static bool TryReplace(ref string s, string token, string? replacement)
+        {
+            if (!s.Contains(token, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (string.IsNullOrWhiteSpace(replacement))
+            {
+                return false;
+            }
+
+            s = s.Replace(token, Path.TrimEndingDirectorySeparator(replacement), StringComparison.OrdinalIgnoreCase);
+            return true;
+        }
+
+        if (!TryReplace(ref template, "<base>", installDir)
+            || !TryReplace(ref template, "<game>", gameFolderName)
+            || !TryReplace(ref template, "<home>", options.ResolveUserProfile())
+            || !TryReplace(ref template, "<winAppData>", options.ResolveAppDataRoaming())
+            || !TryReplace(ref template, "<winLocalAppData>", options.ResolveLocalAppData())
+            || !TryReplace(ref template, "<winLocalAppDataLow>", options.ResolveLocalLow())
+            || !TryReplace(ref template, "<winDocuments>", options.ResolveUserDocuments())
+            || !TryReplace(ref template, "<winPublic>", options.ResolvePublicRoot())
+            || !TryReplace(ref template, "<winProgramData>", options.ResolveProgramData())
+            || !TryReplace(ref template, "<winDir>", Environment.GetFolderPath(Environment.SpecialFolder.Windows))
+            || !TryReplace(ref template, "<osUserName>", Environment.UserName)
+            || !TryReplace(ref template, "<xdgData>", options.ResolveLocalAppData())
+            || !TryReplace(ref template, "<xdgConfig>", options.ResolveLocalAppData()))
+        {
+            return [];
+        }
+
+        // Replace <storeUserId> with wildcard segment '*' so existing disk subdirectories under the prefix are expanded cleanly.
+        template = template.Replace("<storeUserId>", "*", StringComparison.OrdinalIgnoreCase);
+        if (template.Contains('<') || template.Contains('>'))
+        {
+            return [];
+        }
+
+        // Collapse trailing \** to the directory itself (whole-folder target).
+        if (template.EndsWith(@"\**", StringComparison.Ordinal))
+        {
+            template = template[..^3];
+        }
+
+        return ExpandLudusaviWildcards(template);
+    }
+
+    private static List<string> ExpandLudusaviWildcards(string pattern)
+    {
+        var results = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void AddNormalized(string path)
+        {
+            try
+            {
+                string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+                if (seen.Add(full))
+                {
+                    results.Add(full);
+                }
+            }
+            catch
+            {
+                // Ignore invalid path.
+            }
+        }
+
+        if (!pattern.Contains('*') && !pattern.Contains('?'))
+        {
+            AddNormalized(pattern);
+            return results;
+        }
+
+        string? root = Path.GetPathRoot(pattern);
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            return results;
+        }
+
+        string[] segments = pattern[root.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0)
+        {
+            return results;
+        }
+
+        void Walk(string currentDir, int segIndex)
+        {
+            if (segIndex >= segments.Length)
+            {
+                AddNormalized(currentDir);
+                return;
+            }
+
+            string seg = segments[segIndex];
+            bool isLast = segIndex == segments.Length - 1;
+            if (!seg.Contains('*') && !seg.Contains('?'))
+            {
+                string next = Path.Combine(currentDir, seg);
+                if (isLast)
+                {
+                    AddNormalized(next);
+                }
+                else
+                {
+                    Walk(next, segIndex + 1);
+                }
+
+                return;
+            }
+
+            if (!Directory.Exists(currentDir) || IsDirectoryReparsePoint(currentDir))
+            {
+                return;
+            }
+
+            if (isLast)
+            {
+                // Match concrete existing files/subfolders matching the leaf wildcard (e.g. *.sl2, file*, *.dat).
+                try
+                {
+                    foreach (string match in Directory.EnumerateFileSystemEntries(currentDir, seg))
+                    {
+                        if ((File.GetAttributes(match) & FileAttributes.ReparsePoint) != 0)
+                        {
+                            continue;
+                        }
+
+                        AddNormalized(match);
+                    }
+                }
+                catch
+                {
+                    // Ignore inaccessible directory.
+                }
+
+                return;
+            }
+
+            if (seg == "**")
+            {
+                AddNormalized(currentDir);
+                return;
+            }
+
+            try
+            {
+                foreach (string childDir in Directory.EnumerateDirectories(currentDir, seg))
+                {
+                    if (IsDirectoryReparsePoint(childDir))
+                    {
+                        continue;
+                    }
+
+                    string leaf = Path.GetFileName(childDir);
+                    if (leaf.Equals("0", StringComparison.Ordinal) || leaf.Equals("anonymous", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    Walk(childDir, segIndex + 1);
+                }
+            }
+            catch
+            {
+                // Ignore inaccessible directory.
+            }
+        }
+
+        Walk(root, 0);
+        return results;
     }
 
     private async Task<GameDataTargetIdentity> BuildTargetIdentityAsync(
@@ -1335,10 +1814,11 @@ public sealed class GameDataManagementService : IGameDataManagementService
         }
     }
 
-    private void AddUnityEngineLocations(GameRecord game, CandidateListBuilder builder)
+    private static void AddUnityEngineLocations(GameRecord game, GameDataManagementOptions effectiveOptions, CandidateListBuilder builder)
     {
         var unityInfo = GameEngineInspector.TryReadUnityAppInfo(game.InstallDir);
-        bool hasUnityDll = File.Exists(Path.Combine(game.InstallDir, "UnityPlayer.dll"));
+        bool hasUnityDll = !string.IsNullOrWhiteSpace(game.InstallDir)
+                           && File.Exists(Path.Combine(game.InstallDir, "UnityPlayer.dll"));
         if (unityInfo is null && !hasUnityDll)
         {
             return;
@@ -1347,7 +1827,7 @@ public sealed class GameDataManagementService : IGameDataManagementService
         string company = unityInfo?.CompanyName ?? string.Empty;
         string product = unityInfo?.ProductName ?? game.Title;
 
-        string localLow = _options.ResolveLocalLow();
+        string localLow = effectiveOptions.ResolveLocalLow();
         if (!string.IsNullOrWhiteSpace(localLow) && !string.IsNullOrWhiteSpace(company) && !string.IsNullOrWhiteSpace(product))
         {
             string safeCompany = GameEngineInspector.SanitizeUnityPathSegment(company);
@@ -1382,7 +1862,7 @@ public sealed class GameDataManagementService : IGameDataManagementService
 
             // Unity HKCU\Software\<Company>\<Product> PlayerPrefs registry key.
             string rawRegKey = $@"HKCU\Software\{company}\{product}";
-            string effectiveRegKey = PcGamingWikiRuleParser.RewriteHkcuSoftwarePrefix(rawRegKey, _options.HkcuSoftwarePrefix);
+            string effectiveRegKey = PcGamingWikiRuleParser.RewriteHkcuSoftwarePrefix(rawRegKey, effectiveOptions.HkcuSoftwarePrefix);
             builder.TryAdd(
                 GameDataCategory.RegistryData,
                 GameDataSourceRule.UnityEngine,
@@ -1393,7 +1873,7 @@ public sealed class GameDataManagementService : IGameDataManagementService
 
             if (!string.Equals(safeProduct, product, StringComparison.OrdinalIgnoreCase))
             {
-                string altRegKey = PcGamingWikiRuleParser.RewriteHkcuSoftwarePrefix($@"HKCU\Software\{company}\{safeProduct}", _options.HkcuSoftwarePrefix);
+                string altRegKey = PcGamingWikiRuleParser.RewriteHkcuSoftwarePrefix($@"HKCU\Software\{company}\{safeProduct}", effectiveOptions.HkcuSoftwarePrefix);
                 if (DoesRegistrySubKeyExist(altRegKey))
                 {
                     builder.TryAdd(
@@ -1408,7 +1888,7 @@ public sealed class GameDataManagementService : IGameDataManagementService
         }
 
         // Roaming %APPDATA%\<Product_Underscore> pattern (used by titles like Vampire_Survivors).
-        string roaming = _options.ResolveAppDataRoaming();
+        string roaming = effectiveOptions.ResolveAppDataRoaming();
         if (!string.IsNullOrWhiteSpace(roaming) && !string.IsNullOrWhiteSpace(product))
         {
             string underscoreProduct = GameEngineInspector.SanitizeUnityPathSegment(product.Replace(' ', '_'));
@@ -1426,7 +1906,11 @@ public sealed class GameDataManagementService : IGameDataManagementService
         }
     }
 
-    private void AddUnrealEngineLocations(GameRecord game, GameDataTargetIdentity identity, CandidateListBuilder builder)
+    private static void AddUnrealEngineLocations(
+        GameRecord game,
+        GameDataTargetIdentity identity,
+        GameDataManagementOptions effectiveOptions,
+        CandidateListBuilder builder)
     {
         string? ueProject = GameEngineInspector.TryDetectUnrealProjectName(game.InstallDir);
         if (string.IsNullOrWhiteSpace(ueProject))
@@ -1434,7 +1918,14 @@ public sealed class GameDataManagementService : IGameDataManagementService
             return;
         }
 
-        string localAppData = _options.ResolveLocalAppData();
+        // Also probe portable in-game <InstallDir>\<Project>\Saved when present (e.g. b1\Saved\SaveGames).
+        string inGameSavedRoot = Path.Combine(game.InstallDir, ueProject, "Saved");
+        if (Directory.Exists(inGameSavedRoot) && !IsDirectoryReparsePoint(inGameSavedRoot))
+        {
+            AddUnrealSavedSubtree(inGameSavedRoot, "Unreal 便携存档", requireSaveGamesExists: true, builder);
+        }
+
+        string localAppData = effectiveOptions.ResolveLocalAppData();
         if (string.IsNullOrWhiteSpace(localAppData))
         {
             return;
@@ -1511,14 +2002,15 @@ public sealed class GameDataManagementService : IGameDataManagementService
         }
     }
 
-    private void AddPublisherAndSocialClubLocations(
+    private static void AddPublisherAndSocialClubLocations(
         GameRecord game,
         GameDataTargetIdentity identity,
+        GameDataManagementOptions effectiveOptions,
         CandidateListBuilder builder)
     {
-        string userDocs = _options.ResolveUserDocuments();
-        string localAppData = _options.ResolveLocalAppData();
-        string roaming = _options.ResolveAppDataRoaming();
+        string userDocs = effectiveOptions.ResolveUserDocuments();
+        string localAppData = effectiveOptions.ResolveLocalAppData();
+        string roaming = effectiveOptions.ResolveAppDataRoaming();
         string? ueProject = GameEngineInspector.TryDetectUnrealProjectName(game.InstallDir);
         bool hasUnreal = !string.IsNullOrWhiteSpace(ueProject);
 
@@ -2121,6 +2613,27 @@ public sealed class GameDataManagementService : IGameDataManagementService
         return sb.ToString();
     }
 
+    private static string SafeFullPathTrimmed(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path.Trim()));
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private static bool IsSameOrParentPath(string potentialParent, string childPath) =>
+        string.Equals(potentialParent, childPath, StringComparison.OrdinalIgnoreCase)
+        || childPath.StartsWith(potentialParent + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
     private static bool IsDirectoryReparsePoint(string dirPath)
     {
         try
@@ -2135,12 +2648,12 @@ public sealed class GameDataManagementService : IGameDataManagementService
 
     private void AddSteamUserdataLocations(
         GameRecord game,
+        GameDataTargetIdentity identity,
         CandidateListBuilder builder,
         GameDataManagementOptions effectiveOptions)
     {
-        var (_, inspectedAppId, _, _) = GameEngineInspector.InspectSteamFiles(game.InstallDir);
-        int? appId = game.SteamAppId ?? inspectedAppId;
-        if (appId is not > 0)
+        int? appId = identity.SteamAppId;
+        if (appId is not > 0 || appId == 760)
         {
             return;
         }
@@ -2193,20 +2706,60 @@ public sealed class GameDataManagementService : IGameDataManagementService
                     continue;
                 }
 
+                bool addedConcrete = false;
                 string remoteDir = Path.Combine(appDir, "remote");
-                if (Directory.Exists(remoteDir)
-                    && (File.GetAttributes(remoteDir) & FileAttributes.ReparsePoint) != 0)
+                if (!(Directory.Exists(remoteDir) && (File.GetAttributes(remoteDir) & FileAttributes.ReparsePoint) != 0))
                 {
-                    continue;
+                    if (Directory.Exists(remoteDir))
+                    {
+                        addedConcrete = true;
+                    }
+
+                    builder.TryAdd(
+                        category: GameDataCategory.SaveData,
+                        sourceRule: GameDataSourceRule.NativeRule,
+                        sourceLabel: "Steam 本地存档",
+                        pathOrRegistryKey: remoteDir,
+                        description: $"Steam userdata ({uidName}) 本地存档目录 (remote)",
+                        defaultSelected: true);
                 }
 
-                builder.TryAdd(
-                    category: GameDataCategory.SaveData,
-                    sourceRule: GameDataSourceRule.NativeRule,
-                    sourceLabel: "Steam 本地存档",
-                    pathOrRegistryKey: remoteDir,
-                    description: $"Steam userdata ({uidName}) 本地存档目录 (remote)",
-                    defaultSelected: true);
+                string localDir = Path.Combine(appDir, "local");
+                if (Directory.Exists(localDir) && (File.GetAttributes(localDir) & FileAttributes.ReparsePoint) == 0)
+                {
+                    addedConcrete = true;
+                    builder.TryAdd(
+                        category: GameDataCategory.SaveData,
+                        sourceRule: GameDataSourceRule.NativeRule,
+                        sourceLabel: "Steam 本地数据",
+                        pathOrRegistryKey: localDir,
+                        description: $"Steam userdata ({uidName}) 本地数据目录 (local)",
+                        defaultSelected: true);
+                }
+
+                string remoteCacheVdf = Path.Combine(appDir, "remotecache.vdf");
+                if (File.Exists(remoteCacheVdf) && (File.GetAttributes(remoteCacheVdf) & FileAttributes.ReparsePoint) == 0)
+                {
+                    addedConcrete = true;
+                    builder.TryAdd(
+                        category: GameDataCategory.ConfigAndLogs,
+                        sourceRule: GameDataSourceRule.NativeRule,
+                        sourceLabel: "Steam 云索引",
+                        pathOrRegistryKey: remoteCacheVdf,
+                        description: $"Steam userdata ({uidName}) 云同步缓存索引 (remotecache.vdf)",
+                        defaultSelected: false);
+                }
+
+                if (!addedConcrete && !Directory.EnumerateFileSystemEntries(appDir).Any())
+                {
+                    builder.TryAdd(
+                        category: GameDataCategory.ConfigAndLogs,
+                        sourceRule: GameDataSourceRule.NativeRule,
+                        sourceLabel: "Steam 残留目录",
+                        pathOrRegistryKey: appDir,
+                        description: $"Steam userdata ({uidName}) 空残留目录",
+                        defaultSelected: true);
+                }
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -2218,16 +2771,30 @@ public sealed class GameDataManagementService : IGameDataManagementService
         }
     }
 
-    private void AddSteamEmulatorLocations(GameRecord game, CandidateListBuilder builder)
+    private static readonly HashSet<string> KnownPublicSteamSceneGroups = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CODEX",
+        "RUNE",
+        "PLAZA",
+        "EMPRESS",
+        "TENOKE",
+    };
+
+    private static void AddSteamEmulatorLocations(
+        GameRecord game,
+        GameDataTargetIdentity identity,
+        GameDataManagementOptions effectiveOptions,
+        CandidateListBuilder builder)
     {
         var (emuInfo, inspectedAppId, _, _) = GameEngineInspector.InspectSteamFiles(game.InstallDir);
-        int? appId = game.SteamAppId ?? inspectedAppId;
+        int? appId = game.SteamAppId ?? inspectedAppId ?? identity.SteamAppId;
         string? activeFlavor = emuInfo?.EmulatorFlavor;
 
-        string pubDocs = _options.ResolvePublicDocuments();
-        string roaming = _options.ResolveAppDataRoaming();
-        string localAppData = _options.ResolveLocalAppData();
-        string userDocs = _options.ResolveUserDocuments();
+        string pubDocs = effectiveOptions.ResolvePublicDocuments();
+        string roaming = effectiveOptions.ResolveAppDataRoaming();
+        string localAppData = effectiveOptions.ResolveLocalAppData();
+        string userDocs = effectiveOptions.ResolveUserDocuments();
+        string programData = effectiveOptions.ResolveProgramData();
 
         if (appId is > 0)
         {
@@ -2253,7 +2820,21 @@ public sealed class GameDataManagementService : IGameDataManagementService
                 saveSubPath: "remote",
                 achSubPath: "achievements.ini");
 
-            // 3. gbe_fork (GSE Saves)
+            // 2b. PLAZA (%PUBLIC%\Documents\Steam\PLAZA\<AppId> & %APPDATA%\Steam\PLAZA\<AppId>)
+            AddSceneEmulatorPair(
+                builder,
+                flavor: "PLAZA",
+                isActiveFlavor: string.Equals(activeFlavor, "PLAZA", StringComparison.OrdinalIgnoreCase),
+                primaryRoot: Path.Combine(pubDocs, "Steam", "PLAZA", idStr),
+                secondaryRoot: Path.Combine(roaming, "Steam", "PLAZA", idStr),
+                saveSubPath: "remote",
+                achSubPath: "achievements.ini");
+
+            // 2c. Dynamic discovery of ANY other scene group folder under %PUBLIC%\Documents\Steam\<Group>\<AppId> & %APPDATA%\Steam\<Group>\<AppId>
+            AddDynamicSteamSceneGroups(builder, Path.Combine(pubDocs, "Steam"), idStr, suffixLabel: string.Empty);
+            AddDynamicSteamSceneGroups(builder, Path.Combine(roaming, "Steam"), idStr, suffixLabel: " (AppData)");
+
+            // 3. gbe_fork (GSE Saves + optional custom saves_folder_name from configs.user.ini)
             string gseRoot = Path.Combine(roaming, "GSE Saves", idStr);
             if (string.Equals(activeFlavor, "gbe_fork", StringComparison.OrdinalIgnoreCase)
                 || game.AchievementCaptureMode == AchievementCaptureMode.GbeForkActivated
@@ -2261,6 +2842,19 @@ public sealed class GameDataManagementService : IGameDataManagementService
             {
                 builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "Goldberg GSE", Path.Combine(gseRoot, "remote"), "Goldberg GSE 离线存档 (remote)", defaultSelected: true);
                 builder.TryAdd(GameDataCategory.AchievementData, GameDataSourceRule.SteamEmulator, "Goldberg GSE", Path.Combine(gseRoot, "achievements.json"), "Goldberg GSE 离线成就记录 (achievements.json)", defaultSelected: true);
+                AddEmulatorAppIdDirectoryResiduals(builder, "Goldberg GSE", gseRoot, ["remote", "achievements.json"]);
+            }
+
+            if (!string.IsNullOrWhiteSpace(emuInfo?.CustomSavesFolderName)
+                && !string.Equals(emuInfo.CustomSavesFolderName, "GSE Saves", StringComparison.OrdinalIgnoreCase))
+            {
+                string customGseRoot = Path.Combine(roaming, emuInfo.CustomSavesFolderName, idStr);
+                if (Directory.Exists(customGseRoot) || string.Equals(activeFlavor, "gbe_fork", StringComparison.OrdinalIgnoreCase))
+                {
+                    builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "Goldberg GSE (自定义)", Path.Combine(customGseRoot, "remote"), "Goldberg GSE 自定义离线存档 (remote)", defaultSelected: true);
+                    builder.TryAdd(GameDataCategory.AchievementData, GameDataSourceRule.SteamEmulator, "Goldberg GSE (自定义)", Path.Combine(customGseRoot, "achievements.json"), "Goldberg GSE 自定义离线成就记录 (achievements.json)", defaultSelected: true);
+                    AddEmulatorAppIdDirectoryResiduals(builder, "Goldberg GSE (自定义)", customGseRoot, ["remote", "achievements.json"]);
+                }
             }
 
             // 4. Original Goldberg (%APPDATA%\Goldberg SteamEmu Saves\<AppId>)
@@ -2269,6 +2863,7 @@ public sealed class GameDataManagementService : IGameDataManagementService
             {
                 builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "Goldberg", Path.Combine(goldbergRoot, "remote"), "Goldberg 离线存档 (remote)", defaultSelected: true);
                 builder.TryAdd(GameDataCategory.AchievementData, GameDataSourceRule.SteamEmulator, "Goldberg", Path.Combine(goldbergRoot, "achievements.json"), "Goldberg 离线成就记录 (achievements.json)", defaultSelected: true);
+                AddEmulatorAppIdDirectoryResiduals(builder, "Goldberg", goldbergRoot, ["remote", "achievements.json"]);
             }
 
             // 5. Online-Fix (%PUBLIC%\Documents\OnlineFix\<AppId>)
@@ -2277,6 +2872,8 @@ public sealed class GameDataManagementService : IGameDataManagementService
             {
                 builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "Online-Fix", Path.Combine(onlineFixRoot, "Saves"), "Online-Fix 存档目录", defaultSelected: true);
                 builder.TryAdd(GameDataCategory.AchievementData, GameDataSourceRule.SteamEmulator, "Online-Fix", Path.Combine(onlineFixRoot, "Stats", "Achievements.ini"), "Online-Fix 成就解锁文件", defaultSelected: true);
+                AddEmulatorAppIdDirectoryResiduals(builder, "Online-Fix", onlineFixRoot, ["Saves", "Stats"]);
+                AddEmulatorStatsSubdirResiduals(builder, "Online-Fix", Path.Combine(onlineFixRoot, "Stats"), ["Achievements.ini"]);
             }
 
             // 6. SmartSteamEmu (%APPDATA%\SmartSteamEmu\<AppId>)
@@ -2285,59 +2882,383 @@ public sealed class GameDataManagementService : IGameDataManagementService
             {
                 builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "SmartSteamEmu", Path.Combine(sseRoot, "remote"), "SmartSteamEmu 存档目录", defaultSelected: true);
                 builder.TryAdd(GameDataCategory.AchievementData, GameDataSourceRule.SteamEmulator, "SmartSteamEmu", Path.Combine(sseRoot, "stats.bin"), "SmartSteamEmu 二进制成就统计 (stats.bin)", defaultSelected: true);
+                AddEmulatorAppIdDirectoryResiduals(builder, "SmartSteamEmu", sseRoot, ["remote", "stats.bin"]);
             }
 
-            // 7. EMPRESS (%PUBLIC%\Documents\Steam\EMPRESS\<AppId>)
-            string empressRoot = Path.Combine(pubDocs, "Steam", "EMPRESS", idStr);
-            if (Directory.Exists(empressRoot))
+            // 7. EMPRESS (%PUBLIC%\Documents\Steam\EMPRESS\<AppId>, %PUBLIC%\Documents\EMPRESS\<AppId>, %APPDATA%\EMPRESS\<AppId>)
+            foreach (string empressRoot in new[]
             {
-                builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "EMPRESS", empressRoot, "EMPRESS 离线存档与成就目录", defaultSelected: true);
-            }
-
-            // 8. SKIDROW / Hoodlum
-            string skidrowRoot = Path.Combine(localAppData, "SKIDROW", idStr);
-            if (Directory.Exists(skidrowRoot))
+                Path.Combine(pubDocs, "Steam", "EMPRESS", idStr),
+                Path.Combine(pubDocs, "EMPRESS", idStr),
+                Path.Combine(roaming, "EMPRESS", idStr),
+            })
             {
-                builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "SKIDROW", skidrowRoot, "SKIDROW 离线存档与成就目录", defaultSelected: true);
+                if (Directory.Exists(empressRoot))
+                {
+                    builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "EMPRESS", empressRoot, "EMPRESS 离线存档与成就目录", defaultSelected: true);
+                }
             }
 
-            string hoodlumRoot = Path.Combine(roaming, "Hoodlum", idStr);
-            if (Directory.Exists(hoodlumRoot))
+            // 7b. TENOKE repack in Public Documents (%PUBLIC%\Documents\Steam\TENOKE\<AppId>)
+            string tenokePubRoot = Path.Combine(pubDocs, "Steam", "TENOKE", idStr);
+            if (Directory.Exists(tenokePubRoot))
             {
-                builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "Hoodlum", hoodlumRoot, "Hoodlum 离线存档与成就目录", defaultSelected: true);
+                builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "TENOKE", Path.Combine(tenokePubRoot, "remote"), "TENOKE 公用文档存档目录 (remote)", defaultSelected: true);
+                builder.TryAdd(GameDataCategory.AchievementData, GameDataSourceRule.SteamEmulator, "TENOKE", Path.Combine(tenokePubRoot, "user_stats.ini"), "TENOKE 离线成就记录 (user_stats.ini)", defaultSelected: true);
+                AddEmulatorAppIdDirectoryResiduals(builder, "TENOKE", tenokePubRoot, ["remote", "user_stats.ini"]);
             }
 
-            // 9. ALI213 Documents variant
+            // 8. SKIDROW / Hoodlum / FLT / Razor1911 / CreamAPI
+            foreach (string skidrowRoot in new[]
+            {
+                Path.Combine(localAppData, "SKIDROW", idStr),
+                string.IsNullOrWhiteSpace(userDocs) ? string.Empty : Path.Combine(userDocs, "SKIDROW", idStr),
+            })
+            {
+                if (!string.IsNullOrWhiteSpace(skidrowRoot) && Directory.Exists(skidrowRoot))
+                {
+                    builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "SKIDROW", skidrowRoot, "SKIDROW 离线存档与成就目录", defaultSelected: true);
+                }
+            }
+
+            foreach (string hoodlumRoot in new[]
+            {
+                Path.Combine(roaming, "Hoodlum", idStr),
+                Path.Combine(localAppData, "Hoodlum", idStr),
+                string.IsNullOrWhiteSpace(userDocs) ? string.Empty : Path.Combine(userDocs, "Hoodlum", idStr),
+            })
+            {
+                if (!string.IsNullOrWhiteSpace(hoodlumRoot) && Directory.Exists(hoodlumRoot))
+                {
+                    builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "Hoodlum", hoodlumRoot, "Hoodlum 离线存档与成就目录", defaultSelected: true);
+                }
+            }
+
+            string fltRoot = Path.Combine(roaming, "FLT", idStr);
+            if (Directory.Exists(fltRoot))
+            {
+                builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "FLT", fltRoot, "FLT (FairLight) 离线存档目录", defaultSelected: true);
+            }
+
+            string razorRoot = Path.Combine(roaming, ".1911", idStr);
+            if (Directory.Exists(razorRoot))
+            {
+                builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "Razor1911", razorRoot, "Razor1911 离线存档目录", defaultSelected: true);
+            }
+
+            string creamApiRoot = Path.Combine(roaming, "CreamAPI", idStr);
+            if (Directory.Exists(creamApiRoot))
+            {
+                builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "CreamAPI", creamApiRoot, "CreamAPI 离线成就与统计目录", defaultSelected: true);
+            }
+
+            // 8b. Reloaded (RLD!) & 3DM in %PROGRAMDATA%\Steam\<Player>\<AppId>
+            if (!string.IsNullOrWhiteSpace(programData))
+            {
+                string pdSteam = Path.Combine(programData, "Steam");
+                if (Directory.Exists(pdSteam) && !IsDirectoryReparsePoint(pdSteam))
+                {
+                    try
+                    {
+                        foreach (string playerDir in Directory.EnumerateDirectories(pdSteam))
+                        {
+                            if (IsDirectoryReparsePoint(playerDir))
+                            {
+                                continue;
+                            }
+
+                            string rldAppDir = Path.Combine(playerDir, idStr);
+                            if (Directory.Exists(rldAppDir))
+                            {
+                                string playerName = Path.GetFileName(playerDir);
+                                builder.TryAdd(
+                                    GameDataCategory.SaveData,
+                                    GameDataSourceRule.SteamEmulator,
+                                    "RLD! / 3DM",
+                                    rldAppDir,
+                                    $"ProgramData Steam ({playerName}) 离线存档与成就目录",
+                                    defaultSelected: true);
+                            }
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // Ignore inaccessible ProgramData\Steam folder.
+                    }
+                }
+            }
+
+            // 9. ALI213 Documents variant: Documents\VALVE\<AppId>\<User> (supports ALI213, VALVE, and custom usernames)
             if (!string.IsNullOrWhiteSpace(userDocs))
             {
-                string aliDocs = Path.Combine(userDocs, "VALVE", idStr, "ALI213");
-                if (Directory.Exists(aliDocs))
+                string valveAppDir = Path.Combine(userDocs, "VALVE", idStr);
+                if (Directory.Exists(valveAppDir) && !IsDirectoryReparsePoint(valveAppDir))
                 {
-                    builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "ALI213", Path.Combine(aliDocs, "Saves"), "游侠 ALI213 文档存档目录", defaultSelected: true);
-                    builder.TryAdd(GameDataCategory.AchievementData, GameDataSourceRule.SteamEmulator, "ALI213", Path.Combine(aliDocs, "Stats", "Achievements.Bin"), "游侠 ALI213 成就记录 (Achievements.Bin)", defaultSelected: true);
+                    try
+                    {
+                        bool anyUserSubDir = false;
+                        foreach (string userSubDir in Directory.EnumerateDirectories(valveAppDir))
+                        {
+                            if (IsDirectoryReparsePoint(userSubDir))
+                            {
+                                continue;
+                            }
+
+                            anyUserSubDir = true;
+                            string userLabel = Path.GetFileName(userSubDir);
+                            builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "ALI213", Path.Combine(userSubDir, "Saves"), $"游侠 ALI213 文档存档目录 ({userLabel})", defaultSelected: true);
+                            builder.TryAdd(GameDataCategory.AchievementData, GameDataSourceRule.SteamEmulator, "ALI213", Path.Combine(userSubDir, "Stats", "Achievements.Bin"), $"游侠 ALI213 成就记录 ({userLabel}\\Achievements.Bin)", defaultSelected: true);
+                            AddEmulatorAppIdDirectoryResiduals(builder, $"ALI213 ({userLabel})", userSubDir, ["Saves", "Stats"]);
+                            AddEmulatorStatsSubdirResiduals(builder, $"ALI213 ({userLabel})", Path.Combine(userSubDir, "Stats"), ["Achievements.Bin"]);
+                        }
+
+                        if (!anyUserSubDir && !Directory.EnumerateFileSystemEntries(valveAppDir).Any())
+                        {
+                            builder.TryAdd(GameDataCategory.ConfigAndLogs, GameDataSourceRule.SteamEmulator, "ALI213", valveAppDir, "游侠 ALI213 空残留目录", defaultSelected: true);
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // Ignore unreadable VALVE folder.
+                    }
+                }
+            }
+
+            // 10. GreenLuma HKCU Registry (HKCU\Software\GLR\AppID\<AppId> & GL2020)
+            foreach (string rawGlKey in new[]
+            {
+                $@"HKCU\Software\GLR\AppID\{idStr}",
+                $@"HKCU\Software\GL2020\AppID\{idStr}",
+            })
+            {
+                string effectiveGlKey = PcGamingWikiRuleParser.RewriteHkcuSoftwarePrefix(rawGlKey, effectiveOptions.HkcuSoftwarePrefix);
+                if (DoesRegistrySubKeyExist(effectiveGlKey))
+                {
+                    builder.TryAdd(
+                        GameDataCategory.RegistryData,
+                        GameDataSourceRule.SteamEmulator,
+                        "GreenLuma",
+                        effectiveGlKey,
+                        "GreenLuma 离线成就与统计注册表项",
+                        defaultSelected: true);
+                }
+            }
+
+            // 11. Custom INI storage locations (steam_emu.ini LocalStorage=, gbe_fork/Goldberg local_save_path, scene LocalSave=1)
+            AddCustomIniEmulatorLocations(game, emuInfo, idStr, builder);
+        }
+
+        // In-game portable emulator folders (TENOKE SteamData, ALI213 Profile, 3DMGAME, SKIDROW SteamEmu)
+        if (!string.IsNullOrWhiteSpace(game.InstallDir) && Directory.Exists(game.InstallDir))
+        {
+            string tenokeDir = Path.Combine(game.InstallDir, "SteamData");
+            if (string.Equals(activeFlavor, "TENOKE", StringComparison.OrdinalIgnoreCase) || Directory.Exists(tenokeDir))
+            {
+                builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "TENOKE", Path.Combine(tenokeDir, "remote"), "TENOKE 便携存档目录 (SteamData\\remote)", defaultSelected: true);
+                builder.TryAdd(GameDataCategory.AchievementData, GameDataSourceRule.SteamEmulator, "TENOKE", Path.Combine(tenokeDir, "user_stats.ini"), "TENOKE 离线成就记录 (user_stats.ini)", defaultSelected: true);
+                AddEmulatorAppIdDirectoryResiduals(builder, "TENOKE", tenokeDir, ["remote", "user_stats.ini"]);
+            }
+
+            string profileRoot = Path.Combine(game.InstallDir, "Profile");
+            string aliInGame = Path.Combine(profileRoot, "ALI213");
+            if (Directory.Exists(profileRoot) && !IsDirectoryReparsePoint(profileRoot))
+            {
+                try
+                {
+                    foreach (string userDir in Directory.EnumerateDirectories(profileRoot))
+                    {
+                        if (IsDirectoryReparsePoint(userDir))
+                        {
+                            continue;
+                        }
+
+                        string userName = Path.GetFileName(userDir);
+                        builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "ALI213", Path.Combine(userDir, "Saves"), $"游侠 ALI213 游戏内便携存档 ({userName})", defaultSelected: true);
+                        builder.TryAdd(GameDataCategory.AchievementData, GameDataSourceRule.SteamEmulator, "ALI213", Path.Combine(userDir, "Stats", "Achievements.Bin"), $"游侠 ALI213 成就记录 ({userName}\\Achievements.Bin)", defaultSelected: true);
+                        AddEmulatorAppIdDirectoryResiduals(builder, $"ALI213 ({userName})", userDir, ["Saves", "Stats"]);
+                        AddEmulatorStatsSubdirResiduals(builder, $"ALI213 ({userName})", Path.Combine(userDir, "Stats"), ["Achievements.Bin"]);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Ignore unreadable Profile directory.
+                }
+            }
+            else if (string.Equals(activeFlavor, "ALI213", StringComparison.OrdinalIgnoreCase))
+            {
+                builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "ALI213", Path.Combine(aliInGame, "Saves"), "游侠 ALI213 游戏内便携存档", defaultSelected: true);
+                builder.TryAdd(GameDataCategory.AchievementData, GameDataSourceRule.SteamEmulator, "ALI213", Path.Combine(aliInGame, "Stats", "Achievements.Bin"), "游侠 ALI213 成就记录 (Achievements.Bin)", defaultSelected: true);
+            }
+
+            string dm3InGame = Path.Combine(game.InstallDir, "3DMGAME");
+            if (string.Equals(activeFlavor, "3DM", StringComparison.OrdinalIgnoreCase) || Directory.Exists(dm3InGame))
+            {
+                builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "3DM", dm3InGame, "3DM 游戏内便携存档与成就目录", defaultSelected: true);
+            }
+
+            string skidrowInGame = Path.Combine(game.InstallDir, "SteamEmu");
+            if (Directory.Exists(skidrowInGame))
+            {
+                builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "SKIDROW", skidrowInGame, "SKIDROW 游戏内便携存档与成就目录 (SteamEmu)", defaultSelected: true);
+            }
+        }
+    }
+
+    private static void AddDynamicSteamSceneGroups(
+        CandidateListBuilder builder,
+        string steamContainerRoot,
+        string appIdStr,
+        string suffixLabel)
+    {
+        if (string.IsNullOrWhiteSpace(steamContainerRoot)
+            || !Directory.Exists(steamContainerRoot)
+            || IsDirectoryReparsePoint(steamContainerRoot))
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (string groupDir in Directory.EnumerateDirectories(steamContainerRoot))
+            {
+                if (IsDirectoryReparsePoint(groupDir))
+                {
+                    continue;
+                }
+
+                string groupName = Path.GetFileName(groupDir);
+                if (string.IsNullOrWhiteSpace(groupName) || KnownPublicSteamSceneGroups.Contains(groupName))
+                {
+                    continue;
+                }
+
+                string appDir = Path.Combine(groupDir, appIdStr);
+                if (!Directory.Exists(appDir))
+                {
+                    continue;
+                }
+
+                string label = string.IsNullOrEmpty(suffixLabel) ? groupName : $"{groupName}{suffixLabel}";
+                string remoteDir = Path.Combine(appDir, "remote");
+                string achIni = Path.Combine(appDir, "achievements.ini");
+                string achJson = Path.Combine(appDir, "achievements.json");
+
+                var covered = new List<string>(3);
+                if (Directory.Exists(remoteDir))
+                {
+                    covered.Add("remote");
+                    builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, label, remoteDir, $"{label} 离线存档目录 (remote)", defaultSelected: true);
+                }
+
+                if (File.Exists(achIni))
+                {
+                    covered.Add("achievements.ini");
+                    builder.TryAdd(GameDataCategory.AchievementData, GameDataSourceRule.SteamEmulator, label, achIni, $"{label} 离线成就解锁记录 (achievements.ini)", defaultSelected: true);
+                }
+
+                if (File.Exists(achJson))
+                {
+                    covered.Add("achievements.json");
+                    builder.TryAdd(GameDataCategory.AchievementData, GameDataSourceRule.SteamEmulator, label, achJson, $"{label} 离线成就解锁记录 (achievements.json)", defaultSelected: true);
+                }
+
+                AddEmulatorAppIdDirectoryResiduals(builder, label, appDir, covered);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Ignore inaccessible Steam emulator container root.
+        }
+    }
+
+    private static void AddCustomIniEmulatorLocations(
+        GameRecord game,
+        DetectedSteamEmulatorInfo? emuInfo,
+        string appIdStr,
+        CandidateListBuilder builder)
+    {
+        if (emuInfo is null)
+        {
+            return;
+        }
+
+        // 1. steam_emu.ini LocalStorage=<path>
+        if (!string.IsNullOrWhiteSpace(emuInfo.LocalStorageCustomPath))
+        {
+            string baseDir = emuInfo.EmulatorDirectoryPath ?? game.InstallDir;
+            string? resolved = TryResolveCustomEmulatorRoot(emuInfo.LocalStorageCustomPath, baseDir);
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                string withAppId = Path.Combine(resolved, appIdStr);
+                string target = Directory.Exists(withAppId) ? withAppId : resolved;
+                if (Directory.Exists(target))
+                {
+                    builder.TryAdd(
+                        GameDataCategory.SaveData,
+                        GameDataSourceRule.SteamEmulator,
+                        emuInfo.EmulatorFlavor,
+                        target,
+                        $"{emuInfo.EmulatorFlavor} 自定义存档目录 (LocalStorage)",
+                        defaultSelected: true);
                 }
             }
         }
 
-        // In-game portable emulator folders (TENOKE SteamData, ALI213 Profile, 3DMGAME)
-        string tenokeDir = Path.Combine(game.InstallDir, "SteamData");
-        if (string.Equals(activeFlavor, "TENOKE", StringComparison.OrdinalIgnoreCase) || Directory.Exists(tenokeDir))
+        // 2. gbe_fork configs.user.ini local_save_path / Goldberg local_save.txt
+        if (!string.IsNullOrWhiteSpace(emuInfo.CustomLocalSavePath))
         {
-            builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "TENOKE", Path.Combine(tenokeDir, "remote"), "TENOKE 便携存档目录 (SteamData\\remote)", defaultSelected: true);
-            builder.TryAdd(GameDataCategory.AchievementData, GameDataSourceRule.SteamEmulator, "TENOKE", Path.Combine(tenokeDir, "user_stats.ini"), "TENOKE 离线成就记录 (user_stats.ini)", defaultSelected: true);
+            string? resolved = TryResolveCustomEmulatorRoot(emuInfo.CustomLocalSavePath, emuInfo.EmulatorDirectoryPath ?? game.InstallDir);
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                string appDir = Path.Combine(resolved, appIdStr);
+                if (Directory.Exists(appDir))
+                {
+                    builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "Goldberg (便携)", Path.Combine(appDir, "remote"), "Goldberg 便携离线存档 (remote)", defaultSelected: true);
+                    builder.TryAdd(GameDataCategory.AchievementData, GameDataSourceRule.SteamEmulator, "Goldberg (便携)", Path.Combine(appDir, "achievements.json"), "Goldberg 便携离线成就记录 (achievements.json)", defaultSelected: true);
+                    AddEmulatorAppIdDirectoryResiduals(builder, "Goldberg (便携)", appDir, ["remote", "achievements.json"]);
+                }
+            }
         }
 
-        string aliInGame = Path.Combine(game.InstallDir, "Profile", "ALI213");
-        if (string.Equals(activeFlavor, "ALI213", StringComparison.OrdinalIgnoreCase) || Directory.Exists(aliInGame))
+        // 3. Scene LocalSave=1 (<InstallDir>\Steam\<CODEX|RUNE|PLAZA>\<AppId>)
+        if (emuInfo.SceneLocalSaveEnabled && !string.IsNullOrWhiteSpace(game.InstallDir))
         {
-            builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "ALI213", Path.Combine(aliInGame, "Saves"), "游侠 ALI213 游戏内便携存档", defaultSelected: true);
-            builder.TryAdd(GameDataCategory.AchievementData, GameDataSourceRule.SteamEmulator, "ALI213", Path.Combine(aliInGame, "Stats", "Achievements.Bin"), "游侠 ALI213 成就记录 (Achievements.Bin)", defaultSelected: true);
+            string group = emuInfo.EmulatorFlavor is "CODEX" or "PLAZA" ? emuInfo.EmulatorFlavor : "RUNE";
+            string localSceneRoot = Path.Combine(game.InstallDir, "Steam", group, appIdStr);
+            if (Directory.Exists(localSceneRoot))
+            {
+                builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, $"{group} (本地)", Path.Combine(localSceneRoot, "remote"), $"{group} 本地离线存档目录 (remote)", defaultSelected: true);
+                builder.TryAdd(GameDataCategory.AchievementData, GameDataSourceRule.SteamEmulator, $"{group} (本地)", Path.Combine(localSceneRoot, "achievements.ini"), $"{group} 本地离线成就记录 (achievements.ini)", defaultSelected: true);
+                AddEmulatorAppIdDirectoryResiduals(builder, $"{group} (本地)", localSceneRoot, ["remote", "achievements.ini"]);
+            }
         }
+    }
 
-        string dm3InGame = Path.Combine(game.InstallDir, "3DMGAME");
-        if (string.Equals(activeFlavor, "3DM", StringComparison.OrdinalIgnoreCase) || Directory.Exists(dm3InGame))
+    private static string? TryResolveCustomEmulatorRoot(string rawPath, string? baseDir)
+    {
+        try
         {
-            builder.TryAdd(GameDataCategory.SaveData, GameDataSourceRule.SteamEmulator, "3DM", dm3InGame, "3DM 游戏内便携存档与成就目录", defaultSelected: true);
+            string expanded = Environment.ExpandEnvironmentVariables(rawPath.Trim().Trim('"', '\''));
+            if (string.IsNullOrWhiteSpace(expanded))
+            {
+                return null;
+            }
+
+            if (Path.IsPathRooted(expanded))
+            {
+                return Path.TrimEndingDirectorySeparator(Path.GetFullPath(expanded));
+            }
+
+            if (string.IsNullOrWhiteSpace(baseDir))
+            {
+                return null;
+            }
+
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(baseDir, expanded)));
+        }
+        catch
+        {
+            return null;
         }
     }
 
@@ -2367,14 +3288,17 @@ public sealed class GameDataManagementService : IGameDataManagementService
                 Path.Combine(primaryRoot, achSubPath),
                 $"{flavor} 离线成就解锁记录 ({achSubPath})",
                 defaultSelected: true);
+
+            AddEmulatorAppIdDirectoryResiduals(builder, flavor, primaryRoot, [saveSubPath, achSubPath]);
         }
 
         if (Directory.Exists(secondaryRoot))
         {
+            string appDataLabel = $"{flavor} (AppData)";
             builder.TryAdd(
                 GameDataCategory.SaveData,
                 GameDataSourceRule.SteamEmulator,
-                $"{flavor} (AppData)",
+                appDataLabel,
                 Path.Combine(secondaryRoot, saveSubPath),
                 $"{flavor} AppData 离线存档目录",
                 defaultSelected: true);
@@ -2382,14 +3306,168 @@ public sealed class GameDataManagementService : IGameDataManagementService
             builder.TryAdd(
                 GameDataCategory.AchievementData,
                 GameDataSourceRule.SteamEmulator,
-                $"{flavor} (AppData)",
+                appDataLabel,
                 Path.Combine(secondaryRoot, achSubPath),
                 $"{flavor} AppData 离线成就记录",
                 defaultSelected: true);
+
+            AddEmulatorAppIdDirectoryResiduals(builder, appDataLabel, secondaryRoot, [saveSubPath, achSubPath]);
         }
     }
 
-    private void AddNativeAndPortableLocations(GameRecord game, CandidateListBuilder builder)
+    /// <summary>
+    /// Enumerates sibling files and subdirectories inside an AppId-scoped emulator folder (such as
+    /// <c>local\</c>, <c>filemappings.ini</c>, <c>leaderboards.ini</c>, <c>stats.ini</c>, <c>steam_autocloud.vdf</c>)
+    /// that are not already covered by explicit <c>remote</c>/<c>achievements.*</c> entries, as well as empty leftover
+    /// <c>&lt;AppId&gt;</c> directories so cleanup leaves zero orphaned emulator folders behind.
+    /// </summary>
+    private static void AddEmulatorAppIdDirectoryResiduals(
+        CandidateListBuilder builder,
+        string sourceLabel,
+        string appRootDir,
+        IReadOnlyCollection<string> explicitlyCoveredLeafNames)
+    {
+        if (string.IsNullOrWhiteSpace(appRootDir) || !Directory.Exists(appRootDir))
+        {
+            return;
+        }
+
+        if (IsDirectoryReparsePoint(appRootDir))
+        {
+            builder.TryAdd(
+                GameDataCategory.ConfigAndLogs,
+                GameDataSourceRule.SteamEmulator,
+                sourceLabel,
+                appRootDir,
+                $"{sourceLabel} 离线模拟器目录（重解析点受保护）",
+                defaultSelected: false);
+            return;
+        }
+
+        var covered = new HashSet<string>(explicitlyCoveredLeafNames, StringComparer.OrdinalIgnoreCase);
+        bool anyChild = false;
+        try
+        {
+            foreach (string entryPath in Directory.EnumerateFileSystemEntries(appRootDir))
+            {
+                anyChild = true;
+                string leaf = Path.GetFileName(entryPath);
+                if (string.IsNullOrWhiteSpace(leaf) || covered.Contains(leaf))
+                {
+                    continue;
+                }
+
+                bool isDir = Directory.Exists(entryPath);
+                bool isLocalSaveSubdir = isDir && (
+                    leaf.Equals("local", StringComparison.OrdinalIgnoreCase)
+                    || leaf.Equals("storage", StringComparison.OrdinalIgnoreCase)
+                    || leaf.Equals("save", StringComparison.OrdinalIgnoreCase)
+                    || leaf.Equals("saves", StringComparison.OrdinalIgnoreCase));
+
+                if (isLocalSaveSubdir)
+                {
+                    bool hasFiles = Directory.EnumerateFiles(entryPath, "*", new EnumerationOptions
+                    {
+                        IgnoreInaccessible = true,
+                        RecurseSubdirectories = true,
+                        MaxRecursionDepth = 4,
+                        AttributesToSkip = FileAttributes.ReparsePoint,
+                    }).Any();
+
+                    builder.TryAdd(
+                        category: hasFiles ? GameDataCategory.SaveData : GameDataCategory.ConfigAndLogs,
+                        sourceRule: GameDataSourceRule.SteamEmulator,
+                        sourceLabel: sourceLabel,
+                        pathOrRegistryKey: entryPath,
+                        description: hasFiles
+                            ? $"{sourceLabel} 本地存档数据目录 ({leaf})"
+                            : $"{sourceLabel} 本地存储目录 ({leaf})",
+                        defaultSelected: true);
+                }
+                else
+                {
+                    builder.TryAdd(
+                        category: GameDataCategory.ConfigAndLogs,
+                        sourceRule: GameDataSourceRule.SteamEmulator,
+                        sourceLabel: sourceLabel,
+                        pathOrRegistryKey: entryPath,
+                        description: isDir
+                            ? $"{sourceLabel} 离线数据子目录 ({leaf})"
+                            : $"{sourceLabel} 离线元数据/状态文件 ({leaf})",
+                        defaultSelected: true);
+                }
+            }
+
+            // If the AppId directory itself exists on disk with zero children (e.g. empty leftover after manual/partial delete),
+            // surface the empty folder so one-click cleanup can remove it cleanly too.
+            if (!anyChild)
+            {
+                builder.TryAdd(
+                    category: GameDataCategory.ConfigAndLogs,
+                    sourceRule: GameDataSourceRule.SteamEmulator,
+                    sourceLabel: sourceLabel,
+                    pathOrRegistryKey: appRootDir,
+                    description: $"{sourceLabel} 空残留目录",
+                    defaultSelected: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Ignore inaccessible emulator directory.
+        }
+    }
+
+    private static void AddEmulatorStatsSubdirResiduals(
+        CandidateListBuilder builder,
+        string sourceLabel,
+        string statsDir,
+        IReadOnlyCollection<string> coveredLeafNames)
+    {
+        if (string.IsNullOrWhiteSpace(statsDir) || !Directory.Exists(statsDir) || IsDirectoryReparsePoint(statsDir))
+        {
+            return;
+        }
+
+        var covered = new HashSet<string>(coveredLeafNames, StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            bool anyChild = false;
+            foreach (string entryPath in Directory.EnumerateFileSystemEntries(statsDir))
+            {
+                anyChild = true;
+                string leaf = Path.GetFileName(entryPath);
+                if (string.IsNullOrWhiteSpace(leaf) || covered.Contains(leaf))
+                {
+                    continue;
+                }
+
+                builder.TryAdd(
+                    category: GameDataCategory.ConfigAndLogs,
+                    sourceRule: GameDataSourceRule.SteamEmulator,
+                    sourceLabel: sourceLabel,
+                    pathOrRegistryKey: entryPath,
+                    description: $"{sourceLabel} 统计状态数据 (Stats\\{leaf})",
+                    defaultSelected: true);
+            }
+
+            if (!anyChild)
+            {
+                builder.TryAdd(
+                    category: GameDataCategory.ConfigAndLogs,
+                    sourceRule: GameDataSourceRule.SteamEmulator,
+                    sourceLabel: sourceLabel,
+                    pathOrRegistryKey: statsDir,
+                    description: $"{sourceLabel} 空残留统计目录 (Stats)",
+                    defaultSelected: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Ignore unreadable Stats directory.
+        }
+    }
+
+    private static void AddNativeAndPortableLocations(GameRecord game, GameDataManagementOptions effectiveOptions, CandidateListBuilder builder)
     {
         bool isLimbo = string.Equals(game.GogGameId, "1724299977", StringComparison.OrdinalIgnoreCase)
                        || game.SteamAppId == 48000;
@@ -2417,7 +3495,7 @@ public sealed class GameDataManagementService : IGameDataManagementService
                     defaultSelected: true);
             }
 
-            string roaming = _options.ResolveAppDataRoaming();
+            string roaming = effectiveOptions.ResolveAppDataRoaming();
             if (!string.IsNullOrWhiteSpace(roaming))
             {
                 string playdeadDir = Path.Combine(roaming, "Playdead", "Limbo");
@@ -2445,10 +3523,10 @@ public sealed class GameDataManagementService : IGameDataManagementService
                     defaultSelected: false);
             }
         }
-        else
+        else if (!string.IsNullOrWhiteSpace(game.InstallDir) && Directory.Exists(game.InstallDir))
         {
             // Generic portable save subfolder probe inside <GameDir> if present.
-            foreach (string subName in new[] { "save_game", "saves", "savedata" })
+            foreach (string subName in new[] { "save_game", "saves", "save", "savedata", "userdata", "user_data" })
             {
                 string candidate = Path.Combine(game.InstallDir, subName);
                 if (Directory.Exists(candidate))
@@ -2462,6 +3540,294 @@ public sealed class GameDataManagementService : IGameDataManagementService
                         defaultSelected: true);
                 }
             }
+        }
+    }
+
+    private static readonly HashSet<string> SkippedGenericVendorDirectories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Microsoft",
+        "Windows",
+        "Packages",
+        "Temp",
+        "Programs",
+        "Google",
+        "Mozilla",
+        "NVIDIA",
+        "NVIDIA Corporation",
+        "AMD",
+        "Intel",
+        "Adobe",
+        "JetBrains",
+        "Apple",
+        "Apple Computer",
+        "Discord",
+        "Spotify",
+        "Slack",
+        "Zoom",
+        "Docker",
+        "GitHub",
+        "OneDrive",
+        "D3DSCache",
+        "CrashDumps",
+        "ElevatedDiagnostics",
+        "ConnectedDevicesPlatform",
+        "Comms",
+        "PeerDistRepub",
+        "VirtualStore",
+        "Publishers",
+        "spawn",
+        "spawn-dev",
+        "Steam",
+        "Valve",
+        "CODEX",
+        "RUNE",
+        "PLAZA",
+        "TENOKE",
+        "EMPRESS",
+        "SKIDROW",
+        "Hoodlum",
+        "OnlineFix",
+        "SmartSteamEmu",
+        "GSE Saves",
+        "Goldberg SteamEmu Saves",
+        "Goldberg SocialClub Emu Saves",
+        "CreamAPI",
+        "FLT",
+        ".1911",
+        "Rockstar Games",
+        "My Games",
+        "VALVE",
+        "npm",
+        "npm-cache",
+        "pip",
+        "NuGet",
+        "dotnet",
+        "Code",
+        "Git",
+        "Python",
+    };
+
+    private static readonly HashSet<string> SkippedGenericRegistryVendors = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Microsoft",
+        "Windows",
+        "Classes",
+        "Policies",
+        "RegisteredApplications",
+        "Wow6432Node",
+        "Google",
+        "Mozilla",
+        "NVIDIA Corporation",
+        "AMD",
+        "Intel",
+        "Adobe",
+        "Valve",
+        "GLR",
+        "GL2020",
+        "Clients",
+        "ODBC",
+        "Python",
+        "JetBrains",
+        "GitForWindows",
+        "7-Zip",
+        "WinRAR",
+    };
+
+    /// <summary>
+    /// Existing-only fallback scan across standard Windows game data roots (<c>Saved Games</c>, <c>LocalLow</c>,
+    /// <c>AppData\Roaming</c>, <c>AppData\Local</c>, <c>Documents</c>, engine containers <c>Godot\app_userdata</c> /
+    /// <c>RenPy</c> / <c>LOVE</c>, and <c>HKCU\&lt;SoftwarePrefix&gt;\&lt;Vendor&gt;\&lt;Game&gt;</c>).
+    /// Strictly gated by <see cref="GameDataSafetyFence.IsGameSpecificSegment"/> and never emits phantom non-existent paths,
+    /// ensuring game data is still found offline or after <see cref="GameRecord.InstallDir"/> has been deleted.
+    /// </summary>
+    private static void AddKnownRootAndRegistryFallbackLocations(
+        GameRecord game,
+        GameDataTargetIdentity identity,
+        GameDataManagementOptions effectiveOptions,
+        CandidateListBuilder builder,
+        SpawnPaths spawnPaths)
+    {
+        var variants = BuildDeterministicFolderVariants(game, identity);
+        string fullInstallDir = string.IsNullOrWhiteSpace(game.InstallDir)
+            ? string.Empty
+            : SafeFullPathTrimmed(game.InstallDir);
+        string fullSpawnDataRoot = SafeFullPathTrimmed(spawnPaths.DataRoot);
+
+        void TryAddDiscoveredFolder(string candidateDir, string sourceLabel, string description)
+        {
+            if (string.IsNullOrWhiteSpace(candidateDir)
+                || !Directory.Exists(candidateDir)
+                || IsDirectoryReparsePoint(candidateDir)
+                || builder.HasEntryEqualOrUnder(candidateDir))
+            {
+                return;
+            }
+
+            string normCandidate = SafeFullPathTrimmed(candidateDir);
+            if (string.IsNullOrEmpty(normCandidate))
+            {
+                return;
+            }
+
+            // Never emit the game's own install directory, any parent/child of it, or SPAWN's own data root.
+            if (!string.IsNullOrEmpty(fullInstallDir)
+                && (IsSameOrParentPath(normCandidate, fullInstallDir) || IsSameOrParentPath(fullInstallDir, normCandidate)))
+            {
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(fullSpawnDataRoot)
+                && (IsSameOrParentPath(normCandidate, fullSpawnDataRoot) || IsSameOrParentPath(fullSpawnDataRoot, normCandidate)))
+            {
+                return;
+            }
+
+            string ueSaved = Path.Combine(normCandidate, "Saved");
+            if (Directory.Exists(ueSaved) && !IsDirectoryReparsePoint(ueSaved)
+                && (Directory.Exists(Path.Combine(ueSaved, "SaveGames")) || Directory.Exists(Path.Combine(ueSaved, "Config"))))
+            {
+                AddUnrealSavedSubtree(ueSaved, sourceLabel, requireSaveGamesExists: true, builder);
+                return;
+            }
+
+            builder.TryAdd(
+                GameDataCategory.SaveData,
+                GameDataSourceRule.NativeRule,
+                sourceLabel,
+                normCandidate,
+                description,
+                defaultSelected: true);
+        }
+
+        void ProbeRootDepth1And2(string? rootDir, string sourceLabel, string description, bool probeDepth1, bool probeDepth2)
+        {
+            if (string.IsNullOrWhiteSpace(rootDir) || !Directory.Exists(rootDir) || IsDirectoryReparsePoint(rootDir))
+            {
+                return;
+            }
+
+            if (probeDepth1)
+            {
+                foreach (string matched in FindMatchingChildDirectories(rootDir, identity, variants))
+                {
+                    TryAddDiscoveredFolder(matched, sourceLabel, description);
+                }
+            }
+
+            if (!probeDepth2)
+            {
+                return;
+            }
+
+            try
+            {
+                foreach (string vendorDir in Directory.EnumerateDirectories(rootDir))
+                {
+                    if (IsDirectoryReparsePoint(vendorDir))
+                    {
+                        continue;
+                    }
+
+                    string vendorLeaf = Path.GetFileName(vendorDir);
+                    if (string.IsNullOrWhiteSpace(vendorLeaf)
+                        || vendorLeaf.StartsWith('.')
+                        || SkippedGenericVendorDirectories.Contains(vendorLeaf))
+                    {
+                        continue;
+                    }
+
+                    foreach (string matchedGameDir in FindMatchingChildDirectories(vendorDir, identity, variants))
+                    {
+                        TryAddDiscoveredFolder(matchedGameDir, sourceLabel, $"{description} ({vendorLeaf})");
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Ignore inaccessible root directory.
+            }
+        }
+
+        string savedGames = effectiveOptions.ResolveSavedGames();
+        string localLow = effectiveOptions.ResolveLocalLow();
+        string roaming = effectiveOptions.ResolveAppDataRoaming();
+        string localAppData = effectiveOptions.ResolveLocalAppData();
+        string userDocs = effectiveOptions.ResolveUserDocuments();
+
+        ProbeRootDepth1And2(savedGames, "Saved Games", "Windows Saved Games 游戏存档目录", probeDepth1: true, probeDepth2: true);
+        ProbeRootDepth1And2(localLow, "LocalLow 存档", "AppData LocalLow 游戏存档与数据目录", probeDepth1: false, probeDepth2: true);
+        ProbeRootDepth1And2(roaming, "AppData Roaming", "AppData Roaming 游戏存档目录", probeDepth1: true, probeDepth2: true);
+        ProbeRootDepth1And2(localAppData, "AppData Local", "AppData Local 游戏数据目录", probeDepth1: true, probeDepth2: true);
+        ProbeRootDepth1And2(userDocs, "文档存档", "用户文档游戏存档目录", probeDepth1: true, probeDepth2: true);
+
+        // Engine-specific shared containers under %APPDATA% (Godot\app_userdata\<Game>, RenPy\<Game>, LOVE\<Game>)
+        if (!string.IsNullOrWhiteSpace(roaming))
+        {
+            foreach (var (subPath, label, desc) in new[]
+            {
+                (Path.Combine(roaming, "Godot", "app_userdata"), "Godot 引擎", "Godot 游戏存档与用户数据目录"),
+                (Path.Combine(roaming, "RenPy"), "Ren'Py 引擎", "Ren'Py 游戏存档目录"),
+                (Path.Combine(roaming, "LOVE"), "LÖVE 引擎", "LÖVE 游戏存档目录"),
+            })
+            {
+                foreach (string matched in FindMatchingChildDirectories(subPath, identity, variants))
+                {
+                    TryAddDiscoveredFolder(matched, label, desc);
+                }
+            }
+        }
+
+        // Existing HKCU\<HkcuSoftwarePrefix>\<Vendor>\<Game> registry key fallback (strictly under configured prefix for test isolation).
+        string softwarePrefix = string.IsNullOrWhiteSpace(effectiveOptions.HkcuSoftwarePrefix)
+            ? "Software"
+            : effectiveOptions.HkcuSoftwarePrefix.Trim('\\');
+        try
+        {
+            using var softwareKey = Registry.CurrentUser.OpenSubKey(softwarePrefix, writable: false);
+            if (softwareKey is not null)
+            {
+                foreach (string vendorName in softwareKey.GetSubKeyNames())
+                {
+                    if (string.IsNullOrWhiteSpace(vendorName) || SkippedGenericRegistryVendors.Contains(vendorName))
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        using var vendorKey = softwareKey.OpenSubKey(vendorName, writable: false);
+                        if (vendorKey is null)
+                        {
+                            continue;
+                        }
+
+                        foreach (string gameKeyName in vendorKey.GetSubKeyNames())
+                        {
+                            if (!GameDataSafetyFence.IsGameSpecificSegment(gameKeyName, identity))
+                            {
+                                continue;
+                            }
+
+                            string fullRegKey = $@"HKCU\{softwarePrefix}\{vendorName}\{gameKeyName}";
+                            builder.TryAdd(
+                                GameDataCategory.RegistryData,
+                                GameDataSourceRule.NativeRule,
+                                "注册表数据",
+                                fullRegKey,
+                                $"游戏注册表配置与存档键值 ({vendorName}\\{gameKeyName})",
+                                defaultSelected: true);
+                        }
+                    }
+                    catch
+                    {
+                        // Ignore unreadable vendor registry subkey.
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Ignore unreadable HKCU software root.
         }
     }
 
@@ -2485,13 +3851,78 @@ public sealed class GameDataManagementService : IGameDataManagementService
     {
         private readonly Dictionary<string, GameDataEntryDto> _entries = new(StringComparer.OrdinalIgnoreCase);
 
+        public HashSet<string> TrustedRuleEntryIds { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> UserCustomEntryIds { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public bool HasEntryEqualOrUnder(string directoryPath)
+        {
+            string normalizedDir;
+            try
+            {
+                normalizedDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directoryPath));
+            }
+            catch
+            {
+                return false;
+            }
+
+            string prefix = normalizedDir + Path.DirectorySeparatorChar;
+            foreach (string key in _entries.Keys)
+            {
+                if (string.Equals(key, normalizedDir, StringComparison.OrdinalIgnoreCase)
+                    || key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public void TryAddTrusted(
+            GameDataCategory category,
+            GameDataSourceRule sourceRule,
+            string sourceLabel,
+            string pathOrRegistryKey,
+            string description,
+            bool defaultSelected,
+            bool isUserCustomPath) =>
+            TryAddCore(
+                category,
+                sourceRule,
+                sourceLabel,
+                pathOrRegistryKey,
+                description,
+                defaultSelected,
+                useTrustedFence: true,
+                isUserCustomPath: isUserCustomPath);
+
         public void TryAdd(
             GameDataCategory category,
             GameDataSourceRule sourceRule,
             string sourceLabel,
             string pathOrRegistryKey,
             string description,
-            bool defaultSelected)
+            bool defaultSelected) =>
+            TryAddCore(
+                category,
+                sourceRule,
+                sourceLabel,
+                pathOrRegistryKey,
+                description,
+                defaultSelected,
+                useTrustedFence: false,
+                isUserCustomPath: false);
+
+        private void TryAddCore(
+            GameDataCategory category,
+            GameDataSourceRule sourceRule,
+            string sourceLabel,
+            string pathOrRegistryKey,
+            string description,
+            bool defaultSelected,
+            bool useTrustedFence,
+            bool isUserCustomPath)
         {
             if (string.IsNullOrWhiteSpace(pathOrRegistryKey))
             {
@@ -2538,7 +3969,9 @@ public sealed class GameDataManagementService : IGameDataManagementService
                     return;
                 }
 
-                var (safe, reason) = GameDataSafetyFence.ValidateFilesystemTarget(normalizedKey, installDir, identity, spawnPaths, options);
+                var (safe, reason) = useTrustedFence
+                    ? GameDataSafetyFence.ValidateTrustedSaveTarget(normalizedKey, installDir, spawnPaths, options, isUserCustomPath)
+                    : GameDataSafetyFence.ValidateFilesystemTarget(normalizedKey, installDir, identity, spawnPaths, options);
                 if (safe && ContainsDisallowedReparsePointOrSubtree(normalizedKey, installDir, identity, options))
                 {
                     safe = false;
@@ -2568,10 +4001,28 @@ public sealed class GameDataManagementService : IGameDataManagementService
                     };
                 }
 
+                if (useTrustedFence && isSafe)
+                {
+                    TrustedRuleEntryIds.Add(existing.EntryId);
+                    if (isUserCustomPath)
+                    {
+                        UserCustomEntryIds.Add(existing.EntryId);
+                    }
+                }
+
                 return;
             }
 
             string entryId = ComputeDeterministicEntryId(gameId, category, normalizedKey);
+            if (useTrustedFence && isSafe)
+            {
+                TrustedRuleEntryIds.Add(entryId);
+                if (isUserCustomPath)
+                {
+                    UserCustomEntryIds.Add(entryId);
+                }
+            }
+
             _entries[normalizedKey] = new GameDataEntryDto
             {
                 EntryId = entryId,
@@ -2775,15 +4226,23 @@ public sealed class GameDataManagementService : IGameDataManagementService
         HashSet<string> candidateParents,
         GameDataManagementOptions effectiveOptions)
     {
-        if (entry.SourceRule == GameDataSourceRule.SteamEmulator && game.SteamAppId.HasValue)
+        int? effectiveAppId = identity.SteamAppId ?? game.SteamAppId;
+        if (entry.SourceRule == GameDataSourceRule.SteamEmulator && effectiveAppId is > 0)
         {
-            string idStr = game.SteamAppId.Value.ToString(CultureInfo.InvariantCulture);
+            string idStr = effectiveAppId.Value.ToString(CultureInfo.InvariantCulture);
+            var intermediates = new List<string>(4);
             var parent = Directory.GetParent(entry.PathOrRegistryKey);
             while (parent is not null)
             {
+                string fullParent = Path.TrimEndingDirectorySeparator(parent.FullName);
+                intermediates.Add(fullParent);
                 if (string.Equals(parent.Name, idStr, StringComparison.OrdinalIgnoreCase))
                 {
-                    candidateParents.Add(parent.FullName);
+                    foreach (string dir in intermediates)
+                    {
+                        candidateParents.Add(dir);
+                    }
+
                     break;
                 }
 
@@ -2794,14 +4253,17 @@ public sealed class GameDataManagementService : IGameDataManagementService
         }
 
         // Also prune completely empty game-specific leaf containers (e.g. ...\Rockstar Games\GTA III Definitive Edition\Profiles
-        // and ...\Rockstar Games\GTA III Definitive Edition), stopping strictly BEFORE any shared publisher/root parent!
-        string fullInstallDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(game.InstallDir));
+        // and ...\Rockstar Games\GTA III Definitive Edition, or Steam\userdata\<uid>\<AppId>), stopping strictly BEFORE any shared publisher/root parent!
+        string fullInstallDir = string.IsNullOrWhiteSpace(game.InstallDir)
+            ? string.Empty
+            : Path.TrimEndingDirectorySeparator(Path.GetFullPath(game.InstallDir));
         var current = Directory.GetParent(entry.PathOrRegistryKey);
         while (current is not null)
         {
             string fullCurrent = Path.TrimEndingDirectorySeparator(current.FullName);
-            if (string.Equals(fullCurrent, fullInstallDir, StringComparison.OrdinalIgnoreCase)
-                || fullCurrent.StartsWith(fullInstallDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            if (!string.IsNullOrEmpty(fullInstallDir)
+                && (string.Equals(fullCurrent, fullInstallDir, StringComparison.OrdinalIgnoreCase)
+                    || fullCurrent.StartsWith(fullInstallDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
             {
                 break;
             }
@@ -2820,14 +4282,104 @@ public sealed class GameDataManagementService : IGameDataManagementService
     {
         try
         {
-            if (Directory.Exists(dirPath) && !Directory.EnumerateFileSystemEntries(dirPath).Any())
+            if (Directory.Exists(dirPath)
+                && (File.GetAttributes(dirPath) & FileAttributes.ReparsePoint) == 0
+                && !Directory.EnumerateFileSystemEntries(dirPath).Any())
             {
                 Directory.Delete(dirPath, recursive: false);
             }
         }
         catch
         {
-            // Ignore non-empty or locked folder.
+            // Ignore non-empty, reparse-point, or locked folder.
+        }
+    }
+
+    private static void DeleteFileSafely(string filePath)
+    {
+        ClearReadOnlyIfRegularFile(filePath);
+        File.Delete(filePath);
+    }
+
+    private static void DeleteDirectorySafely(string targetDir)
+    {
+        ClearReadOnlyAttributesInVerifiedSubtree(targetDir);
+        Directory.Delete(targetDir, recursive: true);
+    }
+
+    private static void ClearReadOnlyIfRegularFile(string filePath)
+    {
+        try
+        {
+            if (!File.Exists(filePath))
+            {
+                return;
+            }
+
+            FileAttributes attrs = File.GetAttributes(filePath);
+            if ((attrs & FileAttributes.ReparsePoint) != 0)
+            {
+                return;
+            }
+
+            if ((attrs & FileAttributes.ReadOnly) != 0)
+            {
+                File.SetAttributes(filePath, attrs & ~FileAttributes.ReadOnly);
+            }
+        }
+        catch
+        {
+            // Let the subsequent delete/copy report any access failure cleanly.
+        }
+    }
+
+    private static void ClearReadOnlyAttributesInVerifiedSubtree(string rootDir)
+    {
+        var enumOpts = new EnumerationOptions
+        {
+            IgnoreInaccessible = false,
+            RecurseSubdirectories = false,
+            AttributesToSkip = 0,
+        };
+
+        void Walk(DirectoryInfo dir, int depth)
+        {
+            if ((dir.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new InvalidOperationException($"安全围栏拦截：删除过程中检测到重解析点 ({dir.FullName})。");
+            }
+
+            if (depth > 24)
+            {
+                return;
+            }
+
+            if ((dir.Attributes & FileAttributes.ReadOnly) != 0)
+            {
+                dir.Attributes &= ~FileAttributes.ReadOnly;
+            }
+
+            foreach (FileSystemInfo child in dir.EnumerateFileSystemInfos("*", enumOpts))
+            {
+                if ((child.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    throw new InvalidOperationException($"安全围栏拦截：删除过程中检测到重解析点 ({child.FullName})。");
+                }
+
+                if (child is DirectoryInfo childDir)
+                {
+                    Walk(childDir, depth + 1);
+                }
+                else if ((child.Attributes & FileAttributes.ReadOnly) != 0)
+                {
+                    child.Attributes &= ~FileAttributes.ReadOnly;
+                }
+            }
+        }
+
+        if (Directory.Exists(rootDir))
+        {
+            Walk(new DirectoryInfo(rootDir), 0);
         }
     }
 
@@ -2838,6 +4390,7 @@ public sealed class GameDataManagementService : IGameDataManagementService
         foreach (string file in Directory.EnumerateFiles(sourceDir))
         {
             string destFile = Path.Combine(destinationDir, Path.GetFileName(file));
+            ClearReadOnlyIfRegularFile(destFile);
             File.Copy(file, destFile, overwrite: true);
         }
 
@@ -3157,6 +4710,8 @@ public sealed class GameDataManagementService : IGameDataManagementService
         public string? RegistrySubKey { get; init; }
         public required string BackupRelPath { get; init; }
         public long SizeBytes { get; init; }
+        public bool IsTrustedRule { get; init; }
+        public bool IsUserCustomPath { get; init; }
 
         /// <summary><c>backed-up</c> once the backup copy is durable; <c>removed</c> after the original was deleted.</summary>
         public string State { get; set; } = UndoManifestItemState.Removed;

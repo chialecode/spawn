@@ -150,6 +150,7 @@ public static partial class GameDataSafetyFence
         "userdata",
         "user_data",
         "SteamData",
+        "SteamEmu",
         "Profile",
         "3DMGAME",
         "Logs",
@@ -332,6 +333,28 @@ public static partial class GameDataSafetyFence
                 return (true, null);
             }
 
+            // Allow Unreal Engine in-game portable Saved subtrees (e.g. <GameDir>\<Project>\Saved\SaveGames|Config|Logs).
+            if (relSegments.Length >= 3
+                && relSegments[1].Equals("Saved", StringComparison.OrdinalIgnoreCase)
+                && (relSegments[2].Equals("SaveGames", StringComparison.OrdinalIgnoreCase)
+                    || relSegments[2].Equals("Config", StringComparison.OrdinalIgnoreCase)
+                    || relSegments[2].Equals("Logs", StringComparison.OrdinalIgnoreCase)))
+            {
+                return (true, null);
+            }
+
+            // Allow scene emulator LocalSave folders scoped strictly to this game's AppID (e.g. <GameDir>\Steam\RUNE\<AppId>\...).
+            if (relSegments.Length >= 3
+                && identity.SteamAppId is > 0
+                && topSegment.Equals("Steam", StringComparison.OrdinalIgnoreCase)
+                && (relSegments[1].Equals("CODEX", StringComparison.OrdinalIgnoreCase)
+                    || relSegments[1].Equals("RUNE", StringComparison.OrdinalIgnoreCase)
+                    || relSegments[1].Equals("PLAZA", StringComparison.OrdinalIgnoreCase))
+                && string.Equals(relSegments[2], identity.SteamAppId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal))
+            {
+                return (true, null);
+            }
+
             if (relSegments.Length == 1 && !Directory.Exists(fullTarget) && AllowedInGameRootFileNames.Contains(topSegment))
             {
                 return (true, null);
@@ -389,6 +412,12 @@ public static partial class GameDataSafetyFence
         if (segments.Any(static seg => MultiGameSharedSubtreeSegments.Contains(seg)))
         {
             return (false, $"安全围栏拦截：目标位于跨游戏共享存档容器内 ({relative})，禁止单游戏清理以防误删同系列其他作品数据。");
+        }
+
+        // Never touch Steam's shared screenshots/media container (userdata\<uid>\760\...).
+        if (IsSteamScreenshotSubtree(segments))
+        {
+            return (false, $"安全围栏拦截：严禁清理 Steam 截图目录 ({relative})。");
         }
 
         if (!segments.Any(seg => IsGameSpecificSegment(seg, identity)))
@@ -1114,6 +1143,17 @@ public static partial class GameDataSafetyFence
         "common",
         "CODEX",
         "RUNE",
+        "PLAZA",
+        "TENOKE",
+        "FLT",
+        "CreamAPI",
+        "RLD!",
+        "VALVE",
+        ".1911",
+        "Razor1911",
+        "DARKSiDERS",
+        "STEAMPUNKS",
+        "CHRONOS",
         "EMPRESS",
         "SKIDROW",
         "Hoodlum",
@@ -1223,8 +1263,9 @@ public static partial class GameDataSafetyFence
         "steam", "steamapps", "steamworks", "common", "userdata", "user", "users", "data", "config", "configs", "settings",
         "local", "locallow", "roaming", "appdata", "documents", "public", "programdata", "launcher", "bin",
         "win64", "win32", "x64", "x86", "binaries", "shipping", "client", "app", "application", "remote",
-        "codex", "rune", "empress", "skidrow", "hoodlum", "gsesaves", "goldbergsteamemusaves", "smartsteamemu",
-        "onlinefix", "valve", "ali213", "temp", "cache", "logs", "unity", "unrealengine", "engine",
+        "codex", "rune", "plaza", "tenoke", "flt", "creamapi", "rld", "1911", "razor1911", "darksiders",
+        "steampunks", "chronos", "empress", "skidrow", "hoodlum", "gsesaves", "goldbergsteamemusaves", "smartsteamemu",
+        "onlinefix", "valve", "ali213", "3dmgame", "steamemu", "screenshots", "temp", "cache", "logs", "unity", "unrealengine", "engine",
         "profile", "profiles", "windowsnoeditor", "windows", "crashreportclient", "ngx",
         "gameface", "ue4game", "ue5game", "unrealgame", "defaultcompany",
         "renpy", "godot", "appuserdata", "love", "nwjs", "electron", "gamemaker", "gamemakerstudio", "gamemakerstudio2",
@@ -1294,6 +1335,13 @@ public static partial class GameDataSafetyFence
             && vendorAndGame.Length < 4)
         {
             return (false, null, "安全围栏拦截：禁止清理 Steam 客户端全局注册表根键。");
+        }
+
+        if ((vendor.Equals("GLR", StringComparison.OrdinalIgnoreCase)
+             || vendor.Equals("GL2020", StringComparison.OrdinalIgnoreCase))
+            && vendorAndGame.Length < 3)
+        {
+            return (false, null, $"安全围栏拦截：禁止清理 GreenLuma 共享注册表根键 HKCU\\Software\\{vendor}。");
         }
 
         return (true, subKey, null);
@@ -1448,16 +1496,23 @@ public static partial class GameDataSafetyFence
             }
         }
 
-        // Hard redline: shared cross-game emulator / store roots.
+        // Hard redline: shared cross-game emulator / store roots & multi-game containers.
         string leafName = Path.GetFileName(fullTarget);
         if (leafName.Equals("Steam", StringComparison.OrdinalIgnoreCase)
             || leafName.Equals("userdata", StringComparison.OrdinalIgnoreCase)
-            || leafName.Equals("CODEX", StringComparison.OrdinalIgnoreCase)
-            || leafName.Equals("RUNE", StringComparison.OrdinalIgnoreCase)
-            || leafName.Equals("Goldberg SteamEmu Saves", StringComparison.OrdinalIgnoreCase)
-            || leafName.Equals("GSE Saves", StringComparison.OrdinalIgnoreCase))
+            || ProtectedSharedContainerLeafNames.Contains(leafName))
         {
             return (false, "安全围栏拦截：严禁指向跨游戏共享总目录。");
+        }
+
+        if (segments.Any(static seg => MultiGameSharedSubtreeSegments.Contains(seg)))
+        {
+            return (false, "安全围栏拦截：目标位于跨游戏共享存档容器内，禁止单游戏清理。");
+        }
+
+        if (IsSteamScreenshotSubtree(segments))
+        {
+            return (false, "安全围栏拦截：严禁指向 Steam 截图目录 (userdata\\...\\760)。");
         }
 
         // Hard redline: executable binaries, scripts, DLLs, and packed game archives.
@@ -1572,6 +1627,21 @@ public static partial class GameDataSafetyFence
             }
 
             cursor = Path.TrimEndingDirectorySeparator(parent);
+        }
+
+        return false;
+    }
+
+    private static bool IsSteamScreenshotSubtree(string[] segments)
+    {
+        for (int i = 0; i < segments.Length; i++)
+        {
+            if (segments[i].Equals("userdata", StringComparison.OrdinalIgnoreCase)
+                && i + 2 < segments.Length
+                && segments[i + 2].Equals("760", StringComparison.Ordinal))
+            {
+                return true;
+            }
         }
 
         return false;

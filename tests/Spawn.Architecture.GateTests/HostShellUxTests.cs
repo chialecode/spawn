@@ -159,6 +159,191 @@ public sealed class HostShellUxTests
     }
 
     [Fact]
+    public async Task OneClickCleanGameData_IncludesAllExistingSafeCategories_ExcludesUnsafeAndMissing_AndRespectsSafeMenuResetDefault()
+    {
+        await using var env = await TestShellHarness.CreateAsync();
+        string gameDir = env.CreateFakeGameDirectory("VampireSynthetic", "Vampire.exe");
+        var game = new GameRecord
+        {
+            GameId = "game-vampire",
+            Title = "Vampire Survivors",
+            InstallDir = gameDir,
+            ExecutableRelPath = "Vampire.exe",
+            PlatformSource = PlatformSource.Steamrip,
+            SteamAppId = 1794680,
+        };
+        await env.SeedGameAsync(game);
+        env.GameData.SetEntries(game.GameId,
+        [
+            new GameDataEntryDto
+            {
+                EntryId = "e-save",
+                Category = GameDataCategory.SaveData,
+                SourceRule = GameDataSourceRule.SteamEmulator,
+                PathOrRegistryKey = @"C:\Synthetic\RUNE\1794680\remote",
+                Exists = true,
+                FileCount = 2,
+                TotalBytes = 4096,
+                IsSafeToClean = true,
+                DefaultSelected = true,
+            },
+            new GameDataEntryDto
+            {
+                EntryId = "e-empty-local",
+                Category = GameDataCategory.ConfigAndLogs,
+                SourceRule = GameDataSourceRule.SteamEmulator,
+                PathOrRegistryKey = @"C:\Synthetic\RUNE\1794680\local",
+                Exists = true,
+                FileCount = 0,
+                TotalBytes = 0,
+                IsSafeToClean = true,
+                DefaultSelected = false, // Even when DefaultSelected=false, OneClickClean must include all existing safe entries!
+            },
+            new GameDataEntryDto
+            {
+                EntryId = "e-ach",
+                Category = GameDataCategory.AchievementData,
+                SourceRule = GameDataSourceRule.SteamEmulator,
+                PathOrRegistryKey = @"C:\Synthetic\RUNE\1794680\achievements.ini",
+                Exists = true,
+                FileCount = 1,
+                TotalBytes = 64,
+                IsSafeToClean = true,
+                DefaultSelected = true,
+            },
+            new GameDataEntryDto
+            {
+                EntryId = "e-reg",
+                Category = GameDataCategory.RegistryData,
+                SourceRule = GameDataSourceRule.UnityEngine,
+                PathOrRegistryKey = @"HKCU\Software\poncle\Vampire Survivors",
+                Exists = true,
+                FileCount = 3,
+                TotalBytes = 512,
+                IsSafeToClean = true,
+                DefaultSelected = true,
+            },
+            new GameDataEntryDto
+            {
+                EntryId = "e-missing",
+                Category = GameDataCategory.SaveData,
+                SourceRule = GameDataSourceRule.PCGamingWiki,
+                PathOrRegistryKey = @"C:\Synthetic\Missing\Saves",
+                Exists = false,
+                IsSafeToClean = true,
+                DefaultSelected = true,
+            },
+            new GameDataEntryDto
+            {
+                EntryId = "e-protected",
+                Category = GameDataCategory.SaveData,
+                SourceRule = GameDataSourceRule.SteamEmulator,
+                PathOrRegistryKey = @"C:\Synthetic\Shared\GTA_DEF",
+                Exists = true,
+                FileCount = 1,
+                TotalBytes = 128,
+                IsSafeToClean = false,
+                SafetyNote = "跨游戏共享受保护",
+                DefaultSelected = false,
+            },
+        ]);
+
+        await env.MainVm.InitializeAsync();
+        var gameItem = env.MainVm.AllGames.Single();
+        env.MainVm.SelectLibraryGameCommand.Execute(gameItem);
+        env.MainVm.OpenGameDataSubTabCommand.Execute(null);
+        await WaitUntilAsync(() => env.MainVm.AllGameDataItems.Count == 6);
+
+        // Verify empty-dir status summary & SelectAllSafeGameData only selects existing safe items (4, not missing!)
+        var emptyLocalVm = Assert.Single(env.MainVm.AllGameDataItems, x => x.EntryId == "e-empty-local");
+        Assert.Equal("空文件夹", emptyLocalVm.StatusSummaryText);
+        Assert.Equal(4, env.MainVm.ExistingCleanableEntryCount);
+        Assert.True(env.MainVm.HasCustomGameDataSelection); // e-empty-local started unchecked (3 of 4 existing)
+
+        env.MainVm.SelectAllSafeGameDataCommand.Execute(null);
+        Assert.Equal(4, env.MainVm.SelectedCleanableEntryCount);
+        Assert.False(env.MainVm.HasCustomGameDataSelection);
+        Assert.False(env.MainVm.AllGameDataItems.Single(x => x.EntryId == "e-missing").IsSelected);
+
+        // 1. Cancel one-click confirmation -> must inspect, show rich preview, and NOT call CleanGameDataAsync.
+        ShellConfirmPrompt? captured = null;
+        env.MainVm.ConfirmPromptHandler = p =>
+        {
+            captured = p;
+            return false;
+        };
+
+        await env.MainVm.OneClickCleanGameDataCommand.ExecuteAsync(null);
+        Assert.NotNull(captured);
+        Assert.Contains("一键清理", captured!.Title, StringComparison.Ordinal);
+        Assert.Contains(@"C:\Synthetic\RUNE\1794680\local", captured.Message, StringComparison.Ordinal);
+        Assert.Contains("为安全起见已跳过：1 处", captured.Message, StringComparison.Ordinal);
+        Assert.Contains("游戏安装文件与 SPAWN 存档备份不会被删除", captured.Message, StringComparison.Ordinal);
+        Assert.Equal(0, env.GameData.CleanCallCount);
+
+        // 2. Confirm from header/sidebar menu even while ResetSpawnStateOnClean=true in tab -> menu keeps Reset=false safely!
+        env.MainVm.ResetSpawnStateOnClean = true;
+        env.MainVm.ConfirmPromptHandler = _ => true;
+        await env.MainVm.OneClickCleanSpecificGameDataCommand.ExecuteAsync(gameItem);
+
+        Assert.Equal(1, env.GameData.CleanCallCount);
+        Assert.NotNull(env.GameData.LastCleanRequest);
+        Assert.Equal(4, env.GameData.LastCleanRequest!.EntryIds.Count);
+        Assert.Contains("e-save", env.GameData.LastCleanRequest.EntryIds);
+        Assert.Contains("e-empty-local", env.GameData.LastCleanRequest.EntryIds);
+        Assert.Contains("e-ach", env.GameData.LastCleanRequest.EntryIds);
+        Assert.Contains("e-reg", env.GameData.LastCleanRequest.EntryIds);
+        Assert.DoesNotContain("e-missing", env.GameData.LastCleanRequest.EntryIds);
+        Assert.DoesNotContain("e-protected", env.GameData.LastCleanRequest.EntryIds);
+        Assert.False(env.GameData.LastCleanRequest.ResetSpawnAchievementsAndPlaytime);
+        Assert.True(env.GameData.LastCleanRequest.CreateUndoBackup);
+
+        // 3. Running game must refuse one-click cleanup without popping confirmation dialog.
+        captured = null;
+        env.MainVm.ConfirmPromptHandler = p =>
+        {
+            captured = p;
+            return true;
+        };
+        gameItem.ActiveSession = new ActiveGameSession
+        {
+            SessionId = "sess-vampire",
+            GameId = game.GameId,
+            GameTitle = game.Title,
+            InstallDir = game.InstallDir,
+            AntiCheatTier = AntiCheatTier.Tier0,
+            State = PlaySessionActivityState.Active,
+            RootProcessId = 4242,
+            StartedUtc = DateTimeOffset.UtcNow,
+        };
+        await env.MainVm.OneClickCleanGameDataCommand.ExecuteAsync(null);
+        Assert.Null(captured);
+        Assert.Equal(1, env.GameData.CleanCallCount);
+        Assert.True(env.MainVm.IsStatusBannerError);
+
+        // 4. Zero existing cleanable items -> friendly status banner, no confirm prompt, no CleanGameDataAsync call.
+        gameItem.ActiveSession = null;
+        env.MainVm.ResetSpawnStateOnClean = false;
+        env.GameData.SetEntries(game.GameId,
+        [
+            new GameDataEntryDto
+            {
+                EntryId = "e-only-missing",
+                Category = GameDataCategory.SaveData,
+                SourceRule = GameDataSourceRule.NativeRule,
+                PathOrRegistryKey = @"C:\Synthetic\None",
+                Exists = false,
+                IsSafeToClean = true,
+            },
+        ]);
+        await env.MainVm.OneClickCleanSelectedGameFromMenuCommand.ExecuteAsync(null);
+        Assert.Null(captured);
+        Assert.Equal(1, env.GameData.CleanCallCount);
+        Assert.False(env.MainVm.IsStatusBannerError);
+        Assert.Contains("未发现", env.MainVm.StatusBannerMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task LaunchStateMachine_CooldownDisablesLaunch_StopPromptsConfirmation()
     {
         await using var env = await TestShellHarness.CreateAsync();
@@ -1789,6 +1974,7 @@ public sealed class HostShellUxTests
     {
         private readonly Dictionary<string, IReadOnlyList<GameDataEntryDto>> _entriesByGame = new(StringComparer.OrdinalIgnoreCase);
         public int CleanCallCount { get; private set; }
+        public GameDataCleanRequest? LastCleanRequest { get; private set; }
         public bool NextSpawnStateReset { get; set; } = true;
 
         public void SetEntries(string gameId, IReadOnlyList<GameDataEntryDto> entries) =>
@@ -1800,6 +1986,7 @@ public sealed class HostShellUxTests
         public Task<GameDataCleanResult> CleanGameDataAsync(GameDataCleanRequest request, CancellationToken cancellationToken = default)
         {
             CleanCallCount++;
+            LastCleanRequest = request;
             return Task.FromResult(new GameDataCleanResult
             {
                 Succeeded = true,

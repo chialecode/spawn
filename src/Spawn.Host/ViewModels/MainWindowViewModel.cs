@@ -3761,11 +3761,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void SelectAllSafeGameData()
     {
+        bool anyExistingSafe = AllGameDataItems.Any(i => i.IsSafeToClean && i.Exists);
         foreach (var item in AllGameDataItems)
         {
             if (item.IsSafeToClean)
             {
-                item.IsSelected = true;
+                item.IsSelected = !anyExistingSafe || item.Exists;
             }
         }
 
@@ -3811,33 +3812,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        int existingFileCount = selectedItems
-            .Where(i => !i.IsRegistryEntry && i.Exists)
-            .Sum(i => Math.Max(i.Entry.FileCount, 1));
-        int existingFileLocationCount = selectedItems.Count(i => !i.IsRegistryEntry && i.Exists);
-        long totalBytes = selectedItems
-            .Where(i => !i.IsRegistryEntry && i.Exists)
-            .Sum(i => i.Entry.TotalBytes);
-        int existingRegistryCount = selectedItems.Count(i => i.IsRegistryEntry && i.Exists);
+        int protectedExistingCount = AllGameDataItems.Count(i => i.Exists && !i.IsSafeToClean);
+        ShellConfirmPrompt confirmPrompt = BuildGameDataCleanConfirmPrompt(
+            game.Title,
+            selectedItems.Select(i => i.Entry).ToList(),
+            ResetSpawnStateOnClean,
+            protectedExistingCount,
+            isOneClickAll: false);
 
-        string resetLine = ResetSpawnStateOnClean
-            ? "• 同时重置 SPAWN 记录：是（将清空该游戏在 SPAWN 中的成就解锁记录与游玩时长）"
-            : "• 同时重置 SPAWN 记录：否（保留成就进度与游玩时长）";
-
-        string confirmMessage = string.Create(
-            CultureInfo.InvariantCulture,
-            $"即将清理《{game.Title}》选中的 {selectedItems.Count} 项数据路径：\n"
-            + $"• 实际已存在文件：{existingFileCount} 个（分布在 {existingFileLocationCount} 处目录/文件，共 {UiFormatters.FormatByteSize(totalBytes)}）\n"
-            + $"• 实际已存在注册表项：{existingRegistryCount} 项\n"
-            + $"{resetLine}\n\n"
-            + $"清理前会自动创建可恢复备份，如误清可随时点击「恢复上次清理」。");
-
-        bool confirmed = ConfirmAction(new ShellConfirmPrompt(
-            Title: $"确认清理《{game.Title}》的游戏数据？",
-            Message: confirmMessage,
-            ConfirmLabel: "确认清理",
-            CancelLabel: "取消",
-            IsDanger: true));
+        bool confirmed = ConfirmAction(confirmPrompt);
         if (!confirmed)
         {
             return;
@@ -4057,6 +4040,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(SelectedCleanableEntryCount));
         OnPropertyChanged(nameof(CleanSelectedButtonText));
+        OnPropertyChanged(nameof(ExistingCleanableEntryCount));
+        OnPropertyChanged(nameof(HasExistingCleanableGameData));
+        OnPropertyChanged(nameof(OneClickCleanAllButtonText));
+        OnPropertyChanged(nameof(HasCustomGameDataSelection));
     }
 
     // -------------------------------------------------------------------------

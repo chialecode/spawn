@@ -334,6 +334,8 @@ public static class AppSettingKeys
     public const string SteamInstallDirectoryOverride = "launcher.steam_install_dir_override";
     public const string SteamTargetAccountId = "launcher.steam_target_account_id";
     public const string SteamSuppressDuplicateAchievementToast = "launcher.steam_suppress_duplicate_toast";
+    public const string SteamAutoImportOnStartup = "launcher.steam_auto_import_on_startup";
+    public const string SteamIgnoredAppIds = "launcher.steam_ignored_app_ids";
     public const string LauncherLaunchModePrefix = "launcher.launch_mode.";
     public const string LauncherSteamUseAppIdNamePrefix = "launcher.steam_use_appid_name.";
     public const string LauncherSteamShortcutAppIdPrefix = "launcher.steam_shortcut_appid.";

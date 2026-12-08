@@ -50,7 +50,9 @@ public sealed record SteamAppManifestMetadata(
     string? BuildId,
     DateTimeOffset? LastUpdatedUtc,
     string? Language = null,
-    string? ManifestFilePath = null);
+    string? ManifestFilePath = null,
+    int? StateFlags = null,
+    long? SizeOnDiskBytes = null);
 
 /// <summary>
 /// Intermediate scan result produced by <see cref="GameDirectoryScanner"/> before persistence.
@@ -212,21 +214,6 @@ public sealed partial class GameDirectoryScanner
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PenalizedExecutableStemRegex();
 
-    [GeneratedRegex(@"""appid""\s+""(\d+)""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex AcfAppIdRegex();
-
-    [GeneratedRegex(@"""installdir""\s+""([^""]+)""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex AcfInstallDirRegex();
-
-    [GeneratedRegex(@"""name""\s+""([^""]+)""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex AcfNameRegex();
-
-    [GeneratedRegex(@"""buildid""\s+""([^""]+)""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex AcfBuildIdRegex();
-
-    [GeneratedRegex(@"""LastUpdated""\s+""([^""]+)""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex AcfLastUpdatedRegex();
-
     private readonly IAntiCheatGuardService _antiCheatGuard;
     private readonly GameArtworkExtractor _artworkExtractor;
     private readonly HttpClient _httpClient;
@@ -350,75 +337,10 @@ public sealed partial class GameDirectoryScanner
     /// Parses Steam <c>libraryfolders.vdf</c> text (both modern nested <c>"path"</c> blocks and legacy numeric path entries)
     /// and returns normalized unique library root directories in discovery order.
     /// </summary>
-    public static IReadOnlyList<string> ParseSteamLibraryFoldersVdf(string? vdfText)
-    {
-        if (string.IsNullOrWhiteSpace(vdfText))
-        {
-            return [];
-        }
-
-        var results = new List<string>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        int braceDepth = 0;
-        using var reader = new StringReader(vdfText);
-        string? rawLine;
-        while ((rawLine = reader.ReadLine()) is not null)
-        {
-            string line = StripVdfLineComment(rawLine).Trim();
-            if (line.Length == 0)
-            {
-                continue;
-            }
-
-            if (line == "{")
-            {
-                braceDepth++;
-                continue;
-            }
-
-            if (line == "}")
-            {
-                braceDepth = Math.Max(0, braceDepth - 1);
-                continue;
-            }
-
-            if (TryReadVdfKeyValuePair(line, out string key, out string value))
-            {
-                bool isModernPathEntry = braceDepth >= 2
-                                         && string.Equals(key, "path", StringComparison.OrdinalIgnoreCase);
-                bool isLegacyNumericPathEntry = braceDepth == 1
-                                                && IsAllAsciiDigits(key)
-                                                && LooksLikeWindowsDirectoryPath(value);
-
-                if (isModernPathEntry || isLegacyNumericPathEntry)
-                {
-                    string unescaped = value.Replace(@"\\", @"\", StringComparison.Ordinal).Trim();
-                    if (!string.IsNullOrWhiteSpace(unescaped))
-                    {
-                        try
-                        {
-                            string normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(unescaped));
-                            if (seen.Add(normalized))
-                            {
-                                results.Add(normalized);
-                            }
-                        }
-                        catch
-                        {
-                            // Ignore malformed VDF path entry.
-                        }
-                    }
-                }
-            }
-            else if (line.EndsWith('{'))
-            {
-                braceDepth++;
-            }
-        }
-
-        return results;
-    }
+    public static IReadOnlyList<string> ParseSteamLibraryFoldersVdf(string? vdfText) =>
+        SteamLibraryDiscoveryService.ParseLibraryFoldersVdf(vdfText)
+            .Select(static entry => entry.LibraryRootPath)
+            .ToList();
 
     /// <summary>
     /// Pure read-only discovery of existing local Steam (<c>steamapps\common</c> via <c>libraryfolders.vdf</c>)
@@ -1065,10 +987,23 @@ public sealed partial class GameDirectoryScanner
     /// Scans a single game installation folder, extracts offline/online metadata &amp; cached artwork,
     /// and classifies anti-cheat tier and achievement capture channel.
     /// </summary>
-    public async Task<ScannedGameDescriptor?> ScanGameDirectoryAsync(
+    public Task<ScannedGameDescriptor?> ScanGameDirectoryAsync(
         string installDir,
         string targetGameId,
         string? explicitExeRelPath = null,
+        CancellationToken cancellationToken = default) =>
+        ScanGameDirectoryAsync(
+            installDir,
+            targetGameId,
+            explicitExeRelPath,
+            steamClientInstallDirHint: null,
+            cancellationToken);
+
+    public async Task<ScannedGameDescriptor?> ScanGameDirectoryAsync(
+        string installDir,
+        string targetGameId,
+        string? explicitExeRelPath,
+        string? steamClientInstallDirHint,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(installDir) || !Directory.Exists(installDir))
@@ -1101,6 +1036,7 @@ public sealed partial class GameDirectoryScanner
             targetGameId,
             explicitExeRelPath,
             acResult,
+            steamClientInstallDirHint,
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -1203,6 +1139,7 @@ public sealed partial class GameDirectoryScanner
         string targetGameId,
         string? explicitExeRelPath,
         AntiCheatInspectionResult acResult,
+        string? steamClientInstallDirHint,
         CancellationToken cancellationToken)
     {
         string? exeRelPath = ResolveValidatedExeRelPath(installDir, explicitExeRelPath)
@@ -1292,8 +1229,23 @@ public sealed partial class GameDirectoryScanner
             acResult.Tier,
             steamProbe);
 
-        // Extract local artwork + enrich online Steam cover/hero if SteamAppId is available.
+        // Extract local artwork + Steam local librarycache (zero-network) + enrich online Steam cover/hero if SteamAppId is available.
         var artwork = _artworkExtractor.ExtractLocalStandaloneArtwork(installDir, targetGameId, exeFullPath);
+        if (steamAppId is > 0)
+        {
+            string? localSteamCacheRoot = !string.IsNullOrWhiteSpace(steamClientInstallDirHint)
+                ? steamClientInstallDirHint
+                : (steamProbe.IsSteamAppsLibraryLayout ? TryResolveSteamRootFromCommonGameDir(installDir) : null);
+            if (!string.IsNullOrWhiteSpace(localSteamCacheRoot))
+            {
+                artwork = _artworkExtractor.EnrichFromSteamLocalLibraryCache(
+                    localSteamCacheRoot,
+                    steamAppId.Value,
+                    targetGameId,
+                    artwork);
+            }
+        }
+
         if (_options.AllowOnlineMetadataLookup && steamAppId.HasValue)
         {
             artwork = await _artworkExtractor.EnrichOnlineArtworkAsync(
@@ -2058,158 +2010,33 @@ public sealed partial class GameDirectoryScanner
 
     /// <summary>
     /// Parses Steam VDF <c>appmanifest_&lt;id&gt;.acf</c> text to extract <c>appid</c>, <c>name</c>,
-    /// <c>installdir</c>, <c>buildid</c>, and <c>LastUpdated</c> (Unix epoch seconds to UTC).
+    /// <c>installdir</c>, <c>buildid</c>, <c>LastUpdated</c>, <c>StateFlags</c>, <c>SizeOnDisk</c>, and <c>language</c>.
     /// </summary>
-    public static SteamAppManifestMetadata? TryParseAppManifestText(string? acfText)
+    public static SteamAppManifestMetadata? TryParseAppManifestText(string? acfText) =>
+        SteamLibraryDiscoveryService.ParseAppManifest(acfText);
+
+    private static string? TryResolveSteamRootFromCommonGameDir(string installDir)
     {
-        if (string.IsNullOrWhiteSpace(acfText))
+        try
         {
-            return null;
-        }
-
-        var idMatch = AcfAppIdRegex().Match(acfText);
-        var nameMatch = AcfNameRegex().Match(acfText);
-        var installMatch = AcfInstallDirRegex().Match(acfText);
-        var buildMatch = AcfBuildIdRegex().Match(acfText);
-        var updatedMatch = AcfLastUpdatedRegex().Match(acfText);
-
-        int? appId = idMatch.Success
-                     && int.TryParse(idMatch.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int parsedId)
-                     && parsedId > 0
-            ? parsedId
-            : null;
-
-        string? name = nameMatch.Success && !string.IsNullOrWhiteSpace(nameMatch.Groups[1].Value)
-            ? nameMatch.Groups[1].Value.Trim()
-            : null;
-
-        string? installDir = installMatch.Success && !string.IsNullOrWhiteSpace(installMatch.Groups[1].Value)
-            ? installMatch.Groups[1].Value.Trim()
-            : null;
-
-        string? rawBuildId = buildMatch.Success ? buildMatch.Groups[1].Value.Trim() : null;
-        string? buildId = !string.IsNullOrWhiteSpace(rawBuildId) && !string.Equals(rawBuildId, "0", StringComparison.Ordinal)
-            ? rawBuildId
-            : null;
-
-        DateTimeOffset? lastUpdatedUtc = null;
-        if (updatedMatch.Success)
-        {
-            string rawUpdated = updatedMatch.Groups[1].Value.Trim();
-            if (long.TryParse(rawUpdated, NumberStyles.Integer, CultureInfo.InvariantCulture, out long unixSec) && unixSec > 0)
-            {
-                try
-                {
-                    lastUpdatedUtc = DateTimeOffset.FromUnixTimeSeconds(unixSec);
-                }
-                catch (ArgumentOutOfRangeException)
-                {
-                    // Ignore out-of-range timestamps.
-                }
-            }
-            else if (DateTimeOffset.TryParse(
-                rawUpdated,
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-                out DateTimeOffset parsedDto))
-            {
-                lastUpdatedUtc = parsedDto;
-            }
-        }
-
-        string? language = TryExtractAcfUserConfigLanguage(acfText);
-
-        if (appId is null && name is null && installDir is null && buildId is null && lastUpdatedUtc is null && language is null)
-        {
-            return null;
-        }
-
-        return new SteamAppManifestMetadata(appId, name, installDir, buildId, lastUpdatedUtc, language);
-    }
-
-    private static string? TryExtractAcfUserConfigLanguage(string acfText)
-    {
-        return TryExtractAcfSectionKey(acfText, "UserConfig", "language")
-            ?? TryExtractAcfSectionKey(acfText, "MountedConfig", "language");
-    }
-
-    private static string? TryExtractAcfSectionKey(string acfText, string sectionName, string keyName)
-    {
-        // Locate `"SectionName"` followed by `{ ... }` and parse direct `"key" "value"` pairs inside that block.
-        int searchFrom = 0;
-        string quotedSection = $"\"{sectionName}\"";
-        while (searchFrom < acfText.Length)
-        {
-            int idx = acfText.IndexOf(quotedSection, searchFrom, StringComparison.OrdinalIgnoreCase);
-            if (idx < 0)
+            var commonDir = Directory.GetParent(installDir);
+            if (commonDir is null || !string.Equals(commonDir.Name, "common", StringComparison.OrdinalIgnoreCase))
             {
                 return null;
             }
 
-            int pos = idx + quotedSection.Length;
-            while (pos < acfText.Length && char.IsWhiteSpace(acfText[pos]))
-            {
-                pos++;
-            }
-
-            if (pos >= acfText.Length || acfText[pos] != '{')
-            {
-                searchFrom = idx + quotedSection.Length;
-                continue;
-            }
-
-            // Walk matching brace depth starting after '{'.
-            int depth = 1;
-            int blockStart = pos + 1;
-            pos++;
-            int blockEnd = -1;
-            bool inQuotes = false;
-            while (pos < acfText.Length)
-            {
-                char ch = acfText[pos];
-                if (ch == '"' && (pos == 0 || acfText[pos - 1] != '\\'))
-                {
-                    inQuotes = !inQuotes;
-                }
-                else if (!inQuotes)
-                {
-                    if (ch == '{')
-                    {
-                        depth++;
-                    }
-                    else if (ch == '}')
-                    {
-                        depth--;
-                        if (depth == 0)
-                        {
-                            blockEnd = pos;
-                            break;
-                        }
-                    }
-                }
-
-                pos++;
-            }
-
-            if (blockEnd < 0)
+            var steamAppsDir = commonDir.Parent;
+            if (steamAppsDir is null || !string.Equals(steamAppsDir.Name, "steamapps", StringComparison.OrdinalIgnoreCase))
             {
                 return null;
             }
 
-            string block = acfText[blockStart..blockEnd];
-            var match = Regex.Match(
-                block,
-                $@"""{Regex.Escape(keyName)}""\s+""([^""]+)""",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-            if (match.Success && !string.IsNullOrWhiteSpace(match.Groups[1].Value))
-            {
-                return match.Groups[1].Value.Trim();
-            }
-
-            searchFrom = blockEnd + 1;
+            return steamAppsDir.Parent?.FullName;
         }
-
-        return null;
+        catch
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -3208,106 +3035,6 @@ public sealed partial class GameDirectoryScanner
             return false;
         }
     }
-
-    private static string StripVdfLineComment(string line)
-    {
-        bool inQuotes = false;
-        for (int i = 0; i < line.Length; i++)
-        {
-            char ch = line[i];
-            if (ch == '"' && (i == 0 || line[i - 1] != '\\'))
-            {
-                inQuotes = !inQuotes;
-            }
-            else if (!inQuotes && ch == '/' && i + 1 < line.Length && line[i + 1] == '/')
-            {
-                return line[..i];
-            }
-        }
-
-        return line;
-    }
-
-    private static bool TryReadVdfKeyValuePair(string line, out string key, out string value)
-    {
-        key = string.Empty;
-        value = string.Empty;
-
-        int firstStart = line.IndexOf('"');
-        if (firstStart < 0)
-        {
-            return false;
-        }
-
-        int firstEnd = FindClosingVdfQuote(line, firstStart + 1);
-        if (firstEnd < 0)
-        {
-            return false;
-        }
-
-        int secondStart = line.IndexOf('"', firstEnd + 1);
-        if (secondStart < 0)
-        {
-            return false;
-        }
-
-        int secondEnd = FindClosingVdfQuote(line, secondStart + 1);
-        if (secondEnd < 0)
-        {
-            return false;
-        }
-
-        key = line[(firstStart + 1)..firstEnd];
-        value = line[(secondStart + 1)..secondEnd];
-        return true;
-    }
-
-    private static int FindClosingVdfQuote(string line, int startIndex)
-    {
-        for (int i = startIndex; i < line.Length; i++)
-        {
-            if (line[i] != '"')
-            {
-                continue;
-            }
-
-            int backslashCount = 0;
-            for (int j = i - 1; j >= startIndex && line[j] == '\\'; j--)
-            {
-                backslashCount++;
-            }
-
-            if ((backslashCount & 1) == 0)
-            {
-                return i;
-            }
-        }
-
-        return -1;
-    }
-
-    private static bool IsAllAsciiDigits(string text)
-    {
-        if (string.IsNullOrEmpty(text))
-        {
-            return false;
-        }
-
-        foreach (char ch in text)
-        {
-            if (ch is < '0' or > '9')
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool LooksLikeWindowsDirectoryPath(string text) =>
-        text.Length >= 3
-        && ((char.IsAsciiLetter(text[0]) && text[1] == ':' && (text[2] == '\\' || text[2] == '/'))
-            || text.StartsWith(@"\\", StringComparison.Ordinal));
 
     private static IEnumerable<string> EnumerateReadyFixedDriveRoots()
     {

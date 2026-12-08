@@ -111,4 +111,63 @@ public sealed partial class SpawnDatabase
                 : null,
             cancellationToken);
     }
+
+    public async Task<bool> GetSteamAutoImportOnStartupAsync(CancellationToken cancellationToken = default)
+    {
+        string? raw = await GetSettingAsync(AppSettingKeys.SteamAutoImportOnStartup, cancellationToken).ConfigureAwait(false);
+        return bool.TryParse(raw, out bool parsed) && parsed;
+    }
+
+    public Task SetSteamAutoImportOnStartupAsync(bool enabled, CancellationToken cancellationToken = default) =>
+        SetSettingAsync(AppSettingKeys.SteamAutoImportOnStartup, enabled ? "true" : "false", cancellationToken);
+
+    public async Task<IReadOnlyList<int>> GetSteamIgnoredAppIdsAsync(CancellationToken cancellationToken = default)
+    {
+        var list = await GetSettingJsonAsync<List<int>>(AppSettingKeys.SteamIgnoredAppIds, [], cancellationToken)
+            .ConfigureAwait(false);
+        return list
+            .Where(static id => id > 0)
+            .Distinct()
+            .OrderBy(static id => id)
+            .ToArray();
+    }
+
+    public async Task AddSteamIgnoredAppIdAsync(int appId, CancellationToken cancellationToken = default)
+    {
+        if (appId <= 0)
+        {
+            return;
+        }
+
+        var list = await GetSettingJsonAsync<List<int>>(AppSettingKeys.SteamIgnoredAppIds, [], cancellationToken)
+            .ConfigureAwait(false);
+        if (list.Contains(appId))
+        {
+            return;
+        }
+
+        list.Add(appId);
+        list.Sort();
+        await SetSettingJsonAsync(AppSettingKeys.SteamIgnoredAppIds, list, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task RemoveSteamIgnoredAppIdsAsync(
+        IEnumerable<int> appIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(appIds);
+        var toRemove = new HashSet<int>(appIds.Where(static id => id > 0));
+        if (toRemove.Count == 0)
+        {
+            return;
+        }
+
+        var list = await GetSettingJsonAsync<List<int>>(AppSettingKeys.SteamIgnoredAppIds, [], cancellationToken)
+            .ConfigureAwait(false);
+        int removed = list.RemoveAll(toRemove.Contains);
+        if (removed > 0)
+        {
+            await SetSettingJsonAsync(AppSettingKeys.SteamIgnoredAppIds, list, cancellationToken).ConfigureAwait(false);
+        }
+    }
 }

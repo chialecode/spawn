@@ -237,6 +237,12 @@ public sealed class SteamClientLocator : ISteamClientLocator
 
     private readonly ISteamEnvironmentProbe _probe;
 
+    /// <summary>
+    /// True when this locator probes the live host Windows Registry / filesystem rather than an injected test fake.
+    /// Used by isolated test sandboxes (<see cref="SpawnPaths.IsIsolatedOverride"/>) to avoid leaking host Steam data.
+    /// </summary>
+    public bool UsesDefaultHostProbe => ReferenceEquals(_probe, DefaultSteamEnvironmentProbe.Instance);
+
     public SteamClientLocator(ISteamEnvironmentProbe? probe = null)
     {
         _probe = probe ?? DefaultSteamEnvironmentProbe.Instance;

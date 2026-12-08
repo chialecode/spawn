@@ -167,6 +167,152 @@ public sealed partial class GameArtworkExtractor
     }
 
     /// <summary>
+    /// Performs read-only extraction of Steam's locally cached vertical cover, hero banner, and icon from
+    /// <c>&lt;SteamInstallDir&gt;\appcache\librarycache\</c> (supporting both flat <c>&lt;appId&gt;_*.jpg</c>
+    /// and modern nested <c>&lt;appId&gt;\*.jpg</c> layouts). Zero network calls; never modifies Steam's cache.
+    /// </summary>
+    public ExtractedGameArtwork EnrichFromSteamLocalLibraryCache(
+        string? steamInstallDir,
+        int steamAppId,
+        string gameId,
+        ExtractedGameArtwork existing)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(gameId);
+        ArgumentNullException.ThrowIfNull(existing);
+
+        if (steamAppId <= 0 || string.IsNullOrWhiteSpace(steamInstallDir))
+        {
+            return existing;
+        }
+
+        string cacheRoot;
+        try
+        {
+            cacheRoot = Path.Combine(Path.TrimEndingDirectorySeparator(Path.GetFullPath(steamInstallDir)), "appcache", "librarycache");
+            if (!Directory.Exists(cacheRoot))
+            {
+                return existing;
+            }
+        }
+        catch
+        {
+            return existing;
+        }
+
+        string artworkDir = _paths.GetGameArtworkDirectory(gameId);
+        string appIdText = steamAppId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string nestedDir = Path.Combine(cacheRoot, appIdText);
+
+        string? coverPath = existing.CoverImagePath;
+        string? heroPath = existing.HeroImagePath;
+        string? iconPath = existing.IconPath;
+
+        bool hasDedicatedPoster = !string.IsNullOrWhiteSpace(coverPath)
+            && Path.GetFileNameWithoutExtension(coverPath).StartsWith("poster", StringComparison.OrdinalIgnoreCase)
+            && File.Exists(coverPath);
+
+        if (!hasDedicatedPoster)
+        {
+            string? localPoster = TryCopyFirstExistingImage(
+                [
+                    Path.Combine(nestedDir, "library_600x900_2x"),
+                    Path.Combine(nestedDir, "library_600x900"),
+                    Path.Combine(nestedDir, "library_capsule_2x"),
+                    Path.Combine(nestedDir, "library_capsule"),
+                    Path.Combine(nestedDir, "schinese", "library_600x900"),
+                    Path.Combine(nestedDir, "schinese", "library_capsule"),
+                    Path.Combine(cacheRoot, $"{appIdText}_library_600x900_2x"),
+                    Path.Combine(cacheRoot, $"{appIdText}_library_600x900"),
+                    Path.Combine(cacheRoot, $"{appIdText}_library_600x900_schinese"),
+                ],
+                artworkDir,
+                targetStem: "poster_600x900");
+
+            if (!string.IsNullOrWhiteSpace(localPoster))
+            {
+                coverPath = localPoster;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(heroPath) || string.Equals(heroPath, iconPath, StringComparison.OrdinalIgnoreCase))
+        {
+            string? localHero = TryCopyFirstExistingImage(
+                [
+                    Path.Combine(nestedDir, "library_hero"),
+                    Path.Combine(nestedDir, "header"),
+                    Path.Combine(cacheRoot, $"{appIdText}_library_hero"),
+                    Path.Combine(cacheRoot, $"{appIdText}_header"),
+                ],
+                artworkDir,
+                targetStem: "hero");
+
+            if (!string.IsNullOrWhiteSpace(localHero))
+            {
+                heroPath = localHero;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(iconPath))
+        {
+            string? localIcon = TryCopyFirstExistingImage(
+                [
+                    Path.Combine(cacheRoot, $"{appIdText}_icon"),
+                    Path.Combine(nestedDir, "icon"),
+                ],
+                artworkDir,
+                targetStem: "icon");
+
+            if (!string.IsNullOrWhiteSpace(localIcon))
+            {
+                iconPath = localIcon;
+            }
+        }
+
+        return existing with
+        {
+            CoverImagePath = coverPath ?? heroPath ?? iconPath,
+            IconPath = iconPath,
+            HeroImagePath = heroPath ?? coverPath,
+        };
+    }
+
+    private static string? TryCopyFirstExistingImage(
+        ReadOnlySpan<string> basePathsWithoutExt,
+        string artworkDir,
+        string targetStem)
+    {
+        string[] extensions = [".jpg", ".jpeg", ".png", ".webp"];
+        try
+        {
+            foreach (string basePath in basePathsWithoutExt)
+            {
+                foreach (string ext in extensions)
+                {
+                    string candidate = basePath + ext;
+                    if (File.Exists(candidate))
+                    {
+                        var info = new FileInfo(candidate);
+                        if (info.Length >= 256)
+                        {
+                            string dest = Path.Combine(artworkDir, targetStem + ext);
+                            using var src = new FileStream(candidate, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                            using var dst = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.Read);
+                            src.CopyTo(dst);
+                            return dest;
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Ignore transient read errors from live Steam cache.
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Attempts to enrich missing or non-vertical cover / hero artwork from Steam CDN and GOG Product API.
     /// Respects short network timeouts and silently preserves offline artwork when offline.
     /// </summary>

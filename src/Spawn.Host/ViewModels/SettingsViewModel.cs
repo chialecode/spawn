@@ -606,13 +606,15 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         Action<bool>? applyAutoStart = null,
         int volumeDebounceMs = 250,
         ISteamClientLocator? steamClientLocator = null,
-        IUserDataBackupService? userDataBackupService = null)
+        IUserDataBackupService? userDataBackupService = null,
+        IGameLibraryService? libraryService = null)
     {
         _paths = paths;
         _buildSnapshot = SpawnBuildInfo.GetSnapshot(paths.Identity);
         _db = db;
         _steamApiKeyProvider = steamApiKeyProvider;
         _steamClientLocator = steamClientLocator ?? SteamClientLocator.Default;
+        _libraryService = libraryService;
         _overlayIpcClient = overlayIpcClient;
         _antiCheatGuard = antiCheatGuard;
         _themeManager = themeManager;
@@ -753,6 +755,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             AppliedSteamInstallDirectoryOverride = await _db.GetSteamInstallDirectoryOverrideAsync(cancellationToken).ConfigureAwait(true);
             SelectedSteamTargetAccountId = await _db.GetSteamTargetAccountIdAsync(cancellationToken).ConfigureAwait(true);
             SteamSuppressDuplicateAchievementToast = await _db.GetSteamSuppressDuplicateAchievementToastAsync(cancellationToken).ConfigureAwait(true);
+            await InitializeSteamLibrarySettingsAsync(cancellationToken).ConfigureAwait(true);
             RefreshSteamClientDiscovery(emitFeedback: false);
 
             string? rawTechnicalDetails = await _db.GetSettingAsync(SettingKeyShowTechnicalDetails, cancellationToken).ConfigureAwait(true);
@@ -900,6 +903,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         if (value == SettingsCategory.GeneralAndLibrary && _isInitialized)
         {
             RefreshSteamClientDiscovery(emitFeedback: false);
+            _ = RefreshSteamLibraryDiscoveryCoreAsync(emitFeedback: false);
         }
 
         if (value == SettingsCategory.TrainerAndSandbox
@@ -2454,6 +2458,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         SteamPathValidationErrorText = string.Empty;
         RefreshSteamClientDiscovery(emitFeedback: true);
         RefreshSteamClientSoundStatus();
+        _ = RefreshSteamLibraryDiscoveryCoreAsync(emitFeedback: false);
         SteamSettingsChanged?.Invoke();
     }
 
@@ -2522,6 +2527,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         AppliedSteamInstallDirectoryOverride = normalizedDir;
         RefreshSteamClientDiscovery(emitFeedback: false);
         RefreshSteamClientSoundStatus();
+        _ = RefreshSteamLibraryDiscoveryCoreAsync(emitFeedback: false, cancellationToken);
         SteamSettingsChanged?.Invoke();
 
         string displayPath = !string.IsNullOrWhiteSpace(steamExePath) ? steamExePath! : normalizedDir;
@@ -2537,6 +2543,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         AppliedSteamInstallDirectoryOverride = null;
         RefreshSteamClientDiscovery(emitFeedback: false);
         RefreshSteamClientSoundStatus();
+        _ = RefreshSteamLibraryDiscoveryCoreAsync(emitFeedback: false);
         SteamSettingsChanged?.Invoke();
         EmitStatusFeedback("已恢复自动检测本机 Steam 客户端位置", isError: false);
     }

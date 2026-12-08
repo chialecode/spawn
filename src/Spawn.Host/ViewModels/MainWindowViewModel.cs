@@ -82,6 +82,7 @@ public enum LibrarySourceFilter
     GogOffline = 1,
     Steamrip = 2,
     Other = 3,
+    SteamLocal = 4,
 }
 
 public enum AchievementSidebarSortMode
@@ -272,13 +273,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private readonly GameSourceGroupViewModel _allGroup = new("all", "全部游戏", initiallyExpanded: true);
     private readonly GameSourceGroupViewModel _gogGroup = new("gog", "GOG", initiallyExpanded: true);
     private readonly GameSourceGroupViewModel _steamripGroup = new("steamrip", "Steamrip", initiallyExpanded: true);
-    private readonly GameSourceGroupViewModel _otherGroup = new("other", "Steam 本地 / 独立", initiallyExpanded: false);
+    private readonly GameSourceGroupViewModel _steamGroup = new("steam", "Steam", initiallyExpanded: true);
+    private readonly GameSourceGroupViewModel _otherGroup = new("other", "独立 / 本地", initiallyExpanded: false);
 
     private readonly GameSourceGroupViewModel _visibleLastPlayedGroup = new("sort-last-played", "最近游玩", initiallyExpanded: true);
     private readonly GameSourceGroupViewModel _visiblePlaytimeGroup = new("sort-playtime", "游玩时长", initiallyExpanded: true);
     private readonly GameSourceGroupViewModel _visibleGogGroup = new("gog", "GOG", initiallyExpanded: true);
     private readonly GameSourceGroupViewModel _visibleSteamripGroup = new("steamrip", "Steamrip", initiallyExpanded: true);
-    private readonly GameSourceGroupViewModel _visibleOtherGroup = new("other", "Steam 本地 / 独立", initiallyExpanded: true);
+    private readonly GameSourceGroupViewModel _visibleSteamGroup = new("steam", "Steam", initiallyExpanded: true);
+    private readonly GameSourceGroupViewModel _visibleOtherGroup = new("other", "独立 / 本地", initiallyExpanded: true);
 
     public IReadOnlyList<NamedOption<LibrarySortMode>> LibrarySortOptions { get; } =
     [
@@ -565,10 +568,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public bool IsAnyBusyWorking =>
         IsBusyWorking
+        || IsSteamLibraryImportBusy
         || IsInspectingGameData
         || IsSyncingAllCloudSaves
         || Trainer.IsBusy
         || Settings.IsDefenderWorking
+        || Settings.IsImportingSteamGames
         || Settings.Update.IsBusy;
 
     public bool HasVisibleLibraryGames => VisibleLibraryGroups.Any(g => g.Count > 0);
@@ -1080,7 +1085,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         LibraryGroups.Add(_allGroup);
         LibraryGroups.Add(_gogGroup);
         LibraryGroups.Add(_steamripGroup);
+        LibraryGroups.Add(_steamGroup);
         LibraryGroups.Add(_otherGroup);
+
+        Settings.AttachLibraryServiceIfMissing(_libraryService);
 
         Settings.PropertyChanged += (_, args) =>
         {
@@ -1095,7 +1103,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                     IsNarrowSidebarOpen = false;
                 }
             }
-            else if (args.PropertyName == nameof(SettingsViewModel.IsDefenderWorking))
+            else if (args.PropertyName == nameof(SettingsViewModel.IsDefenderWorking)
+                     || args.PropertyName == nameof(SettingsViewModel.IsImportingSteamGames))
             {
                 OnPropertyChanged(nameof(IsAnyBusyWorking));
             }
@@ -1115,6 +1124,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         Settings.GlobalSpoilerPreferenceChanged += reveal => RevealHiddenSpoilers = reveal;
         Settings.TrainerSafetySettingsChanged += () => _ = HandleTrainerSafetySettingsChangedAsync();
         Settings.SteamSettingsChanged += NotifyPrimaryLaunchButtonProperties;
+        Settings.ImportSteamGamesRequested += HandleSettingsImportSteamGamesAsync;
+        Settings.SteamLibraryDiscoveryUpdated += ApplySteamLibraryDiscoverySummary;
 
         Trainer.PropertyChanged += (_, args) =>
         {
@@ -1165,7 +1176,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             DispatchToUiOrInlineAsync(() => HandleGameImportedOrRescannedAsync(ev))));
 
         _subscriptions.Add(_eventBus.Subscribe<GameRemovedEvent>((_, _) =>
-            DispatchToUiOrInlineAsync(() => EnqueueLibraryReloadAsync(LibraryReloadRequest.PreserveCurrent()))));
+            DispatchToUiOrInlineAsync(async () =>
+            {
+                await EnqueueLibraryReloadAsync(LibraryReloadRequest.PreserveCurrent()).ConfigureAwait(true);
+                _ = TriggerSteamLibraryAutoDetectionAsync(allowAutoImportOnStartup: false);
+            })));
 
         _subscriptions.Add(_eventBus.Subscribe<AchievementSchemaUpdatedEvent>((ev, _) =>
             DispatchToUiOrInlineAsync(() => HandleSchemaUpdatedAsync(ev))));
@@ -1196,6 +1211,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             LibraryReloadRequest.PreserveCurrent(forceRefreshAllActiveAchievements: true),
             cancellationToken).ConfigureAwait(true);
         RefreshUnimportedLocalGamesHint();
+        _ = TriggerSteamLibraryAutoDetectionAsync(allowAutoImportOnStartup: true, cancellationToken);
     }
 
     public void UpdateViewportWidth(double windowWidth)
@@ -1226,6 +1242,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ActiveWorkbenchGame));
         NotifyGbeForkWorkbenchFlags();
         NotifyMainPanelViewFlags();
+        NotifySteamLibraryBannerFlags();
 
         if (value == PrimaryNavSection.Achievements)
         {
@@ -1370,6 +1387,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         NotifyPrimaryLaunchButtonProperties();
         NotifyGbeForkWorkbenchFlags();
         NotifyMainPanelViewFlags();
+        NotifySteamLibraryBannerFlags();
     }
 
     partial void OnSelectedGameSubTabChanged(GameDetailSubTab value)
@@ -1406,6 +1424,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ActiveWorkbenchGame));
         NotifyGbeForkWorkbenchFlags();
         NotifyMainPanelViewFlags();
+        NotifySteamLibraryBannerFlags();
     }
 
     partial void OnSelectedAchievementsGameChanged(GameListItemViewModel? oldValue, GameListItemViewModel? newValue)
@@ -1421,6 +1440,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ActiveWorkbenchGame));
         NotifyGbeForkWorkbenchFlags();
         NotifyMainPanelViewFlags();
+        NotifySteamLibraryBannerFlags();
         if (newValue is not null && !IsAchievementsOverviewSelected)
         {
             _ = LoadAchievementsForGameAsync(newValue.GameId);
@@ -2164,12 +2184,20 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         var dirs = Settings.GetAllEffectiveScanDirectories();
         if (dirs.Count == 0)
         {
+            await TriggerSteamLibraryAutoDetectionAsync(allowAutoImportOnStartup: false).ConfigureAwait(true);
+            if (Settings.IsSteamLibraryDetected)
+            {
+                ShowStatusBanner(Settings.SteamLibrarySummaryText, isError: false);
+                return;
+            }
+
             OpenLibrarySettings();
             ShowStatusBanner("还没有添加游戏文件夹，请在「设置 → 常规与游戏库」添加", isError: false);
             return;
         }
 
         await ScanDirectoriesBatchAsync(dirs).ConfigureAwait(true);
+        _ = TriggerSteamLibraryAutoDetectionAsync(allowAutoImportOnStartup: false);
     }
 
     public async Task ImportDroppedPathsAsync(IReadOnlyList<string> droppedPaths)
@@ -4901,9 +4929,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         SyncCollectionInPlace(_allGroup.Items, sorted);
         SyncCollectionInPlace(_gogGroup.Items, sorted.Where(g => g.PlatformSource == PlatformSource.GogOffline).ToList());
         SyncCollectionInPlace(_steamripGroup.Items, sorted.Where(g => g.PlatformSource == PlatformSource.Steamrip).ToList());
-        SyncCollectionInPlace(_otherGroup.Items, sorted.Where(g => g.PlatformSource is PlatformSource.SteamLocal or PlatformSource.Standalone).ToList());
+        SyncCollectionInPlace(_steamGroup.Items, sorted.Where(g => g.PlatformSource == PlatformSource.SteamLocal).ToList());
+        SyncCollectionInPlace(_otherGroup.Items, sorted.Where(g => g.PlatformSource == PlatformSource.Standalone).ToList());
 
         RebuildVisibleLibraryGroups();
+        NotifySteamLibraryBannerFlags();
         SyncAchievementSidebarPoolFromAllGames();
     }
 
@@ -4924,7 +4954,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             LibrarySourceFilter.GogOffline => filtered.Where(g => g.PlatformSource == PlatformSource.GogOffline),
             LibrarySourceFilter.Steamrip => filtered.Where(g => g.PlatformSource == PlatformSource.Steamrip),
-            LibrarySourceFilter.Other => filtered.Where(g => g.PlatformSource is PlatformSource.SteamLocal or PlatformSource.Standalone),
+            LibrarySourceFilter.SteamLocal => filtered.Where(g => g.PlatformSource == PlatformSource.SteamLocal),
+            LibrarySourceFilter.Other => filtered.Where(g => g.PlatformSource == PlatformSource.Standalone),
             _ => filtered,
         };
 
@@ -4960,10 +4991,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             var gogItems = ordered.Where(g => g.PlatformSource == PlatformSource.GogOffline).ToList();
             var steamripItems = ordered.Where(g => g.PlatformSource == PlatformSource.Steamrip).ToList();
-            var otherItems = ordered.Where(g => g.PlatformSource is PlatformSource.SteamLocal or PlatformSource.Standalone).ToList();
+            var steamItems = ordered.Where(g => g.PlatformSource == PlatformSource.SteamLocal).ToList();
+            var otherItems = ordered.Where(g => g.PlatformSource == PlatformSource.Standalone).ToList();
 
             SyncCollectionInPlace(_visibleGogGroup.Items, gogItems);
             SyncCollectionInPlace(_visibleSteamripGroup.Items, steamripItems);
+            SyncCollectionInPlace(_visibleSteamGroup.Items, steamItems);
             SyncCollectionInPlace(_visibleOtherGroup.Items, otherItems);
 
             if (_visibleGogGroup.Items.Count > 0)
@@ -4974,6 +5007,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             if (_visibleSteamripGroup.Items.Count > 0)
             {
                 desiredGroups.Add(_visibleSteamripGroup);
+            }
+
+            if (_visibleSteamGroup.Items.Count > 0)
+            {
+                desiredGroups.Add(_visibleSteamGroup);
             }
 
             if (_visibleOtherGroup.Items.Count > 0)

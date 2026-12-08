@@ -17,6 +17,7 @@
 ## WPF 界面
 
 - **把绑定挪进另一个 XAML 文件前，先确认那里声明了同名转换器。** `MainWindow.xaml`、`SaveWorkbenchControl.xaml`、`SavesOverviewControl.xaml` 等各有自己的资源字典，`StrNotEmptyToVis` 这类 `StaticResource` 转换器不会跨控件继承；漏声明时编译能过，打开窗口即抛 `XamlParseException` 闪退。`MainWindow_HeadlessStaInitializeComponent_SucceedsWithoutShowingWindow` 能抓到，改 XAML 后至少跑它。证据：[#84](https://github.com/chialecode/spawn/issues/84)。出现 1 次。
+- **`ContextMenu` / `Menu` 样式严禁把 `ItemContainerStyle` 设为 `TargetType="MenuItem"`，且须在 `<Style.Resources>` 注册 `{x:Static MenuItem.SeparatorStyleKey}`。** WPF 的 `MenuBase` 把 `MenuItem` 和 `Separator` 都当成自身容器，右键展开生成子容器时 `ItemsControl.ApplyItemContainerStyle` 会把 `MenuItem` 样式强套到未显式设样式的 `<Separator>` 上，立即抛 `InvalidOperationException` 闪退；仅写隐式 `<Style TargetType="Separator">` 也会被 `MenuItem.PrepareMenuItem` 覆盖回系统 Aero2 样式。改在 `<Style.Resources>` 放隐式 `MenuItem` 样式与 `x:Key="{x:Static MenuItem.SeparatorStyleKey}"`（`ThemeMenuSeparatorStyle`），改右键菜单后跑 `ContextMenuStyleRegressionTests`。证据：[#124](https://github.com/chialecode/spawn/issues/124)。出现 1 次。
 
 ## 打包与安装
 

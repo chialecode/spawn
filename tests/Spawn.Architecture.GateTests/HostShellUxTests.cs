@@ -341,6 +341,32 @@ public sealed class HostShellUxTests
         Assert.Equal(1, env.GameData.CleanCallCount);
         Assert.False(env.MainVm.IsStatusBannerError);
         Assert.Contains("未发现", env.MainVm.StatusBannerMessage, StringComparison.Ordinal);
+
+        // 5. Empty leftover directory (FileCount == 0, TotalBytes == 0) reports 0 files + 1 empty folder accurately.
+        captured = null;
+        env.MainVm.ConfirmPromptHandler = p =>
+        {
+            captured = p;
+            return false;
+        };
+        env.GameData.SetEntries(game.GameId,
+        [
+            new GameDataEntryDto
+            {
+                EntryId = "e-empty-dir",
+                Category = GameDataCategory.ConfigAndLogs,
+                SourceRule = GameDataSourceRule.SteamEmulator,
+                PathOrRegistryKey = @"C:\Synthetic\Steam\RUNE\999999",
+                Exists = true,
+                FileCount = 0,
+                TotalBytes = 0,
+                IsSafeToClean = true,
+            },
+        ]);
+        await env.MainVm.OneClickCleanSelectedGameFromMenuCommand.ExecuteAsync(null);
+        Assert.NotNull(captured);
+        Assert.Contains("实际已存在文件：0 个（含 1 个空文件夹，共 0 B）", captured!.Message, StringComparison.Ordinal);
+        Assert.Equal(1, env.GameData.CleanCallCount);
     }
 
     [Fact]

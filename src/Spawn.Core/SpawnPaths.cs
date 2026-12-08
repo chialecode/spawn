@@ -59,7 +59,8 @@ public sealed class SpawnPaths
         string? explicitDataDir = null,
         bool isProduction = false,
         string? workspaceRootHint = null,
-        string? explicitIdentity = null)
+        string? explicitIdentity = null,
+        string? explicitVaultDir = null)
     {
         string? envDataDir = string.IsNullOrWhiteSpace(explicitDataDir)
             ? Environment.GetEnvironmentVariable(DataDirEnvVar)
@@ -87,7 +88,9 @@ public sealed class SpawnPaths
             ChannelName = Identity;
             IsDevelopment = !isProduction;
             IsIsolatedOverride = true;
-            VaultDirectory = Path.Combine(DataRoot, "vault");
+            VaultDirectory = !string.IsNullOrWhiteSpace(explicitVaultDir)
+                ? Path.GetFullPath(explicitVaultDir.Trim())
+                : Path.Combine(DataRoot, "vault");
         }
         else if (!string.IsNullOrWhiteSpace(envDataDir))
         {

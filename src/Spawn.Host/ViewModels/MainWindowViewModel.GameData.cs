@@ -247,7 +247,8 @@ public sealed partial class MainWindowViewModel
         var existingFileTargets = targets.Where(e => !e.IsRegistryEntry && e.Exists).ToList();
         var existingRegistryTargets = targets.Where(e => e.IsRegistryEntry && e.Exists).ToList();
 
-        int existingFileCount = existingFileTargets.Sum(e => Math.Max(e.FileCount, 1));
+        int existingFileCount = existingFileTargets.Sum(e => e.FileCount);
+        int emptyDirCount = existingFileTargets.Count(e => e.FileCount == 0);
         int existingFileLocationCount = existingFileTargets.Count;
         long totalBytes = existingFileTargets.Sum(e => e.TotalBytes);
         int existingRegistryCount = existingRegistryTargets.Count;
@@ -266,9 +267,24 @@ public sealed partial class MainWindowViewModel
                 $"即将清理《{gameTitle}》选中的 {targets.Count} 项数据路径："));
         }
 
-        sb.AppendLine(string.Create(
-            CultureInfo.InvariantCulture,
-            $"• 实际已存在文件：{existingFileCount} 个（分布在 {existingFileLocationCount} 处目录/文件，共 {UiFormatters.FormatByteSize(totalBytes)}）"));
+        if (emptyDirCount > 0 && existingFileCount == 0)
+        {
+            sb.AppendLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"• 实际已存在文件：0 个（含 {emptyDirCount} 个空文件夹，共 0 B）"));
+        }
+        else if (emptyDirCount > 0)
+        {
+            sb.AppendLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"• 实际已存在文件：{existingFileCount} 个（分布在 {existingFileLocationCount} 处目录/文件，含 {emptyDirCount} 个空文件夹，共 {UiFormatters.FormatByteSize(totalBytes)}）"));
+        }
+        else
+        {
+            sb.AppendLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"• 实际已存在文件：{existingFileCount} 个（分布在 {existingFileLocationCount} 处目录/文件，共 {UiFormatters.FormatByteSize(totalBytes)}）"));
+        }
         sb.AppendLine(string.Create(
             CultureInfo.InvariantCulture,
             $"• 实际已存在注册表项：{existingRegistryCount} 项"));

@@ -595,7 +595,9 @@ public sealed class GameDataManagementService : IGameDataManagementService
                         string fileRel = Path.Combine("files", $"file_{i:D3}_{Path.GetFileName(entry.PathOrRegistryKey)}");
                         string fileDest = Path.Combine(snapshotDir, fileRel);
                         Directory.CreateDirectory(Path.GetDirectoryName(fileDest)!);
+                        ClearReadOnlyIfRegularFile(fileDest);
                         File.Copy(entry.PathOrRegistryKey, fileDest, overwrite: true);
+                        ClearReadOnlyIfRegularFile(fileDest);
 
                         journalItem = new UndoManifestItem
                         {
@@ -907,11 +909,11 @@ public sealed class GameDataManagementService : IGameDataManagementService
             var (_, bytes, _) = InspectFilesystemStats(fullCandidate);
             try
             {
-                Directory.Delete(fullCandidate, recursive: true);
+                DeleteDirectorySafely(fullCandidate);
                 deletedCount++;
                 freedBytes += bytes;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
                 warnings.Add($"删除快照目录失败 ({Path.GetFileName(fullCandidate)})：{ex.Message}");
             }
@@ -1089,14 +1091,21 @@ public sealed class GameDataManagementService : IGameDataManagementService
             restoredSpawnLedger = true;
         }
 
-        // Remove the consumed trash snapshot directory.
+        // Remove the consumed trash snapshot directory (clearing any ReadOnly attributes safely).
         try
         {
             string trashRootPrefix = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_paths.TrashDir)) + Path.DirectorySeparatorChar;
-            string fullSnapDir = Path.GetFullPath(snapshotDir);
+            string fullSnapDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(snapshotDir));
             if (fullSnapDir.StartsWith(trashRootPrefix, StringComparison.OrdinalIgnoreCase) && Directory.Exists(fullSnapDir))
             {
-                Directory.Delete(fullSnapDir, recursive: true);
+                DeleteDirectorySafely(fullSnapDir);
+
+                string? gameTrashDir = Path.GetDirectoryName(fullSnapDir);
+                if (!string.IsNullOrWhiteSpace(gameTrashDir)
+                    && gameTrashDir.StartsWith(trashRootPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    TryDeleteDirectoryIfCompletelyEmpty(gameTrashDir);
+                }
             }
         }
         catch
@@ -1396,12 +1405,24 @@ public sealed class GameDataManagementService : IGameDataManagementService
         && (template.Contains("<xdgData>", StringComparison.OrdinalIgnoreCase)
             || template.Contains("<xdgConfig>", StringComparison.OrdinalIgnoreCase));
 
+    private static readonly HashSet<string> WildcardIgnoredSubdirNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Engine",
+        "Binaries",
+        "Content",
+        "MonoBleedingEdge",
+        "steam_settings",
+        "0",
+        "anonymous",
+    };
+
     private static List<string> ExpandLudusaviPathTemplate(
         string rawTemplate,
         GameRecord game,
         GameDataManagementOptions options)
     {
-        if (string.IsNullOrWhiteSpace(rawTemplate))
+        if (string.IsNullOrWhiteSpace(rawTemplate)
+            || GameDataSafetyFence.ContainsUnsafeRawPathSyntax(rawTemplate, out _))
         {
             return [];
         }
@@ -1475,12 +1496,13 @@ public sealed class GameDataManagementService : IGameDataManagementService
 
         // Replace <storeUserId> with wildcard segment '*' so existing disk subdirectories under the prefix are expanded cleanly.
         template = template.Replace("<storeUserId>", "*", StringComparison.OrdinalIgnoreCase);
-        if (template.Contains('<') || template.Contains('>'))
+        if (template.Contains('<') || template.Contains('>')
+            || GameDataSafetyFence.ContainsUnsafeRawPathSyntax(template, out _))
         {
             return [];
         }
 
-        // Collapse trailing \** to the directory itself (whole-folder target).
+        // Collapse trailing \** to the directory itself (whole-folder target, still subject to ValidateTrustedSaveTarget).
         if (template.EndsWith(@"\**", StringComparison.Ordinal))
         {
             template = template[..^3];
@@ -1491,11 +1513,24 @@ public sealed class GameDataManagementService : IGameDataManagementService
 
     private static List<string> ExpandLudusaviWildcards(string pattern)
     {
+        const int MaxWalkDepth = 6;
+        const int MaxMatches = 256;
+
         var results = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        if (GameDataSafetyFence.ContainsUnsafeRawPathSyntax(pattern, out _))
+        {
+            return results;
+        }
+
         void AddNormalized(string path)
         {
+            if (results.Count >= MaxMatches)
+            {
+                return;
+            }
+
             try
             {
                 string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
@@ -1528,44 +1563,136 @@ public sealed class GameDataManagementService : IGameDataManagementService
             return results;
         }
 
-        void Walk(string currentDir, int segIndex)
+        // Walk literal prefix segments before the first wildcard without touching walkDepth.
+        string startDir = root;
+        int firstWildcardIndex = 0;
+        while (firstWildcardIndex < segments.Length
+               && !segments[firstWildcardIndex].Contains('*')
+               && !segments[firstWildcardIndex].Contains('?'))
         {
-            if (segIndex >= segments.Length)
+            string next = Path.Combine(startDir, segments[firstWildcardIndex]);
+            if (IsDirectoryReparsePoint(next))
             {
-                AddNormalized(currentDir);
-                return;
+                return results;
             }
 
-            string seg = segments[segIndex];
-            bool isLast = segIndex == segments.Length - 1;
-            if (!seg.Contains('*') && !seg.Contains('?'))
-            {
-                string next = Path.Combine(currentDir, seg);
-                if (isLast)
-                {
-                    AddNormalized(next);
-                }
-                else
-                {
-                    Walk(next, segIndex + 1);
-                }
+            startDir = next;
+            firstWildcardIndex++;
+        }
 
-                return;
+        if (firstWildcardIndex >= segments.Length)
+        {
+            AddNormalized(startDir);
+            return results;
+        }
+
+        if (!Directory.Exists(startDir)
+            || IsDirectoryReparsePoint(startDir)
+            || GameDataSafetyFence.HasDisallowedReparsePointOnPath(startDir, out _))
+        {
+            return results;
+        }
+
+        // Bounded iterative stack traversal for *, ?, and mid-path ** (zero recursion, zero parent-dir widening, zero ReparsePoint following).
+        var stack = new Stack<(string CurrentDir, int SegmentIndex, int WalkDepth)>();
+        stack.Push((startDir, firstWildcardIndex, 0));
+
+        while (stack.Count > 0 && results.Count < MaxMatches)
+        {
+            var (currentDir, segIdx, walkDepth) = stack.Pop();
+            if (walkDepth > MaxWalkDepth || segIdx >= segments.Length)
+            {
+                continue;
             }
 
             if (!Directory.Exists(currentDir) || IsDirectoryReparsePoint(currentDir))
             {
-                return;
+                continue;
+            }
+
+            string seg = segments[segIdx];
+            bool isLast = segIdx == segments.Length - 1;
+
+            if (seg == "**")
+            {
+                if (isLast)
+                {
+                    AddNormalized(currentDir);
+                    continue;
+                }
+
+                // Zero-depth match: try matching remaining segments right inside currentDir.
+                stack.Push((currentDir, segIdx + 1, walkDepth));
+
+                // Bounded recursive descent into non-reparse, non-core-engine child directories.
+                if (walkDepth < MaxWalkDepth)
+                {
+                    try
+                    {
+                        foreach (string childDir in Directory.EnumerateDirectories(currentDir))
+                        {
+                            if (IsDirectoryReparsePoint(childDir))
+                            {
+                                continue;
+                            }
+
+                            string leaf = Path.GetFileName(childDir);
+                            if (string.IsNullOrWhiteSpace(leaf)
+                                || WildcardIgnoredSubdirNames.Contains(leaf)
+                                || leaf.EndsWith("_Data", StringComparison.OrdinalIgnoreCase))
+                            {
+                                continue;
+                            }
+
+                            stack.Push((childDir, segIdx, walkDepth + 1));
+                        }
+                    }
+                    catch
+                    {
+                        // Ignore inaccessible directory.
+                    }
+                }
+
+                continue;
+            }
+
+            bool hasWildcard = seg.Contains('*') || seg.Contains('?');
+            if (!hasWildcard)
+            {
+                string next = Path.Combine(currentDir, seg);
+                if (IsFileSystemEntryReparsePoint(next))
+                {
+                    continue;
+                }
+
+                if (isLast)
+                {
+                    if (File.Exists(next) || Directory.Exists(next))
+                    {
+                        AddNormalized(next);
+                    }
+                }
+                else if (Directory.Exists(next))
+                {
+                    stack.Push((next, segIdx + 1, walkDepth + 1));
+                }
+
+                continue;
             }
 
             if (isLast)
             {
-                // Match concrete existing files/subfolders matching the leaf wildcard (e.g. *.sl2, file*, *.dat).
+                // Match concrete existing files/subfolders matching the leaf wildcard (e.g. *.sav, *.sl2, file*).
                 try
                 {
                     foreach (string match in Directory.EnumerateFileSystemEntries(currentDir, seg))
                     {
-                        if ((File.GetAttributes(match) & FileAttributes.ReparsePoint) != 0)
+                        if (results.Count >= MaxMatches)
+                        {
+                            break;
+                        }
+
+                        if (IsFileSystemEntryReparsePoint(match))
                         {
                             continue;
                         }
@@ -1578,13 +1705,12 @@ public sealed class GameDataManagementService : IGameDataManagementService
                     // Ignore inaccessible directory.
                 }
 
-                return;
+                continue;
             }
 
-            if (seg == "**")
+            if (walkDepth >= MaxWalkDepth)
             {
-                AddNormalized(currentDir);
-                return;
+                continue;
             }
 
             try
@@ -1597,12 +1723,14 @@ public sealed class GameDataManagementService : IGameDataManagementService
                     }
 
                     string leaf = Path.GetFileName(childDir);
-                    if (leaf.Equals("0", StringComparison.Ordinal) || leaf.Equals("anonymous", StringComparison.OrdinalIgnoreCase))
+                    if (string.IsNullOrWhiteSpace(leaf)
+                        || WildcardIgnoredSubdirNames.Contains(leaf)
+                        || leaf.EndsWith("_Data", StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
 
-                    Walk(childDir, segIndex + 1);
+                    stack.Push((childDir, segIdx + 1, walkDepth + 1));
                 }
             }
             catch
@@ -1611,7 +1739,6 @@ public sealed class GameDataManagementService : IGameDataManagementService
             }
         }
 
-        Walk(root, 0);
         return results;
     }
 
@@ -1702,8 +1829,19 @@ public sealed class GameDataManagementService : IGameDataManagementService
                 return true;
             }
 
-            string fullInstallDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(gameInstallDir));
-            if (normalizedTarget.StartsWith(fullInstallDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            // Check EVERY existing ancestor up to volume root for real NTFS Junctions / Symbolic Links
+            // (LinkTarget != null preserves OneDrive Cloud Files compatibility while catching intermediate junctions
+            // such as Public\Documents\Steam\RUNE or AppData\LocalLow\<Vendor>).
+            if (GameDataSafetyFence.HasDisallowedReparsePointOnPath(normalizedTarget, out _))
+            {
+                return true;
+            }
+
+            string fullInstallDir = string.IsNullOrWhiteSpace(gameInstallDir)
+                ? string.Empty
+                : Path.TrimEndingDirectorySeparator(Path.GetFullPath(gameInstallDir));
+            if (!string.IsNullOrEmpty(fullInstallDir)
+                && normalizedTarget.StartsWith(fullInstallDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             {
                 string? current = Path.GetDirectoryName(normalizedTarget);
                 while (!string.IsNullOrWhiteSpace(current)
@@ -2672,7 +2810,8 @@ public sealed class GameDataManagementService : IGameDataManagementService
 
         try
         {
-            if ((File.GetAttributes(userdataRoot) & FileAttributes.ReparsePoint) != 0)
+            if ((File.GetAttributes(userdataRoot) & FileAttributes.ReparsePoint) != 0
+                || GameDataSafetyFence.HasDisallowedReparsePointOnPath(userdataRoot, out _))
             {
                 return;
             }
@@ -2780,6 +2919,13 @@ public sealed class GameDataManagementService : IGameDataManagementService
         "TENOKE",
     };
 
+    private static readonly HashSet<string> KnownAppDataSteamSceneGroups = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CODEX",
+        "RUNE",
+        "PLAZA",
+    };
+
     private static void AddSteamEmulatorLocations(
         GameRecord game,
         GameDataTargetIdentity identity,
@@ -2831,8 +2977,8 @@ public sealed class GameDataManagementService : IGameDataManagementService
                 achSubPath: "achievements.ini");
 
             // 2c. Dynamic discovery of ANY other scene group folder under %PUBLIC%\Documents\Steam\<Group>\<AppId> & %APPDATA%\Steam\<Group>\<AppId>
-            AddDynamicSteamSceneGroups(builder, Path.Combine(pubDocs, "Steam"), idStr, suffixLabel: string.Empty);
-            AddDynamicSteamSceneGroups(builder, Path.Combine(roaming, "Steam"), idStr, suffixLabel: " (AppData)");
+            AddDynamicSteamSceneGroups(builder, Path.Combine(pubDocs, "Steam"), idStr, suffixLabel: string.Empty, KnownPublicSteamSceneGroups);
+            AddDynamicSteamSceneGroups(builder, Path.Combine(roaming, "Steam"), idStr, suffixLabel: " (AppData)", KnownAppDataSteamSceneGroups);
 
             // 3. gbe_fork (GSE Saves + optional custom saves_folder_name from configs.user.ini)
             string gseRoot = Path.Combine(roaming, "GSE Saves", idStr);
@@ -3108,11 +3254,13 @@ public sealed class GameDataManagementService : IGameDataManagementService
         CandidateListBuilder builder,
         string steamContainerRoot,
         string appIdStr,
-        string suffixLabel)
+        string suffixLabel,
+        HashSet<string> knownGroupsToSkip)
     {
         if (string.IsNullOrWhiteSpace(steamContainerRoot)
             || !Directory.Exists(steamContainerRoot)
-            || IsDirectoryReparsePoint(steamContainerRoot))
+            || IsDirectoryReparsePoint(steamContainerRoot)
+            || GameDataSafetyFence.HasDisallowedReparsePointOnPath(steamContainerRoot, out _))
         {
             return;
         }
@@ -3127,7 +3275,7 @@ public sealed class GameDataManagementService : IGameDataManagementService
                 }
 
                 string groupName = Path.GetFileName(groupDir);
-                if (string.IsNullOrWhiteSpace(groupName) || KnownPublicSteamSceneGroups.Contains(groupName))
+                if (string.IsNullOrWhiteSpace(groupName) || knownGroupsToSkip.Contains(groupName))
                 {
                     continue;
                 }
@@ -3139,6 +3287,17 @@ public sealed class GameDataManagementService : IGameDataManagementService
                 }
 
                 string label = string.IsNullOrEmpty(suffixLabel) ? groupName : $"{groupName}{suffixLabel}";
+                if (IsDirectoryReparsePoint(appDir) || GameDataSafetyFence.HasDisallowedReparsePointOnPath(appDir, out _))
+                {
+                    builder.TryAdd(
+                        GameDataCategory.ConfigAndLogs,
+                        GameDataSourceRule.SteamEmulator,
+                        label,
+                        appDir,
+                        $"{label} 离线模拟器目录（重解析点受保护）",
+                        defaultSelected: false);
+                    continue;
+                }
                 string remoteDir = Path.Combine(appDir, "remote");
                 string achIni = Path.Combine(appDir, "achievements.ini");
                 string achJson = Path.Combine(appDir, "achievements.json");
@@ -3332,7 +3491,8 @@ public sealed class GameDataManagementService : IGameDataManagementService
             return;
         }
 
-        if (IsDirectoryReparsePoint(appRootDir))
+        if (IsDirectoryReparsePoint(appRootDir)
+            || GameDataSafetyFence.HasDisallowedReparsePointOnPath(appRootDir, out _))
         {
             builder.TryAdd(
                 GameDataCategory.ConfigAndLogs,
@@ -3354,6 +3514,18 @@ public sealed class GameDataManagementService : IGameDataManagementService
                 string leaf = Path.GetFileName(entryPath);
                 if (string.IsNullOrWhiteSpace(leaf) || covered.Contains(leaf))
                 {
+                    continue;
+                }
+
+                if (IsFileSystemEntryReparsePoint(entryPath))
+                {
+                    builder.TryAdd(
+                        category: GameDataCategory.ConfigAndLogs,
+                        sourceRule: GameDataSourceRule.SteamEmulator,
+                        sourceLabel: sourceLabel,
+                        pathOrRegistryKey: entryPath,
+                        description: $"{sourceLabel} 重解析点条目（已保护，{leaf}）",
+                        defaultSelected: false);
                     continue;
                 }
 
@@ -3423,7 +3595,10 @@ public sealed class GameDataManagementService : IGameDataManagementService
         string statsDir,
         IReadOnlyCollection<string> coveredLeafNames)
     {
-        if (string.IsNullOrWhiteSpace(statsDir) || !Directory.Exists(statsDir) || IsDirectoryReparsePoint(statsDir))
+        if (string.IsNullOrWhiteSpace(statsDir)
+            || !Directory.Exists(statsDir)
+            || IsDirectoryReparsePoint(statsDir)
+            || GameDataSafetyFence.HasDisallowedReparsePointOnPath(statsDir, out _))
         {
             return;
         }
@@ -3960,6 +4135,11 @@ public sealed class GameDataManagementService : IGameDataManagementService
             }
             else
             {
+                if (GameDataSafetyFence.ContainsUnsafeRawPathSyntax(pathOrRegistryKey, out _))
+                {
+                    return;
+                }
+
                 try
                 {
                     normalizedKey = Path.TrimEndingDirectorySeparator(Path.GetFullPath(pathOrRegistryKey));
@@ -3969,12 +4149,16 @@ public sealed class GameDataManagementService : IGameDataManagementService
                     return;
                 }
 
+                bool hasDirectOrAncestorReparse = IsFileSystemEntryReparsePoint(normalizedKey)
+                    || GameDataSafetyFence.HasDisallowedReparsePointOnPath(normalizedKey, out _);
+
                 var (safe, reason) = useTrustedFence
                     ? GameDataSafetyFence.ValidateTrustedSaveTarget(normalizedKey, installDir, spawnPaths, options, isUserCustomPath)
                     : GameDataSafetyFence.ValidateFilesystemTarget(normalizedKey, installDir, identity, spawnPaths, options);
-                if (safe && ContainsDisallowedReparsePointOrSubtree(normalizedKey, installDir, identity, options))
+                if (safe && (hasDirectOrAncestorReparse || ContainsDisallowedReparsePointOrSubtree(normalizedKey, installDir, identity, options)))
                 {
                     safe = false;
+                    hasDirectOrAncestorReparse = true;
                     reason = $"安全围栏拦截：目标路径或其子目录包含符号链接/NTFS 目录联接点 (ReparsePoint)，严禁递归清理：{normalizedKey}";
                 }
 
@@ -3984,21 +4168,41 @@ public sealed class GameDataManagementService : IGameDataManagementService
                 if (Directory.Exists(normalizedKey) || File.Exists(normalizedKey))
                 {
                     exists = true;
-                    (fileCount, totalBytes, lastModifiedUtc) = InspectFilesystemStats(normalizedKey);
+                    if (!hasDirectOrAncestorReparse)
+                    {
+                        (fileCount, totalBytes, lastModifiedUtc) = InspectFilesystemStats(normalizedKey);
+                    }
                 }
             }
 
             if (_entries.TryGetValue(normalizedKey, out var existing))
             {
-                // Prefer more specific emulator/engine label when PCGamingWiki also reported the same folder.
-                if (existing.SourceRule == GameDataSourceRule.PCGamingWiki && sourceRule != GameDataSourceRule.PCGamingWiki)
+                bool shouldUpgradeLabel = existing.SourceRule == GameDataSourceRule.PCGamingWiki && sourceRule != GameDataSourceRule.PCGamingWiki;
+                bool shouldUpgradeSafety = !existing.IsSafeToClean && useTrustedFence && isSafe;
+                if (shouldUpgradeLabel || shouldUpgradeSafety)
                 {
-                    _entries[normalizedKey] = existing with
+                    var updated = existing with
                     {
-                        SourceRule = sourceRule,
+                        SourceRule = shouldUpgradeLabel || existing.SourceRule == GameDataSourceRule.PCGamingWiki ? sourceRule : existing.SourceRule,
                         SourceLabel = sourceLabel,
                         Description = description,
                     };
+
+                    if (shouldUpgradeSafety)
+                    {
+                        updated = updated with
+                        {
+                            IsSafeToClean = true,
+                            SafetyNote = null,
+                            DefaultSelected = defaultSelected,
+                            Exists = exists,
+                            FileCount = fileCount,
+                            TotalBytes = totalBytes,
+                            LastModifiedUtc = lastModifiedUtc,
+                        };
+                    }
+
+                    _entries[normalizedKey] = updated;
                 }
 
                 if (useTrustedFence && isSafe)
@@ -4142,6 +4346,12 @@ public sealed class GameDataManagementService : IGameDataManagementService
     {
         try
         {
+            if (IsFileSystemEntryReparsePoint(targetPath)
+                || GameDataSafetyFence.HasDisallowedReparsePointOnPath(targetPath, out _))
+            {
+                return (0, 0, null);
+            }
+
             if (File.Exists(targetPath))
             {
                 var fi = new FileInfo(targetPath);
@@ -4226,6 +4436,10 @@ public sealed class GameDataManagementService : IGameDataManagementService
         HashSet<string> candidateParents,
         GameDataManagementOptions effectiveOptions)
     {
+        string fullInstallDir = string.IsNullOrWhiteSpace(game.InstallDir)
+            ? string.Empty
+            : Path.TrimEndingDirectorySeparator(Path.GetFullPath(game.InstallDir));
+
         int? effectiveAppId = identity.SteamAppId ?? game.SteamAppId;
         if (entry.SourceRule == GameDataSourceRule.SteamEmulator && effectiveAppId is > 0)
         {
@@ -4235,6 +4449,13 @@ public sealed class GameDataManagementService : IGameDataManagementService
             while (parent is not null)
             {
                 string fullParent = Path.TrimEndingDirectorySeparator(parent.FullName);
+                if (!string.IsNullOrEmpty(fullInstallDir)
+                    && (string.Equals(fullParent, fullInstallDir, StringComparison.OrdinalIgnoreCase)
+                        || GameDataSafetyFence.IsSameOrParentDirectory(fullParent, fullInstallDir)))
+                {
+                    break;
+                }
+
                 intermediates.Add(fullParent);
                 if (string.Equals(parent.Name, idStr, StringComparison.OrdinalIgnoreCase))
                 {
@@ -4254,9 +4475,6 @@ public sealed class GameDataManagementService : IGameDataManagementService
 
         // Also prune completely empty game-specific leaf containers (e.g. ...\Rockstar Games\GTA III Definitive Edition\Profiles
         // and ...\Rockstar Games\GTA III Definitive Edition, or Steam\userdata\<uid>\<AppId>), stopping strictly BEFORE any shared publisher/root parent!
-        string fullInstallDir = string.IsNullOrWhiteSpace(game.InstallDir)
-            ? string.Empty
-            : Path.TrimEndingDirectorySeparator(Path.GetFullPath(game.InstallDir));
         var current = Directory.GetParent(entry.PathOrRegistryKey);
         while (current is not null)
         {
@@ -4333,6 +4551,28 @@ public sealed class GameDataManagementService : IGameDataManagementService
         }
     }
 
+    private static bool IsFileSystemEntryReparsePoint(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        try
+        {
+            if (!File.Exists(path) && !Directory.Exists(path))
+            {
+                return false;
+            }
+
+            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
     private static void ClearReadOnlyAttributesInVerifiedSubtree(string rootDir)
     {
         var enumOpts = new EnumerationOptions
@@ -4351,7 +4591,7 @@ public sealed class GameDataManagementService : IGameDataManagementService
 
             if (depth > 24)
             {
-                return;
+                throw new InvalidOperationException($"安全围栏拦截：目录层级超过安全上限（>24 层），已中止递归清理 ({dir.FullName})。");
             }
 
             if ((dir.Attributes & FileAttributes.ReadOnly) != 0)
@@ -4392,6 +4632,7 @@ public sealed class GameDataManagementService : IGameDataManagementService
             string destFile = Path.Combine(destinationDir, Path.GetFileName(file));
             ClearReadOnlyIfRegularFile(destFile);
             File.Copy(file, destFile, overwrite: true);
+            ClearReadOnlyIfRegularFile(destFile);
         }
 
         foreach (string subDir in Directory.EnumerateDirectories(sourceDir))

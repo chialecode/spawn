@@ -191,6 +191,11 @@ public static partial class GameDataSafetyFence
             return (false, "目标路径为空。");
         }
 
+        if (ContainsUnsafeRawPathSyntax(candidatePath, out string? rawSyntaxReason))
+        {
+            return (false, rawSyntaxReason);
+        }
+
         string fullTarget;
         string fullInstallDir;
         try
@@ -248,15 +253,20 @@ public static partial class GameDataSafetyFence
 
         foreach (string sub in protectedSpawnSubdirs)
         {
-            string normSub = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sub));
-            if (string.Equals(fullTarget, normSub, StringComparison.OrdinalIgnoreCase)
-                || fullTarget.StartsWith(normSub + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrWhiteSpace(sub))
             {
-                return (false, "安全围栏拦截：严禁清理 SPAWN 自身数据库或核心运行目录。");
+                continue;
+            }
+
+            string normSub = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sub));
+            if (IsSameOrParentDirectory(fullTarget, normSub)
+                || IsSameOrParentDirectory(normSub, fullTarget))
+            {
+                return (false, "安全围栏拦截：严禁清理 SPAWN 自身数据库、存档库或核心运行目录。");
             }
         }
 
-        // 4. Never allow deleting base user special folders directly (%APPDATA%, %LOCALAPPDATA%, LocalLow, Documents, Public).
+        // 4. Never allow deleting base user special folders or any of their ancestor directories (e.g. %USERPROFILE%\AppData, OneDrive).
         string[] protectedSpecialRoots =
         [
             options.ResolveAppDataRoaming(),
@@ -281,9 +291,9 @@ public static partial class GameDataSafetyFence
             }
 
             string normSpecial = Path.TrimEndingDirectorySeparator(Path.GetFullPath(special));
-            if (string.Equals(fullTarget, normSpecial, StringComparison.OrdinalIgnoreCase))
+            if (IsSameOrParentDirectory(fullTarget, normSpecial))
             {
-                return (false, "安全围栏拦截：严禁清理系统级共享根文件夹。");
+                return (false, "安全围栏拦截：严禁清理系统级共享根文件夹或其父目录。");
             }
         }
 
@@ -414,10 +424,11 @@ public static partial class GameDataSafetyFence
             return (false, $"安全围栏拦截：目标位于跨游戏共享存档容器内 ({relative})，禁止单游戏清理以防误删同系列其他作品数据。");
         }
 
-        // Never touch Steam's shared screenshots/media container (userdata\<uid>\760\...).
-        if (IsSteamScreenshotSubtree(segments))
+        // Never touch Steam's shared userdata account roots (userdata\<uid>) or screenshots/media container (userdata\<uid>\760\...).
+        string[] fullSegments = fullTarget.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+        if (IsProtectedSteamUserdataPath(fullTarget, fullSegments, options, out string? steamUserdataReason))
         {
-            return (false, $"安全围栏拦截：严禁清理 Steam 截图目录 ({relative})。");
+            return (false, steamUserdataReason);
         }
 
         if (!segments.Any(seg => IsGameSpecificSegment(seg, identity)))
@@ -1347,7 +1358,7 @@ public static partial class GameDataSafetyFence
         return (true, subKey, null);
     }
 
-    private static bool IsSameOrParentDirectory(string potentialParent, string childPath)
+    internal static bool IsSameOrParentDirectory(string potentialParent, string childPath)
     {
         if (string.Equals(potentialParent, childPath, StringComparison.OrdinalIgnoreCase))
         {
@@ -1377,6 +1388,11 @@ public static partial class GameDataSafetyFence
         if (string.IsNullOrWhiteSpace(candidatePath))
         {
             return (false, "目标路径为空。");
+        }
+
+        if (ContainsUnsafeRawPathSyntax(candidatePath, out string? rawSyntaxReason))
+        {
+            return (false, rawSyntaxReason);
         }
 
         if (candidatePath.Contains('*', StringComparison.Ordinal) || candidatePath.Contains('?', StringComparison.Ordinal))
@@ -1419,11 +1435,28 @@ public static partial class GameDataSafetyFence
             return (false, $"安全围栏拦截：严禁访问系统保护目录 ({segments[1]})。");
         }
 
-        // Hard redline: SPAWN's own data root, parents, and descendants.
-        string spawnDataRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(spawnPaths.DataRoot));
-        if (IsSameOrParentDirectory(fullTarget, spawnDataRoot) || IsSameOrParentDirectory(spawnDataRoot, fullTarget))
+        // Hard redline: SPAWN's own data root and vault directory (which may live on another drive via SPAWN_VAULT_DIR), parents, and descendants.
+        string[] protectedSpawnRoots =
+        [
+            spawnPaths.DataRoot,
+            spawnPaths.VaultDirectory,
+            spawnPaths.DbDirectory,
+            spawnPaths.ConfigDirectory,
+            spawnPaths.SecretsDirectory,
+        ];
+
+        foreach (string spawnProtected in protectedSpawnRoots)
         {
-            return (false, "安全围栏拦截：严禁指向 SPAWN 自身数据或数据库目录。");
+            if (string.IsNullOrWhiteSpace(spawnProtected))
+            {
+                continue;
+            }
+
+            string normProtected = Path.TrimEndingDirectorySeparator(Path.GetFullPath(spawnProtected));
+            if (IsSameOrParentDirectory(fullTarget, normProtected) || IsSameOrParentDirectory(normProtected, fullTarget))
+            {
+                return (false, "安全围栏拦截：严禁指向 SPAWN 自身数据、存档库或数据库目录。");
+            }
         }
 
         // Hard redline: game installation root itself or any parent of it.
@@ -1453,7 +1486,7 @@ public static partial class GameDataSafetyFence
             }
         }
 
-        // Hard redline: base system/user special folder roots (exact match) and shared parents.
+        // Hard redline: base system/user special folder roots and any of their ancestor directories (e.g. %USERPROFILE%\AppData, OneDrive).
         string? userDocuments = options.ResolveUserDocuments();
         string[] protectedSpecialRoots =
         [
@@ -1490,16 +1523,19 @@ public static partial class GameDataSafetyFence
                 continue;
             }
 
-            if (string.Equals(fullTarget, normSpecial, StringComparison.OrdinalIgnoreCase))
+            if (IsSameOrParentDirectory(fullTarget, normSpecial))
             {
-                return (false, "安全围栏拦截：严禁指向系统或用户共享根文件夹。");
+                return (false, "安全围栏拦截：严禁指向系统或用户共享根文件夹及其父目录。");
             }
         }
+
+        bool isInsideInstallDir = !string.IsNullOrWhiteSpace(fullInstallDir)
+            && fullTarget.StartsWith(fullInstallDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
         // Hard redline: shared cross-game emulator / store roots & multi-game containers.
         string leafName = Path.GetFileName(fullTarget);
         if (leafName.Equals("Steam", StringComparison.OrdinalIgnoreCase)
-            || leafName.Equals("userdata", StringComparison.OrdinalIgnoreCase)
+            || (!isInsideInstallDir && leafName.Equals("userdata", StringComparison.OrdinalIgnoreCase))
             || ProtectedSharedContainerLeafNames.Contains(leafName))
         {
             return (false, "安全围栏拦截：严禁指向跨游戏共享总目录。");
@@ -1510,9 +1546,9 @@ public static partial class GameDataSafetyFence
             return (false, "安全围栏拦截：目标位于跨游戏共享存档容器内，禁止单游戏清理。");
         }
 
-        if (IsSteamScreenshotSubtree(segments))
+        if (IsProtectedSteamUserdataPath(fullTarget, segments, options, out string? steamUserdataReason))
         {
-            return (false, "安全围栏拦截：严禁指向 Steam 截图目录 (userdata\\...\\760)。");
+            return (false, steamUserdataReason);
         }
 
         // Hard redline: executable binaries, scripts, DLLs, and packed game archives.
@@ -1632,19 +1668,141 @@ public static partial class GameDataSafetyFence
         return false;
     }
 
-    private static bool IsSteamScreenshotSubtree(string[] segments)
+    /// <summary>
+    /// Rejects UNC network shares (<c>\\server\share</c>), Win32 device paths (<c>\\?\</c>, <c>\\.\</c>),
+    /// and relative traversal segments (<c>..</c>, <c>.</c>) BEFORE <see cref="Path.GetFullPath(string)"/> can collapse them.
+    /// </summary>
+    public static bool ContainsUnsafeRawPathSyntax(string? rawPath, out string? reason)
     {
-        for (int i = 0; i < segments.Length; i++)
+        reason = null;
+        if (string.IsNullOrWhiteSpace(rawPath))
         {
-            if (segments[i].Equals("userdata", StringComparison.OrdinalIgnoreCase)
-                && i + 2 < segments.Length
-                && segments[i + 2].Equals("760", StringComparison.Ordinal))
+            return false;
+        }
+
+        string trimmed = rawPath.Trim();
+        if (trimmed.StartsWith(@"\\", StringComparison.Ordinal)
+            || trimmed.StartsWith("//", StringComparison.Ordinal))
+        {
+            reason = "安全围栏拦截：禁止指向 UNC 网络路径或设备路径。";
+            return true;
+        }
+
+        string[] rawSegments = trimmed.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        foreach (string seg in rawSegments)
+        {
+            if (seg is ".." or ".")
             {
+                reason = "安全围栏拦截：目标路径不得包含相对路径穿越段 (.. / .)。";
                 return true;
             }
         }
 
         return false;
+    }
+
+    private static bool IsProtectedSteamUserdataPath(
+        string fullTarget,
+        string[] segments,
+        GameDataManagementOptions options,
+        out string? reason)
+    {
+        reason = null;
+
+        // 1. Check explicitly configured Steam install root: block <steamRoot>\userdata and <steamRoot>\userdata\<uid> (depth 1).
+        string? steamRoot = options.ResolveSteamInstallDir();
+        if (!string.IsNullOrWhiteSpace(steamRoot))
+        {
+            try
+            {
+                string normSteamUserdata = Path.TrimEndingDirectorySeparator(
+                    Path.GetFullPath(Path.Combine(steamRoot, "userdata")));
+                if (string.Equals(fullTarget, normSteamUserdata, StringComparison.OrdinalIgnoreCase))
+                {
+                    reason = "安全围栏拦截：严禁指向 Steam userdata 共享总目录。";
+                    return true;
+                }
+
+                if (fullTarget.StartsWith(normSteamUserdata + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                {
+                    string rel = fullTarget[(normSteamUserdata.Length + 1)..];
+                    string[] relSegs = rel.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+                    if (relSegs.Length <= 1)
+                    {
+                        reason = "安全围栏拦截：严禁指向 Steam 账号存档总目录 (userdata\\<uid>)，必须精确到单个游戏 AppID 目录。";
+                        return true;
+                    }
+
+                    if (relSegs.Length >= 2 && relSegs[1].Equals("760", StringComparison.Ordinal))
+                    {
+                        reason = "安全围栏拦截：严禁指向 Steam 截图目录 (userdata\\...\\760)。";
+                        return true;
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore malformed optional SteamInstallDir override.
+            }
+        }
+
+        // 2. Structural check across any path (even when SteamInstallDir is unset or on another drive).
+        for (int i = 0; i < segments.Length; i++)
+        {
+            if (!segments[i].Equals("userdata", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (i == segments.Length - 1)
+            {
+                if (i > 0 && segments[i - 1].Contains("steam", StringComparison.OrdinalIgnoreCase))
+                {
+                    reason = "安全围栏拦截：严禁指向 Steam userdata 共享总目录。";
+                    return true;
+                }
+
+                continue;
+            }
+
+            string uidCandidate = segments[i + 1];
+            bool looksLikeSteamAccount =
+                (i > 0 && segments[i - 1].Contains("steam", StringComparison.OrdinalIgnoreCase))
+                || IsAllAsciiDigits(uidCandidate)
+                || uidCandidate.Equals("anonymous", StringComparison.OrdinalIgnoreCase);
+
+            if (i + 1 == segments.Length - 1 && looksLikeSteamAccount)
+            {
+                reason = "安全围栏拦截：严禁指向 Steam 账号存档总目录 (userdata\\<uid>)，必须精确到单个游戏 AppID 目录。";
+                return true;
+            }
+
+            if (i + 2 < segments.Length && segments[i + 2].Equals("760", StringComparison.Ordinal))
+            {
+                reason = "安全围栏拦截：严禁指向 Steam 截图目录 (userdata\\...\\760)。";
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsAllAsciiDigits(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
+
+        foreach (char c in value)
+        {
+            if (c is < '0' or > '9')
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool IsProtectedRootChild(string firstSegmentAfterDrive) =>

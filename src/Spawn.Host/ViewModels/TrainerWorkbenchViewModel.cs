@@ -902,10 +902,6 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
     [RelayCommand]
     private void ToggleReadmePreview() => IsReadmePreviewExpanded = !IsReadmePreviewExpanded;
 
-    [RelayCommand]
-    public void OpenCheatEngineOfficialWebsite() =>
-        OpenExternalUrlSafe(CheatEngineDetectionResult.OfficialWebsiteUrl);
-
     public void NotifyDropRequiresGameSelection() =>
         StatusFeedbackRequested?.Invoke("请先在左侧选一个游戏，再把修改器或修改表文件拖进来", false);
 
@@ -1422,7 +1418,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
                     RuntimeState = TrainerRuntimeState.Ready;
                     ShowCheatEngineMissingCard = true;
                     CheatEngineMissingMessage = outcome.Message
-                        ?? "未检测到本机安装的官方 Cheat Engine。请先到官网自行安装，再前往「设置 → 修改器」配置路径。";
+                        ?? "未找到本机 Cheat Engine 程序，请先在「设置 → 修改器」中指定已安装路径后再启动。";
                 }
                 else
                 {

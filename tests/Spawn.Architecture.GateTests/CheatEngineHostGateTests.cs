@@ -14,8 +14,8 @@ namespace Spawn.Architecture.GateTests;
 
 /// <summary>
 /// Host DI wiring, <see cref="SettingsViewModel"/> Cheat Engine Mode C persistence,
-/// <see cref="TrainerWorkbenchViewModel"/> badge / companion readme / missing CE guidance,
-/// and D-37 compliance gate tests for Issue #120.
+/// <see cref="TrainerWorkbenchViewModel"/> badge / companion readme / local missing-CE notice,
+/// zero external CE download-link regression assertions, and D-37 compliance gate tests for Issue #120.
 /// </summary>
 public sealed class CheatEngineHostGateTests
 {
@@ -119,9 +119,8 @@ public sealed class CheatEngineHostGateTests
                     await Task.Delay(20);
                 }
 
-                // Official website link opens only on explicit command click.
-                vm.OpenCheatEngineOfficialWebsiteCommand.Execute(null);
-                Assert.Equal(["https://www.cheatengine.org/"], openedUrls);
+                // Never opens external CE download links.
+                Assert.Empty(openedUrls);
             }
 
             // Reload fresh SettingsViewModel -> verifies persistence across restart + Clear reverts to auto-detect.
@@ -143,6 +142,41 @@ public sealed class CheatEngineHostGateTests
                 Assert.True(reloaded.IsCheatEngineAvailable);
                 Assert.Equal("已检测到", reloaded.CheatEngineStatusBadgeText);
             }
+
+            // Missing Cheat Engine state -> calm local browse prompt, strictly zero cheatengine.org / download prompts.
+            string emptyPfRoot = Path.Combine(tempDir, "EmptyProgramFiles");
+            Directory.CreateDirectory(emptyPfRoot);
+            var emptyLocator = new CheatEngineLocator([emptyPfRoot], static () => []);
+            var missingFeedbacks = new List<string>();
+            using (var missingVm = new SettingsViewModel(
+                paths,
+                db,
+                keyProvider,
+                ipcClient,
+                guard,
+                new ThemeManagerService(),
+                openExternalUrl: url => openedUrls.Add(url),
+                cheatEngineLocator: emptyLocator))
+            {
+                missingVm.StatusFeedbackRequested += msg => missingFeedbacks.Add(msg);
+                await missingVm.InitializeAsync();
+                Assert.False(missingVm.IsCheatEngineAvailable);
+                Assert.Equal("未检测到", missingVm.CheatEngineStatusBadgeText);
+                Assert.Contains("浏览选择", missingVm.CheatEngineStatusSummaryText, StringComparison.Ordinal);
+                Assert.DoesNotContain("cheatengine.org", missingVm.CheatEngineStatusSummaryText, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("官网", missingVm.CheatEngineStatusSummaryText, StringComparison.Ordinal);
+                Assert.DoesNotContain("下载", missingVm.CheatEngineStatusSummaryText, StringComparison.Ordinal);
+
+                await missingVm.AutoDetectCheatEngineCommand.ExecuteAsync(null);
+                Assert.NotEmpty(missingFeedbacks);
+                Assert.All(missingFeedbacks, msg =>
+                {
+                    Assert.DoesNotContain("cheatengine.org", msg, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain("官网", msg, StringComparison.Ordinal);
+                    Assert.DoesNotContain("下载", msg, StringComparison.Ordinal);
+                });
+                Assert.Empty(openedUrls);
+            }
         }
         finally
         {
@@ -151,7 +185,7 @@ public sealed class CheatEngineHostGateTests
     }
 
     [Fact]
-    public async Task TrainerWorkbenchViewModel_CheatEngineTable_ShowsBadgeReadmePreviewAndMissingCeGuidance()
+    public async Task TrainerWorkbenchViewModel_CheatEngineTable_ShowsBadgeReadmePreviewAndLocalMissingCeNotice()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), $"spawn-ce-wb-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
@@ -222,13 +256,16 @@ public sealed class CheatEngineHostGateTests
             Assert.Equal("随包说明 · README.txt", vm.CompanionReadmeHeaderText);
             Assert.Contains("launch offline", vm.ActiveCompanionReadmeContent, StringComparison.Ordinal);
 
-            // Launch when CE is missing displays actionable guidance card + official website link.
+            // Launch when CE is missing displays local Settings notice with strictly zero external download URLs.
             await vm.ExecutePrimaryActionCommand.ExecuteAsync(null);
             Assert.True(vm.ShowCheatEngineMissingCard);
-            Assert.Contains("cheatengine.org", vm.CheatEngineMissingMessage, StringComparison.OrdinalIgnoreCase);
-
-            vm.OpenCheatEngineOfficialWebsiteCommand.Execute(null);
-            Assert.Equal(["https://www.cheatengine.org/"], openedUrls);
+            Assert.Contains("设置 → 修改器", vm.CheatEngineMissingMessage, StringComparison.Ordinal);
+            Assert.DoesNotContain("cheatengine.org", vm.CheatEngineMissingMessage, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("http://", vm.CheatEngineMissingMessage, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("https://", vm.CheatEngineMissingMessage, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("官网", vm.CheatEngineMissingMessage, StringComparison.Ordinal);
+            Assert.DoesNotContain("下载", vm.CheatEngineMissingMessage, StringComparison.Ordinal);
+            Assert.Empty(openedUrls);
 
             // ManagedTrainerItemViewModel also exposes CE badge & source label.
             var managedRow = new ManagedTrainerItemViewModel(
@@ -255,7 +292,7 @@ public sealed class CheatEngineHostGateTests
     }
 
     [Fact]
-    public void MainWindowXaml_CheatEngineSettingsAndWorkbenchBindings_AreWiredCleanly()
+    public void MainWindowXaml_CheatEngineSettingsAndWorkbenchBindings_AreWiredCleanlyWithZeroExternalDownloadLinks()
     {
         string repoRoot = LocateRepositoryRoot();
         string xaml = File.ReadAllText(Path.Combine(repoRoot, "src", "Spawn.Host", "Views", "MainWindow.xaml"), Encoding.UTF8);
@@ -268,6 +305,38 @@ public sealed class CheatEngineHostGateTests
         Assert.Contains("ShowCheatEngineMissingCard", xaml, StringComparison.Ordinal);
         Assert.Contains("CompanionReadmeHeaderText", xaml, StringComparison.Ordinal);
         Assert.Contains("ActiveCompanionReadmeContent", xaml, StringComparison.Ordinal);
+
+        // Regression gate: strictly zero cheatengine.org download URLs, website commands, or download guidance banners.
+        Assert.DoesNotContain("cheatengine.org", xaml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("OpenCheatEngineOfficialWebsite", xaml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("CheatEngineOfficialWebsite", xaml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("IsCheatEngineMissing", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("前往官网", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("打开官网", xaml, StringComparison.Ordinal);
+
+        // Regression gate on public contracts and ViewModels: zero CE website / download guidance members.
+        Type[] auditedTypes =
+        [
+            typeof(CheatEngineDetectionResult),
+            typeof(TrainerLaunchOutcome),
+            typeof(CheatEngineLocator),
+            typeof(SettingsViewModel),
+            typeof(TrainerWorkbenchViewModel),
+        ];
+        foreach (Type type in auditedTypes)
+        {
+            string[] memberNames = type.GetMembers().Select(static m => m.Name).ToArray();
+            Assert.DoesNotContain(memberNames, static n => n.Contains("OfficialWebsite", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(memberNames, static n => n.Contains("OfficialDownload", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(memberNames, static n => n.Contains("OpenCheatEngine", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(memberNames, static n => string.Equals(n, "GuidanceUrl", StringComparison.OrdinalIgnoreCase));
+        }
+
+        // Regression gate on module spec documentation: zero cheatengine.org download links.
+        string trainerDoc = File.ReadAllText(
+            Path.Combine(repoRoot, "docs", "modules", "progress-saves-and-trainer.md"),
+            Encoding.UTF8);
+        Assert.DoesNotContain("cheatengine.org", trainerDoc, StringComparison.OrdinalIgnoreCase);
     }
 
     private static byte[] CreateMinimalValidPe64()
@@ -352,8 +421,7 @@ public sealed class CheatEngineHostGateTests
             {
                 Succeeded = false,
                 FailureKind = TrainerLaunchFailureKind.CheatEngineNotConfigured,
-                GuidanceUrl = CheatEngineDetectionResult.OfficialWebsiteUrl,
-                Message = $"未检测到本机安装的官方 Cheat Engine，请前往 {CheatEngineDetectionResult.OfficialWebsiteUrl} 安装。",
+                Message = "未找到本机 Cheat Engine 程序，请先在「设置 → 修改器」中指定已安装路径后再启动。",
             });
 
         public Task TriggerHotkeyAsync(string sessionId, string entryId, CancellationToken ct = default) => Task.CompletedTask;

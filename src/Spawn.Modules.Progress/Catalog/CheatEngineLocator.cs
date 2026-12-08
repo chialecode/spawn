@@ -18,14 +18,11 @@ public sealed record CheatEngineRegistryInstallEntry(
     string? DisplayVersion);
 
 /// <summary>
-/// Read-only detector and PE validator for a user-installed local official Cheat Engine executable (Mode C).
-/// Strictly zero bundling, zero mirroring, and zero automatic downloading: when absent, returns clear guidance
-/// pointing only to <c>https://www.cheatengine.org/</c>.
+/// Read-only detector and PE validator for a user-installed local Cheat Engine executable (Mode C).
+/// Strictly zero bundling, zero mirroring, zero automatic downloading, and zero external download links/guidance.
 /// </summary>
 public sealed partial class CheatEngineLocator : ICheatEngineLocator
 {
-    public const string OfficialWebsiteUrl = CheatEngineDetectionResult.OfficialWebsiteUrl;
-
     private static readonly string[] PreferredExecutableNames =
     [
         "cheatengine-x86_64-SSE4-AVX2.exe",
@@ -76,7 +73,7 @@ public sealed partial class CheatEngineLocator : ICheatEngineLocator
     {
         if (string.IsNullOrWhiteSpace(candidatePath))
         {
-            return NotFound("尚未配置本机官方 Cheat Engine 路径。");
+            return NotFound("尚未配置本机 Cheat Engine 路径。");
         }
 
         string trimmed = candidatePath.Trim().Trim('"');
@@ -180,7 +177,6 @@ public sealed partial class CheatEngineLocator : ICheatEngineLocator
             DetectedVersion = detectedVersion,
             RequiresAdminManifest = pe.RequiresAdmin,
             StatusMessage = $"已就绪（{archLabel}{verSuffix}）：{fullPath}",
-            OfficialDownloadGuidanceUrl = OfficialWebsiteUrl,
         };
     }
 
@@ -267,7 +263,7 @@ public sealed partial class CheatEngineLocator : ICheatEngineLocator
 
         if (candidates.Count == 0)
         {
-            return NotFound("未检测到本机安装的官方 Cheat Engine。SPAWN 不内置也不代下载 Cheat Engine，请前往官网自行安装后点击「自动检测」或手动选择。");
+            return NotFound("未检测到本机 Cheat Engine，如需使用 .ct 修改表，请通过「浏览选择…」指定本机已安装的程序路径。");
         }
 
         candidates.Sort(static (a, b) =>
@@ -557,7 +553,6 @@ public sealed partial class CheatEngineLocator : ICheatEngineLocator
             IsAvailable = false,
             Source = CheatEngineResolutionSource.NotFound,
             StatusMessage = message,
-            OfficialDownloadGuidanceUrl = OfficialWebsiteUrl,
         };
 
     private static bool HasReparsePointToDriveRoot(string fullTargetPath)
@@ -600,7 +595,6 @@ public sealed partial class CheatEngineLocator : ICheatEngineLocator
             Source = CheatEngineResolutionSource.InvalidConfiguredPath,
             ValidationError = error,
             StatusMessage = error,
-            OfficialDownloadGuidanceUrl = OfficialWebsiteUrl,
         };
 
     [GeneratedRegex(@"(\d+(?:\.\d+){1,3})", RegexOptions.CultureInvariant)]

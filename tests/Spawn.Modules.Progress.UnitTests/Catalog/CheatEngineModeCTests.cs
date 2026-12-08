@@ -86,7 +86,7 @@ public sealed class CheatEngineModeCTests
     }
 
     [Fact]
-    public void CheatEngineLocator_RejectsUncTraversalNonExeCorruptPeAndReturnsOfficialWebsiteWhenMissing()
+    public void CheatEngineLocator_RejectsUncTraversalNonExeCorruptPeAndNeverSurfacesExternalDownloadLinksWhenMissing()
     {
         using var sandbox = new ProgressTestSandbox();
         string emptyPf = sandbox.CreateSubDirectory("EmptyProgramFiles");
@@ -94,11 +94,16 @@ public sealed class CheatEngineModeCTests
             programFilesRootsOverride: [emptyPf],
             uninstallRegistryProbe: static () => []);
 
-        // 1. Missing installation returns official website guidance (strictly zero auto-download).
+        // 1. Missing installation returns calm local-only message (zero download links or website guidance).
         CheatEngineDetectionResult missing = locator.Resolve(null);
         Assert.False(missing.IsAvailable);
         Assert.Equal(CheatEngineResolutionSource.NotFound, missing.Source);
-        Assert.Equal("https://www.cheatengine.org/", missing.OfficialDownloadGuidanceUrl);
+        Assert.False(string.IsNullOrWhiteSpace(missing.StatusMessage));
+        Assert.DoesNotContain("cheatengine.org", missing.StatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("http://", missing.StatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("https://", missing.StatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("官网", missing.StatusMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain("下载", missing.StatusMessage, StringComparison.Ordinal);
 
         // 2. UNC path rejected.
         CheatEngineDetectionResult unc = locator.ValidateExecutablePath(@"\\evil-server\share\cheatengine-x86_64.exe");
@@ -114,13 +119,16 @@ public sealed class CheatEngineModeCTests
         File.WriteAllText(txtFile, "hello", Encoding.UTF8);
         Assert.False(locator.ValidateExecutablePath(txtFile).IsAvailable);
 
-        // 5. Corrupt/non-PE .exe rejected.
+        // 5. Corrupt/non-PE .exe rejected without surfacing external download URLs.
         string fakeExe = Path.Combine(sandbox.RootDirectory, "fake_ce.exe");
         File.WriteAllText(fakeExe, "<html>not a PE binary</html>", Encoding.UTF8);
         CheatEngineDetectionResult badPe = locator.Resolve(fakeExe);
         Assert.False(badPe.IsAvailable);
         Assert.Equal(CheatEngineResolutionSource.InvalidConfiguredPath, badPe.Source);
-        Assert.Equal("https://www.cheatengine.org/", badPe.OfficialDownloadGuidanceUrl);
+        Assert.DoesNotContain("cheatengine.org", badPe.StatusMessage ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("cheatengine.org", badPe.ValidationError ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("官网", badPe.StatusMessage ?? string.Empty, StringComparison.Ordinal);
+        Assert.DoesNotContain("下载", badPe.StatusMessage ?? string.Empty, StringComparison.Ordinal);
 
         // 6. Valid local PE stub accepted as UserConfigured.
         string validStub = Path.Combine(sandbox.RootDirectory, "cheatengine-x86_64.exe");
@@ -319,7 +327,7 @@ public sealed class CheatEngineModeCTests
         var backend = new FakeBackend();
         var gameLaunch = new FakeGameLaunchService();
 
-        // 1. Missing Cheat Engine -> blocked with official site guidance URL (never downloads CE!).
+        // 1. Missing Cheat Engine -> blocked with local-only Settings notice (zero external download URLs/guidance).
         var emptyPf = sandbox.CreateSubDirectory("NoCe");
         var missingLocator = new CheatEngineLocator([emptyPf], static () => []);
         await using (var runtimeMissingCe = new TrainerRuntimeService(
@@ -336,7 +344,29 @@ public sealed class CheatEngineModeCTests
             TrainerLaunchOutcome missingOutcome = await runtimeMissingCe.LaunchAsync(trainerId, new TrainerLaunchOptions());
             Assert.False(missingOutcome.Succeeded);
             Assert.Equal(TrainerLaunchFailureKind.CheatEngineNotConfigured, missingOutcome.FailureKind);
-            Assert.Equal("https://www.cheatengine.org/", missingOutcome.GuidanceUrl);
+            Assert.False(string.IsNullOrWhiteSpace(missingOutcome.Message));
+            Assert.Contains("设置 → 修改器", missingOutcome.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("cheatengine.org", missingOutcome.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("http://", missingOutcome.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("https://", missingOutcome.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("官网", missingOutcome.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("下载", missingOutcome.Message, StringComparison.Ordinal);
+            Assert.Equal(0, backend.ActivateCalls);
+
+            // Invalid configured path also blocks cleanly without external download links.
+            string invalidCeFile = Path.Combine(sandbox.RootDirectory, "not_a_pe.exe");
+            await File.WriteAllTextAsync(invalidCeFile, "corrupt", Encoding.UTF8);
+            await sandbox.Database.SaveTrainerSettingsAsync(new TrainerSettingsDto
+            {
+                CheatEngineExecutablePath = invalidCeFile,
+            });
+            TrainerLaunchOutcome invalidOutcome = await runtimeMissingCe.LaunchAsync(trainerId, new TrainerLaunchOptions());
+            Assert.False(invalidOutcome.Succeeded);
+            Assert.Equal(TrainerLaunchFailureKind.CheatEngineExecutableInvalid, invalidOutcome.FailureKind);
+            Assert.False(string.IsNullOrWhiteSpace(invalidOutcome.Message));
+            Assert.DoesNotContain("cheatengine.org", invalidOutcome.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("官网", invalidOutcome.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("下载", invalidOutcome.Message, StringComparison.Ordinal);
             Assert.Equal(0, backend.ActivateCalls);
         }
 

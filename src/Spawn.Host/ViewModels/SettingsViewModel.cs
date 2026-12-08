@@ -579,9 +579,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             or DefenderExclusionStatus.Failed;
 
     public bool IsCheatEngineAvailable => CheatEngineDetection?.IsAvailable == true;
-    public bool IsCheatEngineMissing => !IsCheatEngineAvailable;
     public bool HasConfiguredCheatEnginePath => !string.IsNullOrWhiteSpace(AppliedCheatEngineExecutablePath);
-    public string CheatEngineOfficialWebsiteUrl { get; } = CheatEngineDetectionResult.OfficialWebsiteUrl;
 
     public string CheatEngineStatusBadgeText => CheatEngineDetection?.Source switch
     {
@@ -589,7 +587,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         CheatEngineResolutionSource.AutoDetectedProgramFiles or CheatEngineResolutionSource.AutoDetectedUninstallRegistry
             when CheatEngineDetection.IsAvailable => "已检测到",
         CheatEngineResolutionSource.InvalidConfiguredPath => "路径无效",
-        _ => "未安装",
+        _ => "未检测到",
     };
 
     public string CheatEngineStatusSummaryText
@@ -598,7 +596,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             if (CheatEngineDetection is null)
             {
-                return "正在检查本机已安装的官方 Cheat Engine…";
+                return "正在检查本机 Cheat Engine…";
             }
 
             if (CheatEngineDetection.IsAvailable && !string.IsNullOrWhiteSpace(CheatEngineDetection.ExecutablePath))
@@ -621,7 +619,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                 return CheatEngineDetection.ValidationError!;
             }
 
-            return "未检测到官方 Cheat Engine。SPAWN 不内置也不代下载，请前往官网自行安装后点击「自动检测」或手动选择。";
+            return "未检测到本机 Cheat Engine，如需使用 .ct 修改表，请通过右侧「浏览选择…」指定本机已安装的程序路径。";
         }
     }
 
@@ -1362,7 +1360,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     partial void OnCheatEngineDetectionChanged(CheatEngineDetectionResult? value)
     {
         OnPropertyChanged(nameof(IsCheatEngineAvailable));
-        OnPropertyChanged(nameof(IsCheatEngineMissing));
         OnPropertyChanged(nameof(CheatEngineStatusBadgeText));
         OnPropertyChanged(nameof(CheatEngineStatusSummaryText));
     }
@@ -1561,7 +1558,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             var dialog = new OpenFileDialog
             {
-                Title = "选择本机已安装的官方 Cheat Engine 主程序 (.exe)",
+                Title = "选择本机已安装的 Cheat Engine 主程序 (.exe)",
                 Filter = "Cheat Engine 可执行文件 (*.exe)|*.exe|所有文件 (*.*)|*.*",
                 CheckFileExists = true,
                 Multiselect = false,
@@ -1624,7 +1621,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
 
         CheatEngineDetection = detected;
-        EmitStatusFeedback("未检测到本机安装的官方 Cheat Engine，请前往官网安装后重试或手动选择路径", isError: true);
+        EmitStatusFeedback("未检测到本机 Cheat Engine，请通过「浏览选择…」指定本机已安装的程序路径", isError: true);
     }
 
     [RelayCommand]
@@ -1639,19 +1636,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                 ? $"已清除手动路径，当前自动使用：{CheatEngineDetection.ExecutablePath}"
                 : "已清除手动指定的 Cheat Engine 路径",
             isError: false);
-    }
-
-    [RelayCommand]
-    public void OpenCheatEngineOfficialWebsite()
-    {
-        try
-        {
-            _openExternalUrl(CheatEngineDetectionResult.OfficialWebsiteUrl);
-        }
-        catch (Exception ex)
-        {
-            EmitStatusFeedback($"无法打开 Cheat Engine 官网：{ex.Message}", isError: true);
-        }
     }
 
     // -------------------------------------------------------------------------

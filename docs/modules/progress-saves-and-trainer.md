@@ -34,7 +34,7 @@
 
 - **严禁触碰任何受保护联网游戏**：修改器检索、下载、沙箱启动与热键代理**仅对 `Tier 0` 或已通过零 AC 硬验票的 `VerifiedOfflineBypass` 混合单机开放**；守卫处于 `ProtectedRunning` / `ResidualGuardWatch` / `MandatoryCooldown15s` 任一锁定态时，Host 与 Worker 双重拒绝执行。
 - **严禁对外部修改器注入 Hook DLL 或改写其二进制**：否决 `MinHook` 拦截 `PlaySoundW` / `winmm.dll`，否决 `UpdateResourceW` 替换 PE `MID`/`MIDI` 资源（保 SHA-256 钉扎、降杀软启发式）。
-- **`M3` 不做自研 `.CT` 内存执行引擎与内存数值扫描器**（归属 `M6`）；但前置交付 **Cheat Engine 合规模式 C 与 `.ct` / `.cetrainer` 本地安全托管**（详见 §4.9，严格零内置、零镜像、零代下载 CE 二进制）；不接入 FearlessRevolution、OpenCheatTables 或任何商业聚合门户的自动抓取；不建设任何修改器二进制中转/镜像服务器。
+- **`M3` 不做自研 `.CT` 内存执行引擎与内存数值扫描器**（归属 `M6`）；但前置交付 **Cheat Engine 合规模式 C 与 `.ct` / `.cetrainer` 本地安全托管**（详见 §4.9，严格零内置、零镜像、零代下载、零外部下载引导）；不接入 FearlessRevolution、OpenCheatTables 或任何商业聚合门户的自动抓取；不建设任何修改器二进制中转/镜像服务器。
 - **严禁复制或移植 `GPL`/`AGPL` 参考管理器代码、正则或标题词典**（`D-29`、`NFR-07`）。
 
 ---
@@ -388,10 +388,10 @@ stateDiagram-v2
 
 ### 4.9 Cheat Engine 合规模式 C 与 `.ct` / `.cetrainer` 本地安全托管（`#120`，`D-29` 前置交付）
 
-1. **本机官方 Cheat Engine 探测与严格零分发红线**：
-   - `CheatEngineLocator`（`ICheatEngineLocator`）只读扫描 `%ProgramFiles%\Cheat Engine*`、`%ProgramFiles(x86)%\Cheat Engine*` 及 `HKLM`/`HKCU` 卸载注册表，按版本号降序与架构优先级（`cheatengine-x86_64-SSE4-AVX2.exe` > `cheatengine-x86_64.exe` > `Cheat Engine.exe` > `cheatengine-i386.exe`）定位本机已安装的官方 Cheat Engine，或校验用户在「设置 → 修改器」手动指定的路径（拒绝 UNC/设备路径/相对穿越/重解析点/非 PE 或 DLL）；
+1. **本机 Cheat Engine 探测与严格零分发/零下载引导红线**：
+   - `CheatEngineLocator`（`ICheatEngineLocator`）只读扫描 `%ProgramFiles%\Cheat Engine*`、`%ProgramFiles(x86)%\Cheat Engine*` 及 `HKLM`/`HKCU` 卸载注册表，按版本号降序与架构优先级（`cheatengine-x86_64-SSE4-AVX2.exe` > `cheatengine-x86_64.exe` > `Cheat Engine.exe` > `cheatengine-i386.exe`）定位本机已安装的 Cheat Engine，或校验用户在「设置 → 修改器」手动指定的路径（拒绝 UNC/设备路径/相对穿越/重解析点/非 PE 或 DLL）；
    - 配置项 `trainer.cheat_engine_exe_path` 与独立提权偏好 `trainer.cheat_engine_prefer_elevated`（默认 `true`，可关闭以 Level 1 Medium IL 启动）持久化至既有 `app_settings`（零数据库 Schema 版本升级）；
-   - 本机缺失或未配置时仅展示面向玩家的引导与官方主站外链 `https://www.cheatengine.org/`，**严禁随包分发、内置、镜像或自动代下载任何 Cheat Engine 安装包或二进制**。
+   - **严格零分发、零外链、零下载引导**：为避免第三方公开安装包捆绑推广/潜在不需要程序（PUP）风险，SPAWN **不随包分发、不内置、不镜像、不代下载**任何 Cheat Engine 安装包或二进制，**也不提供任何外部下载链接或官网下载引导**；本机未检测到时仅平静提示用户可通过「设置 → 修改器」指定本机已安装的程序路径。
 2. **本地导入一等公民扩展与随包说明保留**：
    - 本地文件选择与窗口拖放一等公民支持直接导入 `.ct`、`.cetrainer` 及含上述文件的 `.zip`/`.rar`/`.7z`；
    - `.ct` XML 使用 `DtdProcessing.Prohibit` + `XmlResolver = null` + `MaxCharactersFromEntities = 0`（上限 `16 MiB`）严格校验根节点 `<CheatTable>` 并拒绝任何 DTD/XXE/损坏伪装负载；`.cetrainer` 支持 `<CheatTable>` XML、`CHEAT` 二进制头及合法 PE 形态（上限 `64 MiB`）；多条目压缩包沿用显式选择器由用户指定主条目，不静默猜测执行；

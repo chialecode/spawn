@@ -223,7 +223,7 @@ public sealed class TrainerRuntimeService : ITrainerRuntimeService, IDisposable,
             bool isCheatEngineArtifact = trainer.IsCheatEngineArtifact;
             CheatEngineDetectionResult? cheatEngineResolution = null;
 
-            // 2.5 Mode C: resolve & validate user-installed official Cheat Engine executable (strictly zero download/bundling).
+            // 2.5 Mode C: resolve & validate user-installed local Cheat Engine executable (zero bundling/download/external links).
             if (isCheatEngineArtifact)
             {
                 cheatEngineResolution = _cheatEngineLocator.Resolve(settings.CheatEngineExecutablePath);
@@ -233,8 +233,8 @@ public sealed class TrainerRuntimeService : ITrainerRuntimeService, IDisposable,
                         ? TrainerLaunchFailureKind.CheatEngineExecutableInvalid
                         : TrainerLaunchFailureKind.CheatEngineNotConfigured;
                     string ceErrorMessage = ceFailKind == TrainerLaunchFailureKind.CheatEngineExecutableInvalid
-                        ? $"已配置的 Cheat Engine 路径无效：{cheatEngineResolution.ValidationError} 请前往「设置 → 修改器」重新指定，或访问官网 {CheatEngineDetectionResult.OfficialWebsiteUrl} 安装。"
-                        : $"未检测到本机安装的官方 Cheat Engine，无法打开此修改表。SPAWN 不内置也不代下载 Cheat Engine，请前往官网 {CheatEngineDetectionResult.OfficialWebsiteUrl} 自行安装，并在「设置 → 修改器」中配置路径。";
+                        ? $"已配置的 Cheat Engine 路径无效：{cheatEngineResolution.ValidationError} 请先在「设置 → 修改器」中重新指定已安装路径后再启动。"
+                        : "未找到本机 Cheat Engine 程序，请先在「设置 → 修改器」中指定已安装路径后再启动。";
 
                     TransitionState(game.GameId, trainer.TrainerId, null, TrainerRuntimeState.Ready, ceErrorMessage);
                     return new TrainerLaunchOutcome
@@ -243,7 +243,6 @@ public sealed class TrainerRuntimeService : ITrainerRuntimeService, IDisposable,
                         FailureKind = ceFailKind,
                         AllowanceDecision = allowance,
                         IntegrityReport = integrity,
-                        GuidanceUrl = CheatEngineDetectionResult.OfficialWebsiteUrl,
                         Message = ceErrorMessage,
                     };
                 }

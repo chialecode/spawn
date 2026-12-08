@@ -105,13 +105,11 @@ public sealed record TrainerCatalogRecord
 }
 
 /// <summary>
-/// Read-only detection and validation status for the user's locally installed official Cheat Engine executable (Mode C).
-/// Strictly zero bundling, mirroring, or automatic downloading.
+/// Read-only detection and validation status for the user's locally installed Cheat Engine executable (Mode C).
+/// Strictly zero bundling, mirroring, downloading, or external download links/guidance.
 /// </summary>
 public sealed record CheatEngineDetectionResult
 {
-    public const string OfficialWebsiteUrl = "https://www.cheatengine.org/";
-
     public required bool IsAvailable { get; init; }
     public CheatEngineResolutionSource Source { get; init; } = CheatEngineResolutionSource.NotFound;
     public string? ExecutablePath { get; init; }
@@ -120,7 +118,6 @@ public sealed record CheatEngineDetectionResult
     public bool RequiresAdminManifest { get; init; }
     public string? StatusMessage { get; init; }
     public string? ValidationError { get; init; }
-    public string OfficialDownloadGuidanceUrl { get; init; } = OfficialWebsiteUrl;
 }
 
 /// <summary>
@@ -518,7 +515,6 @@ public sealed record TrainerLaunchOutcome
     public int? Win32ErrorCode { get; init; }
     public bool IsTargetGameLaunchedExternally { get; init; }
     public string? ExternalLaunchNotice { get; init; }
-    public string? GuidanceUrl { get; init; }
 }
 
 /// <summary>

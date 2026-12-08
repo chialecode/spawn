@@ -6079,13 +6079,16 @@
                                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                                        TextWrapping="Wrap"
                                                        Margin="0,4,0,0" />
-                                            <TextBlock Text="{Binding SteamLibraryTechnicalSummaryText}"
-                                                       FontSize="{StaticResource FontSizeCaption}"
-                                                       Foreground="{DynamicResource MutedTextBrush}"
-                                                       TextWrapping="Wrap"
-                                                       Margin="0,3,0,0"
-                                                       helpers:TechnicalDetail.Only="True"
-                                                       Visibility="{Binding HasSteamLibraryTechnicalSummary, Converter={StaticResource BoolToVis}}" />
+                                            <Border x:Name="SteamLibraryTechnicalSummaryContainer"
+                                                    helpers:TechnicalDetail.Only="True">
+                                                <TextBlock x:Name="SteamLibraryTechnicalSummaryTextBlock"
+                                                           Text="{Binding SteamLibraryTechnicalSummaryText}"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Foreground="{DynamicResource MutedTextBrush}"
+                                                           TextWrapping="Wrap"
+                                                           Margin="0,3,0,0"
+                                                           Visibility="{Binding HasSteamLibraryTechnicalSummary, Converter={StaticResource BoolToVis}}" />
+                                            </Border>
                                         </StackPanel>
 
                                         <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">

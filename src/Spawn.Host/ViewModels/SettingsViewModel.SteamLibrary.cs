@@ -24,14 +24,13 @@ public sealed partial class SettingsViewModel
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanRefreshSteamLibrary))]
-    [NotifyPropertyChangedFor(nameof(CanImportSelectedSteamGames))]
-    [NotifyPropertyChangedFor(nameof(CanSelectAllSteamGames))]
     private bool _isDiscoveringSteamLibrary;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanRefreshSteamLibrary))]
     [NotifyPropertyChangedFor(nameof(CanImportSelectedSteamGames))]
     [NotifyPropertyChangedFor(nameof(CanSelectAllSteamGames))]
+    [NotifyPropertyChangedFor(nameof(CanClearSelectedSteamGames))]
     private bool _isImportingSteamGames;
 
     [ObservableProperty]

@@ -536,9 +536,7 @@ public sealed partial class SteamLibraryDiscoveryService
                     DeclaredAppIds: declaredApps));
             }
             // Legacy flat numeric entry: "1" "D:\\LegacySteamLib"
-            else if (value is string legacyPath
-                     && IsAllAsciiDigits(key)
-                     && LooksLikeWindowsDirectoryPath(legacyPath))
+            else if (value is string legacyPath && IsAllAsciiDigits(key))
             {
                 string? normalizedPath = TryNormalizeVdfWindowsPath(legacyPath);
                 if (!string.IsNullOrWhiteSpace(normalizedPath) && seenPaths.Add(normalizedPath))
@@ -1039,7 +1037,28 @@ public sealed partial class SteamLibraryDiscoveryService
             return null;
         }
 
-        string cleaned = raw.Replace(@"\\", @"\", StringComparison.Ordinal).Trim().Trim('"');
+        string trimmed = raw.Trim().Trim('"').Replace('/', '\\');
+        string cleaned;
+        if (trimmed.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            // Preserve the leading "\\" UNC prefix while collapsing extra escaped backslashes.
+            string remainder = trimmed.TrimStart('\\');
+            while (remainder.Contains(@"\\", StringComparison.Ordinal))
+            {
+                remainder = remainder.Replace(@"\\", @"\", StringComparison.Ordinal);
+            }
+
+            cleaned = string.IsNullOrEmpty(remainder) ? string.Empty : @"\\" + remainder;
+        }
+        else
+        {
+            cleaned = trimmed;
+            while (cleaned.Contains(@"\\", StringComparison.Ordinal))
+            {
+                cleaned = cleaned.Replace(@"\\", @"\", StringComparison.Ordinal);
+            }
+        }
+
         if (!LooksLikeWindowsDirectoryPath(cleaned))
         {
             return null;
@@ -1096,10 +1115,22 @@ public sealed partial class SteamLibraryDiscoveryService
             return false;
         }
 
-        string trimmed = text.Trim();
-        return trimmed.Length >= 3
-               && ((char.IsAsciiLetter(trimmed[0]) && trimmed[1] == ':' && (trimmed[2] == '\\' || trimmed[2] == '/'))
-                   || trimmed.StartsWith(@"\\", StringComparison.Ordinal));
+        string trimmed = text.Trim().Replace('/', '\\');
+        if (trimmed.Length >= 3
+            && char.IsAsciiLetter(trimmed[0])
+            && trimmed[1] == ':'
+            && trimmed[2] == '\\')
+        {
+            return true;
+        }
+
+        if (trimmed.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            int shareSep = trimmed.IndexOf('\\', 2);
+            return shareSep > 2 && shareSep + 1 < trimmed.Length && trimmed[shareSep + 1] != '\\';
+        }
+
+        return false;
     }
 
     private static IEnumerable<string> EnumerateReadyFixedDriveRoots()

@@ -80,6 +80,70 @@ public sealed class SteamLibraryDiscoveryTests
     }
 
     [Fact]
+    public void ParseLibraryFoldersVdf_PreservesUncNetworkPaths_InModernAndLegacyFormats()
+    {
+        const string modernUncVdf = """
+            "libraryfolders"
+            {
+                "0"
+                {
+                    "path"      "\\\\NAS\\SteamLibrary"
+                    "label"     "NAS Primary"
+                    "mounted"   "1"
+                }
+                "1"
+                {
+                    "path"      "\\\\\\\\NAS2\\\\Games\\\\Steam\\"
+                    "label"     "NAS Double Escaped"
+                    "mounted"   "1"
+                }
+                "2"
+                {
+                    "path"      "//NAS3/SteamLib/"
+                    "label"     "NAS Forward Slash"
+                    "mounted"   "0"
+                }
+                "3"
+                {
+                    // Duplicate of NAS Primary with different casing
+                    "path"      "\\\\nas\\steamlibrary\\"
+                }
+                "4"
+                {
+                    // Invalid UNC paths lacking a share must be ignored
+                    "path"      "\\\\InvalidHostOnly\\"
+                }
+                "5"
+                {
+                    "path"      "\\\\"
+                }
+            }
+            """;
+
+        IReadOnlyList<ParsedSteamLibraryFolder> modern = SteamLibraryDiscoveryService.ParseLibraryFoldersVdf(modernUncVdf);
+        Assert.Equal(3, modern.Count);
+        Assert.Equal(@"\\NAS\SteamLibrary", modern[0].LibraryRootPath, ignoreCase: true);
+        Assert.True(modern[0].IsMounted);
+        Assert.Equal(@"\\NAS2\Games\Steam", modern[1].LibraryRootPath, ignoreCase: true);
+        Assert.Equal(@"\\NAS3\SteamLib", modern[2].LibraryRootPath, ignoreCase: true);
+        Assert.False(modern[2].IsMounted);
+
+        const string legacyUncVdf = """
+            "LibraryFolders"
+            {
+                "1" "\\\\NAS-Legacy\\SteamApps"
+                "2" "//NAS-Legacy2/SteamLib/"
+                "3" "\\\\HostWithoutShare"
+            }
+            """;
+
+        IReadOnlyList<ParsedSteamLibraryFolder> legacy = SteamLibraryDiscoveryService.ParseLibraryFoldersVdf(legacyUncVdf);
+        Assert.Equal(2, legacy.Count);
+        Assert.Contains(legacy, f => string.Equals(f.LibraryRootPath, @"\\NAS-Legacy\SteamApps", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(legacy, f => string.Equals(f.LibraryRootPath, @"\\NAS-Legacy2\SteamLib", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public void ParseAppManifest_ExtractsMetadataStateFlagsSizeAndLanguage_AndValidatesInstallBitmask()
     {
         const string acf = """

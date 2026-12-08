@@ -1087,10 +1087,25 @@
         </Setter>
     </Style>
 
+    <Style x:Key="ThemeMenuSeparatorStyle" TargetType="Separator">
+        <Setter Property="Height" Value="1" />
+        <Setter Property="Margin" Value="6,4" />
+        <Setter Property="Background" Value="{DynamicResource DividerBrush}" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Separator">
+                    <Border Height="{TemplateBinding Height}"
+                            Background="{TemplateBinding Background}"
+                            SnapsToDevicePixels="True" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style x:Key="ThemeContextMenuStyle" TargetType="ContextMenu">
         <Setter Property="HasDropShadow" Value="False" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
-        <Setter Property="ItemContainerStyle" Value="{StaticResource ThemeMenuItemStyle}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ContextMenu">
@@ -1109,6 +1124,13 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+        <Style.Resources>
+            <Style TargetType="MenuItem" BasedOn="{StaticResource ThemeMenuItemStyle}" />
+            <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}"
+                   TargetType="Separator"
+                   BasedOn="{StaticResource ThemeMenuSeparatorStyle}" />
+            <Style TargetType="Separator" BasedOn="{StaticResource ThemeMenuSeparatorStyle}" />
+        </Style.Resources>
     </Style>
 
     <!-- 15. Slim 2px Top-Bar / Inline Indeterminate Progress Bar -->

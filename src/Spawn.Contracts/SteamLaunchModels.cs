@@ -97,6 +97,54 @@ public sealed record GameSteamLaunchSettings
     public GameLaunchMode LaunchMode { get; init; } = GameLaunchMode.Direct;
     public bool UseSteamAppIdAsShortcutName { get; init; }
     public int? RegisteredShortcutAppId { get; init; }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when a game is an official local Steam library title with a positive Steam AppID,
+    /// which launches directly via <c>steam://rungameid/&lt;AppId&gt;</c> without touching <c>shortcuts.vdf</c>.
+    /// </summary>
+    public static bool IsOfficialSteamLaunchTarget(PlatformSource platformSource, int? steamAppId) =>
+        platformSource == PlatformSource.SteamLocal && steamAppId is > 0;
+
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="game"/> is an official local Steam library title with a positive Steam AppID.
+    /// </summary>
+    public static bool IsOfficialSteamLaunchTarget(GameRecord? game) =>
+        game is not null && IsOfficialSteamLaunchTarget(game.PlatformSource, game.SteamAppId);
+
+    /// <summary>
+    /// Resolves the default launch mode when no explicit per-game override is saved:
+    /// official Steam library games default to <see cref="GameLaunchMode.Steam"/>; all other games default to <see cref="GameLaunchMode.Direct"/>.
+    /// </summary>
+    public static GameLaunchMode GetDefaultLaunchMode(PlatformSource platformSource, int? steamAppId) =>
+        IsOfficialSteamLaunchTarget(platformSource, steamAppId)
+            ? GameLaunchMode.Steam
+            : GameLaunchMode.Direct;
+
+    /// <summary>
+    /// Resolves the default launch mode for <paramref name="game"/> when no explicit per-game override is saved.
+    /// </summary>
+    public static GameLaunchMode GetDefaultLaunchMode(GameRecord? game) =>
+        game is null
+            ? GameLaunchMode.Direct
+            : GetDefaultLaunchMode(game.PlatformSource, game.SteamAppId);
+
+    /// <summary>
+    /// Creates the default <see cref="GameSteamLaunchSettings"/> instance for the given platform source and Steam AppID.
+    /// </summary>
+    public static GameSteamLaunchSettings CreateDefaultFor(PlatformSource platformSource, int? steamAppId) =>
+        new()
+        {
+            LaunchMode = GetDefaultLaunchMode(platformSource, steamAppId),
+        };
+
+    /// <summary>
+    /// Creates the default <see cref="GameSteamLaunchSettings"/> instance for <paramref name="game"/>.
+    /// </summary>
+    public static GameSteamLaunchSettings CreateDefaultFor(GameRecord? game) =>
+        new()
+        {
+            LaunchMode = GetDefaultLaunchMode(game),
+        };
 }
 
 /// <summary>

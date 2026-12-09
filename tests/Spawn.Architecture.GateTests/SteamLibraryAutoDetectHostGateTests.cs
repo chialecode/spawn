@@ -96,6 +96,8 @@ public sealed class SteamLibraryAutoDetectHostGateTests
             Assert.Single(mainVm.AllGames);
             GameListItemViewModel celesteItem = Assert.Single(mainVm.AllGames, g => g.Record.SteamAppId == 504230);
             Assert.Equal(PlatformSource.SteamLocal, celesteItem.PlatformSource);
+            Assert.True(celesteItem.IsSteamLaunchConfigured);
+            Assert.Equal("通过 Steam 启动", celesteItem.LaunchModeBadgeText);
 
             // Dedicated Steam sidebar group and SteamLocal filter chip surface the imported game cleanly.
             Assert.Contains(mainVm.VisibleLibraryGroups, g => g.GroupKey == "steam" && g.Items.Any(i => i.GameId == celesteItem.GameId));
@@ -171,6 +173,7 @@ public sealed class SteamLibraryAutoDetectHostGateTests
             GameListItemViewModel onlyImported = Assert.Single(mainVm.AllGames);
             Assert.Equal(504230, onlyImported.Record.SteamAppId);
             Assert.Equal(PlatformSource.SteamLocal, onlyImported.PlatformSource);
+            Assert.True(onlyImported.IsSteamLaunchConfigured);
             Assert.Equal(0, mainVm.UnimportedSteamGamesCount);
         }
         finally

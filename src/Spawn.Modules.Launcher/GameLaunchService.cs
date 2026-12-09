@@ -212,17 +212,18 @@ public sealed class GameLaunchService : IGameLaunchService, IDisposable, IAsyncD
             return GameLaunchResult.Failure("INSTALL_DIR_MISSING", $"找不到游戏文件夹（可能被挪走或删掉了）：{game.InstallDir}");
         }
 
-        string exeFullPath = game.ExecutableFullPath;
-        if (!File.Exists(exeFullPath))
-        {
-            return GameLaunchResult.Failure("EXECUTABLE_NOT_FOUND", $"找不到游戏可执行文件：{exeFullPath}");
-        }
-
         GameSteamLaunchSettings savedSteamSettings = await _database
-            .GetGameSteamLaunchSettingsAsync(game.GameId, cancellationToken)
+            .GetGameSteamLaunchSettingsAsync(game, cancellationToken)
             .ConfigureAwait(false);
         GameLaunchMode effectiveLaunchMode = options.LaunchModeOverride ?? savedSteamSettings.LaunchMode;
         bool launchedViaSteam = effectiveLaunchMode == GameLaunchMode.Steam;
+        bool isOfficialSteamLaunch = launchedViaSteam && GameSteamLaunchSettings.IsOfficialSteamLaunchTarget(game);
+
+        string exeFullPath = game.ExecutableFullPath;
+        if (!isOfficialSteamLaunch && !File.Exists(exeFullPath))
+        {
+            return GameLaunchResult.Failure("EXECUTABLE_NOT_FOUND", $"找不到游戏可执行文件：{exeFullPath}");
+        }
 
         // 1. Four-layer static anti-cheat determination (fixes Layer-1-only Math.Max stacking)
         //    plus independent VerifiedOfflineBypass evaluation without altering static anti_cheat_tier.

@@ -174,6 +174,205 @@ public sealed class SteamLaunchIntegrationTests
     }
 
     [Fact]
+    public async Task GameLaunchService_OfficialSteamLocal_DefaultsToSteamWithoutSavedOverride_SupportsDirectOverridesAndPatchedExe()
+    {
+        await using var sandbox = new TestSandbox();
+        await sandbox.Database.InitializeAsync();
+
+        FakeSteamInstall steam = CreateFakeSteamInstall(sandbox, accountId: 1099, isSteamRunning: true);
+        await sandbox.Database.SetSteamInstallDirectoryOverrideAsync(steam.RootDir);
+
+        // Seed an existing official SteamLocal game with ZERO app_settings rows (just like imported Steam games).
+        GameRecord game = await SeedFakeGameAsync(
+            sandbox,
+            folderName: "DefaultSteamTitle",
+            exeName: "game_main.exe",
+            title: "Default Steam Title",
+            platformSource: PlatformSource.SteamLocal,
+            antiCheatTier: AntiCheatTier.Tier0,
+            steamAppId: 4115450);
+
+        Assert.Null(await sandbox.Database.GetSettingAsync(AppSettingKeys.GetGameLaunchModeKey(game.GameId)));
+
+        using var guard = new AntiCheatGuardService(
+            residualProcessProbe: static () => [],
+            highRiskEnvironmentProbe: static () => HighRiskEnvironmentReport.Clean);
+        var starter = new RecordingGameProcessStarter { AllowSilentDirectProcess = true };
+
+        await using var launchService = new GameLaunchService(
+            sandbox.Database,
+            guard,
+            new InMemorySpawnEventBus(),
+            activityProbe: new StaticUserActivityProbe(),
+            processStarter: starter,
+            options: new GameLaunchOptions
+            {
+                SteamRunningLaunchObservationWindow = TimeSpan.FromSeconds(10),
+                ShellBreakObservationWindow = TimeSpan.Zero,
+                ShellBreakPollInterval = TimeSpan.FromMilliseconds(30),
+                ForceKillWaitTimeout = TimeSpan.FromSeconds(2),
+            },
+            steamShortcutService: steam.ShortcutService,
+            steamClientLocator: steam.Locator,
+            directoryProcessProbe: static _ => [],
+            processAliveProbe: static _ => false);
+
+        // 1. Plain LaunchGameAsync (no override, no DB row) launches via official steam://rungameid/4115450 with zero shortcuts writes.
+        GameLaunchResult defaultRes = await launchService.LaunchGameAsync(game.GameId);
+        Assert.True(defaultRes.Succeeded, defaultRes.ErrorMessage);
+        Assert.NotNull(defaultRes.Session);
+        Assert.True(defaultRes.Session!.LaunchedViaSteam);
+        Assert.True(defaultRes.Session.SuppressAchievementToast);
+        Assert.Equal(0, starter.DirectStartCount);
+        Assert.Single(starter.DecoupledRequests);
+        Assert.Equal("steam://rungameid/4115450", starter.DecoupledRequests[0].ExecutableFullPath);
+        Assert.False(File.Exists(steam.ShortcutsVdfPath));
+        Assert.Equal(0, steam.ProcessController.ShutdownCalls);
+
+        Assert.True((await launchService.StopGameAsync(game.GameId, forceKill: false)).Succeeded);
+
+        // 2. Official Steam launch stays resilient even if Steam patched/renamed the .exe while InstallDir still exists.
+        File.Delete(game.ExecutableFullPath);
+        GameLaunchResult patchedExeRes = await launchService.LaunchGameAsync(game.GameId);
+        Assert.True(patchedExeRes.Succeeded, patchedExeRes.ErrorMessage);
+        Assert.Equal(2, starter.DecoupledRequests.Count);
+        Assert.Equal("steam://rungameid/4115450", starter.DecoupledRequests[1].ExecutableFullPath);
+        Assert.True((await launchService.StopGameAsync(game.GameId, forceKill: false)).Succeeded);
+
+        // Restore dummy executable for direct launch tests.
+        await File.WriteAllBytesAsync(game.ExecutableFullPath, [0x4D, 0x5A]);
+
+        // 3. One-off LaunchModeOverride = Direct launches directly without mutating the saved Steam default.
+        GameLaunchResult oneOffDirect = await launchService.LaunchGameAsync(
+            game.GameId,
+            new GameLaunchExecutionOptions { LaunchModeOverride = GameLaunchMode.Direct });
+        Assert.True(oneOffDirect.Succeeded, oneOffDirect.ErrorMessage);
+        Assert.False(oneOffDirect.Session!.LaunchedViaSteam);
+        Assert.False(oneOffDirect.Session.SuppressAchievementToast);
+        Assert.Equal(1, starter.DirectStartCount);
+        await launchService.WaitForGameExitAsync(game.GameId);
+        Assert.Equal(GameLaunchMode.Steam, (await sandbox.Database.GetGameSteamLaunchSettingsAsync(game)).LaunchMode);
+
+        // 4. Persisted per-game Direct override causes plain LaunchGameAsync to launch directly.
+        await sandbox.Database.SaveGameSteamLaunchSettingsAsync(
+            game,
+            new GameSteamLaunchSettings { LaunchMode = GameLaunchMode.Direct });
+        GameLaunchResult persistedDirect = await launchService.LaunchGameAsync(game.GameId);
+        Assert.True(persistedDirect.Succeeded, persistedDirect.ErrorMessage);
+        Assert.False(persistedDirect.Session!.LaunchedViaSteam);
+        Assert.Equal(2, starter.DirectStartCount);
+        await launchService.WaitForGameExitAsync(game.GameId);
+
+        // 5. Reverting back to default Steam when Steam client is missing fails cleanly with STEAM_NOT_FOUND (no silent fallback).
+        await sandbox.Database.SaveGameSteamLaunchSettingsAsync(
+            game,
+            new GameSteamLaunchSettings { LaunchMode = GameLaunchMode.Steam });
+        string missingSteamDir = Path.Combine(sandbox.RootDirectory, "missing-steam-client");
+        await sandbox.Database.SetSteamInstallDirectoryOverrideAsync(missingSteamDir);
+
+        GameLaunchResult missingSteamRes = await launchService.LaunchGameAsync(game.GameId);
+        Assert.False(missingSteamRes.Succeeded);
+        Assert.Equal("STEAM_NOT_FOUND", missingSteamRes.ErrorCode);
+        Assert.Equal(2, starter.DirectStartCount);
+        Assert.Equal(2, starter.DecoupledRequests.Count);
+    }
+
+    [Fact]
+    public async Task GameLaunchService_OfficialSteamLocalTier2WithVerifiedOfflineBypass_DefaultsToProtectedSteam_WhileExplicitDirectHonorsBypass()
+    {
+        await using var sandbox = new TestSandbox();
+        await sandbox.Database.InitializeAsync();
+
+        FakeSteamInstall steam = CreateFakeSteamInstall(sandbox, accountId: 2099, isSteamRunning: true);
+        await sandbox.Database.SetSteamInstallDirectoryOverrideAsync(steam.RootDir);
+
+        GameRecord game = await SeedFakeGameAsync(
+            sandbox,
+            folderName: "Tier2DefaultSteam",
+            exeName: "eldenring.exe",
+            title: "Elden Ring",
+            platformSource: PlatformSource.SteamLocal,
+            antiCheatTier: AntiCheatTier.Tier2,
+            steamAppId: 1245620,
+            verifiedOfflineBypass: true);
+
+        var clock = new ManualTimeProvider();
+        using var guard = new AntiCheatGuardService(
+            timeProvider: clock,
+            cooldownDuration: TimeSpan.FromSeconds(15),
+            residualProcessProbe: static () => [],
+            highRiskEnvironmentProbe: static () => HighRiskEnvironmentReport.Clean,
+            pollInterval: TimeSpan.FromMilliseconds(250));
+        var shutdownHook = new RecordingSensitiveWorkerShutdownHook();
+        var safetyGate = new StubTrainerSafetyGate(AntiCheatTier.Tier2, hasSinglePlayer: true, isClearForTrainer: true);
+        var starter = new RecordingGameProcessStarter { AllowSilentDirectProcess = true };
+
+        await using var launchService = new GameLaunchService(
+            sandbox.Database,
+            guard,
+            new InMemorySpawnEventBus(),
+            activityProbe: new StaticUserActivityProbe(),
+            processStarter: starter,
+            timeProvider: TimeProvider.System,
+            options: new GameLaunchOptions
+            {
+                SteamRunningLaunchObservationWindow = TimeSpan.FromSeconds(10),
+                ShellBreakObservationWindow = TimeSpan.Zero,
+                ShellBreakPollInterval = TimeSpan.FromMilliseconds(30),
+                ForceKillWaitTimeout = TimeSpan.FromSeconds(2),
+            },
+            sensitiveWorkerShutdownHooks: [shutdownHook],
+            trainerSafetyGate: safetyGate,
+            steamShortcutService: steam.ShortcutService,
+            steamClientLocator: steam.Locator,
+            directoryProcessProbe: static _ => [],
+            processAliveProbe: static _ => false);
+
+        // 1. Default LaunchGameAsync (no override, no DB row) routes through official Steam and forces protected Tier 2 launch.
+        GameLaunchResult defaultLaunch = await launchService.LaunchGameAsync(game.GameId);
+        Assert.True(defaultLaunch.Succeeded, defaultLaunch.ErrorMessage);
+        Assert.True(defaultLaunch.Session!.LaunchedViaSteam);
+        Assert.Equal(1, shutdownHook.CallCount);
+        Assert.Equal(0, starter.DirectStartCount);
+        Assert.Single(starter.DecoupledRequests);
+        Assert.Equal("steam://rungameid/1245620", starter.DecoupledRequests[0].ExecutableFullPath);
+        Assert.Equal(AntiCheatGuardPhase.ProtectedRunning, guard.CurrentSnapshot.Phase);
+
+        Assert.True((await launchService.StopGameAsync(game.GameId, forceKill: false)).Succeeded);
+
+        // Wait for 15s cooldown to enter CooldownLocked, then advance clock past cooldown back to IdleSafe.
+        DateTime lockDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (guard.CurrentSnapshot.Phase != AntiCheatGuardPhase.CooldownLocked && DateTime.UtcNow < lockDeadline)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(250));
+            await Task.Delay(15);
+        }
+
+        Assert.Equal(AntiCheatGuardPhase.CooldownLocked, guard.CurrentSnapshot.Phase);
+
+        DateTime unlockDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (guard.CurrentSnapshot.Phase != AntiCheatGuardPhase.IdleSafe && DateTime.UtcNow < unlockDeadline)
+        {
+            clock.Advance(TimeSpan.FromSeconds(2));
+            await Task.Delay(15);
+        }
+
+        Assert.Equal(AntiCheatGuardPhase.IdleSafe, guard.CurrentSnapshot.Phase);
+
+        // 2. Explicit per-game Direct override honors VerifiedOfflineBypass for non-AC executable without triggering LOOP-06 purge.
+        await sandbox.Database.SaveGameSteamLaunchSettingsAsync(
+            game,
+            new GameSteamLaunchSettings { LaunchMode = GameLaunchMode.Direct });
+        GameLaunchResult directBypass = await launchService.LaunchGameAsync(game.GameId);
+        Assert.True(directBypass.Succeeded, directBypass.ErrorMessage);
+        Assert.False(directBypass.Session!.LaunchedViaSteam);
+        Assert.Equal(1, shutdownHook.CallCount); // unchanged
+        Assert.Equal(1, starter.DirectStartCount);
+        Assert.Equal(AntiCheatGuardPhase.IdleSafe, guard.CurrentSnapshot.Phase);
+        await launchService.WaitForGameExitAsync(game.GameId);
+    }
+
+    [Fact]
     public async Task GameLaunchService_OfficialSteamLocalTier2WithVerifiedOfflineBypass_StillForcesProtectedLaunchAndCooldown()
     {
         await using var sandbox = new TestSandbox();
@@ -893,13 +1092,32 @@ public sealed class SteamLaunchIntegrationTests
 
     private sealed class RecordingGameProcessStarter : IGameProcessStarter
     {
+        public bool AllowSilentDirectProcess { get; set; }
         public int DirectStartCount { get; private set; }
+        public List<GameProcessStartRequest> DirectRequests { get; } = [];
         public List<GameProcessStartRequest> DecoupledRequests { get; } = [];
 
         public System.Diagnostics.Process StartDirectProcess(GameProcessStartRequest request)
         {
             DirectStartCount++;
-            throw new InvalidOperationException("Direct launch was not expected in Steam-delegated launch test.");
+            DirectRequests.Add(request);
+            if (!AllowSilentDirectProcess)
+            {
+                throw new InvalidOperationException("Direct launch was not expected in Steam-delegated launch test.");
+            }
+
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+                Arguments = "/c exit 0",
+                WorkingDirectory = Directory.Exists(request.WorkingDirectory)
+                    ? request.WorkingDirectory
+                    : Environment.CurrentDirectory,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            return System.Diagnostics.Process.Start(psi)
+                ?? throw new InvalidOperationException("Failed to start silent test stub process.");
         }
 
         public Task StartExplorerDecoupledAsync(GameProcessStartRequest request, CancellationToken cancellationToken = default)

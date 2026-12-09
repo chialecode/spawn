@@ -109,4 +109,83 @@ public sealed class SpawnDatabaseSteamSettingsTests
         Assert.Null(await sandbox.Database.GetSettingAsync(AppSettingKeys.GetGameSteamUseAppIdNameKey(gameA)));
         Assert.Null(await sandbox.Database.GetSettingAsync(AppSettingKeys.GetGameSteamShortcutAppIdKey(gameA)));
     }
+
+    [Fact]
+    public async Task OfficialSteamLocalGames_DefaultToSteamLaunch_SupportPersistedDirectOverride_AndFallbackWhenAppIdMissing()
+    {
+        await using var sandbox = new TestSandbox();
+        await sandbox.Database.InitializeAsync();
+
+        var officialSteamGame = new GameRecord
+        {
+            GameId = SpawnId.NewUlid(),
+            Title = "Official Steam Title",
+            InstallDir = sandbox.CreateSubDirectory("games", "OfficialSteamTitle"),
+            ExecutableRelPath = "game.exe",
+            PlatformSource = PlatformSource.SteamLocal,
+            SteamAppId = 4115450,
+            AntiCheatTier = AntiCheatTier.Tier0,
+        };
+        var steamLocalMissingAppId = new GameRecord
+        {
+            GameId = SpawnId.NewUlid(),
+            Title = "Steam Local Without AppId",
+            InstallDir = sandbox.CreateSubDirectory("games", "SteamLocalNoAppId"),
+            ExecutableRelPath = "game.exe",
+            PlatformSource = PlatformSource.SteamLocal,
+            SteamAppId = null,
+            AntiCheatTier = AntiCheatTier.Tier0,
+        };
+        var steamripWithAppId = new GameRecord
+        {
+            GameId = SpawnId.NewUlid(),
+            Title = "Steamrip Offline Game",
+            InstallDir = sandbox.CreateSubDirectory("games", "SteamripOffline"),
+            ExecutableRelPath = "game.exe",
+            PlatformSource = PlatformSource.Steamrip,
+            SteamAppId = 1546970,
+            AntiCheatTier = AntiCheatTier.Tier0,
+        };
+
+        await sandbox.Database.UpsertGameAsync(officialSteamGame);
+        await sandbox.Database.UpsertGameAsync(steamLocalMissingAppId);
+        await sandbox.Database.UpsertGameAsync(steamripWithAppId);
+
+        // 1. Existing official SteamLocal row with zero app_settings entries defaults to GameLaunchMode.Steam.
+        Assert.Null(await sandbox.Database.GetSettingAsync(AppSettingKeys.GetGameLaunchModeKey(officialSteamGame.GameId)));
+        Assert.Equal(GameLaunchMode.Steam, (await sandbox.Database.GetGameSteamLaunchSettingsAsync(officialSteamGame.GameId)).LaunchMode);
+        Assert.Equal(GameLaunchMode.Steam, (await sandbox.Database.GetGameSteamLaunchSettingsAsync(officialSteamGame)).LaunchMode);
+
+        // 2. SteamLocal without valid SteamAppId and non-Steam games still default to Direct.
+        Assert.Equal(GameLaunchMode.Direct, (await sandbox.Database.GetGameSteamLaunchSettingsAsync(steamLocalMissingAppId.GameId)).LaunchMode);
+        Assert.Equal(GameLaunchMode.Direct, (await sandbox.Database.GetGameSteamLaunchSettingsAsync(steamLocalMissingAppId)).LaunchMode);
+        Assert.Equal(GameLaunchMode.Direct, (await sandbox.Database.GetGameSteamLaunchSettingsAsync(steamripWithAppId.GameId)).LaunchMode);
+        Assert.Equal(GameLaunchMode.Direct, (await sandbox.Database.GetGameSteamLaunchSettingsAsync(steamripWithAppId)).LaunchMode);
+
+        // 3. Explicit per-game Direct override on official SteamLocal persists "Direct" across DB reopen.
+        await sandbox.Database.SaveGameSteamLaunchSettingsAsync(
+            officialSteamGame.GameId,
+            new GameSteamLaunchSettings { LaunchMode = GameLaunchMode.Direct });
+        Assert.Equal("Direct", await sandbox.Database.GetSettingAsync(AppSettingKeys.GetGameLaunchModeKey(officialSteamGame.GameId)));
+
+        using (var reopened = new SpawnDatabase(sandbox.Paths))
+        {
+            await reopened.InitializeAsync();
+            Assert.Equal(GameLaunchMode.Direct, (await reopened.GetGameSteamLaunchSettingsAsync(officialSteamGame.GameId)).LaunchMode);
+            Assert.Equal(GameLaunchMode.Direct, (await reopened.GetGameSteamLaunchSettingsAsync(officialSteamGame)).LaunchMode);
+
+            // 4. Switching back to Steam clears the redundant override key and still resolves to Steam.
+            await reopened.SaveGameSteamLaunchSettingsAsync(
+                officialSteamGame,
+                new GameSteamLaunchSettings { LaunchMode = GameLaunchMode.Steam });
+            Assert.Null(await reopened.GetSettingAsync(AppSettingKeys.GetGameLaunchModeKey(officialSteamGame.GameId)));
+            Assert.Equal(GameLaunchMode.Steam, (await reopened.GetGameSteamLaunchSettingsAsync(officialSteamGame.GameId)).LaunchMode);
+        }
+
+        // 5. Malformed or out-of-range raw launch_mode values fall back safely to the game's default mode.
+        await sandbox.Database.SetSettingAsync(AppSettingKeys.GetGameLaunchModeKey(officialSteamGame.GameId), "99");
+        await sandbox.Database.SetSettingAsync(AppSettingKeys.GetGameLaunchModeKey(steamripWithAppId.GameId), "99");
+        Assert.Equal(GameLaunchMode.Steam, (await sandbox.Database.GetGameSteamLaunchSettingsAsync(officialSteamGame.GameId)).LaunchMode);
+        Assert.Equal(GameLaunchMode.Direct, (await sandbox.Database.GetGameSteamLaunchSettingsAsync(steamripWithAppId.GameId)).LaunchMode);
+    }
 }

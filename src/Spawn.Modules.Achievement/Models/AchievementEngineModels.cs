@@ -110,6 +110,7 @@ public sealed class AchievementSourceContext
     public IReadOnlyDictionary<uint, string> Crc32ToApiName { get; init; } = new Dictionary<uint, string>();
     public AchievementEnvironmentOverrides? EnvironmentOverrides { get; init; }
     public string? SteamInstallDirectoryOverride { get; init; }
+    public bool AllowHostSteamProbe { get; init; } = true;
 
     public string GetAppDataRoaming() =>
         !string.IsNullOrWhiteSpace(EnvironmentOverrides?.AppDataRoaming)

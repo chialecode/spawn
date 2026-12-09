@@ -420,14 +420,6 @@ public static class SteamBinaryVdfParser
         return null;
     }
 
-    private static string BuildSteamCdnIconUrl(int appId, string iconHashOrUrl)
-    {
-        if (iconHashOrUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-            || iconHashOrUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-        {
-            return iconHashOrUrl;
-        }
-
-        return $"https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/{appId}/{iconHashOrUrl.TrimStart('/')}";
-    }
+    private static string? BuildSteamCdnIconUrl(int appId, string iconHashOrUrl) =>
+        AchievementIconProcessor.BuildCanonicalSteamAchievementIconUrl(appId, iconHashOrUrl);
 }

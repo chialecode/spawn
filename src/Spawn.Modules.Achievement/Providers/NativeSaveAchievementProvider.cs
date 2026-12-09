@@ -155,6 +155,11 @@ public sealed class NativeSaveAchievementProvider : IAchievementSourceProvider
     {
         ArgumentNullException.ThrowIfNull(context);
 
+        if (GbeForkActivatorService.IsOfficialSteamAppsPath(context.Game.InstallDir))
+        {
+            return [];
+        }
+
         var rules = FindMatchingRules(context.Game, context.EffectiveSteamAppId, context.EffectiveGogGameId);
         if (rules.Count == 0)
         {

@@ -77,6 +77,8 @@ public sealed partial class MainWindowViewModel
                         cancellationToken)
                     .ConfigureAwait(true);
             }
+
+            await RepairIncompleteLibraryArtworkCoreAsync(cancellationToken).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {
@@ -85,6 +87,49 @@ public sealed partial class MainWindowViewModel
         catch
         {
             // Best-effort background Steam library detection must never disrupt startup.
+        }
+    }
+
+    private async Task RepairIncompleteLibraryArtworkCoreAsync(CancellationToken cancellationToken)
+    {
+        if (Volatile.Read(ref _isDisposed) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            IReadOnlyList<GameRecord> repaired = await Task.Run(
+                    () => _libraryService.RepairIncompleteArtworkAsync(cancellationToken),
+                    cancellationToken)
+                .ConfigureAwait(true);
+
+            if (repaired.Count == 0 || Volatile.Read(ref _isDisposed) != 0)
+            {
+                return;
+            }
+
+            var byId = new Dictionary<string, GameRecord>(repaired.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (GameRecord record in repaired)
+            {
+                byId[record.GameId] = record;
+            }
+
+            foreach (GameListItemViewModel item in AllGames)
+            {
+                if (byId.TryGetValue(item.GameId, out GameRecord? updated))
+                {
+                    item.UpdateRecord(updated);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled during shutdown.
+        }
+        catch
+        {
+            // Best-effort background artwork repair must never disrupt startup or refresh.
         }
     }
 

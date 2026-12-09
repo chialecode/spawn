@@ -468,8 +468,13 @@ public static partial class GameTitleCleaner
                 || text.Contains("Redistributable", StringComparison.OrdinalIgnoreCase)
                 || text.Contains("Uninstaller", StringComparison.OrdinalIgnoreCase)
                 || text.Contains("CrashReportClient", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("Crashpad", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("CrashHandler", StringComparison.OrdinalIgnoreCase)
                 || text.Contains("UnrealCEFSubProcess", StringComparison.OrdinalIgnoreCase)
                 || text.Contains("UnityCrashHandler", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("7-Zip", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("8-Zip", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("Standalone Console", StringComparison.OrdinalIgnoreCase)
                 || text.Contains("Installer", StringComparison.OrdinalIgnoreCase))
             {
                 return PeExecutableRole.RedirectorOrPrerequisiteStub;
@@ -599,7 +604,10 @@ public static partial class GameTitleCleaner
             || trimmed.Contains("Installer", StringComparison.OrdinalIgnoreCase)
             || trimmed.Contains("Uninstall", StringComparison.OrdinalIgnoreCase)
             || trimmed.Contains("Redistributable", StringComparison.OrdinalIgnoreCase)
-            || trimmed.Contains("Crash", StringComparison.OrdinalIgnoreCase))
+            || trimmed.Contains("Crash", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Contains("7-Zip", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Contains("8-Zip", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Contains("Standalone Console", StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }

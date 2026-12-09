@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -205,7 +206,7 @@ public sealed partial class GameDirectoryScanner
     private static partial Regex GogInfoFileNameRegex();
 
     [GeneratedRegex(
-        @"^(?:UnityCrashHandler(?:32|64)?|UnrealCEFSubProcess|CrashReportClient(?:Editor)?|CrashSender\d*|crs-handler|ZFGameBrowser|cef_?process|steamerrorreporter(?:64)?|unins\d+|uninstall.*|vc_?redist.*|dxsetup|dxwebsetup|UE4?PrereqSetup.*|UnrealPrereq.*|BootstrapPackagedGame.*|Rockstar-Games-Launcher.*|Rockstar-Games-Epic.*|RockstarRedirector.*|Social-Club-Setup.*|SocialClubSetup.*|Redist(?:Setup|ributable)?.*|ndp4.*|dotnet.*|oalinst|PhysX.*|language_setup|gogdosbox|EasyAntiCheat(?:_EOS|_Setup)?|BEService(?:_x64)?|BEClient.*|SGuard(?:Svc)?64|createdump)\.exe$",
+        @"^(?:UnityCrashHandler(?:32|64)?|UnrealCEFSubProcess|CrashReportClient(?:Editor)?|CrashSender\d*|crashpad_handler|crs-handler|ZFGameBrowser|cef_?process|steamerrorreporter(?:64)?|unins\d+|uninstall.*|vc_?redist.*|dxsetup|dxwebsetup|UE4?PrereqSetup.*|UnrealPrereq.*|BootstrapPackagedGame.*|Rockstar-Games-Launcher.*|Rockstar-Games-Epic.*|RockstarRedirector.*|Social-Club-Setup.*|SocialClubSetup.*|Redist(?:Setup|ributable)?.*|ndp4.*|dotnet.*|oalinst|PhysX.*|language_setup|gogdosbox|EasyAntiCheat(?:_EOS|_Setup)?|BEService(?:_x64)?|BEClient.*|SGuard(?:Svc)?64|createdump)\.exe$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ExcludedExecutableRegex();
 
@@ -219,6 +220,10 @@ public sealed partial class GameDirectoryScanner
     private readonly HttpClient _httpClient;
     private readonly GameScanOptions _options;
     private readonly ILogger<GameDirectoryScanner> _logger;
+
+    internal GameArtworkExtractor ArtworkExtractor => _artworkExtractor;
+    internal bool AllowOnlineMetadataLookup => _options.AllowOnlineMetadataLookup;
+    internal TimeSpan OnlineLookupTimeout => _options.OnlineLookupTimeout;
 
     public GameDirectoryScanner(
         IAntiCheatGuardService antiCheatGuard,
@@ -1770,8 +1775,9 @@ public sealed partial class GameDirectoryScanner
                 score -= 55.0;
             }
 
-            // 4. PE role & Unreal root redirector/prerequisite stub trap detection.
+            // 4. PE role, subsystem (GUI vs CUI console), embedded icon & Unreal root redirector/prerequisite stub trap detection.
             var peRole = GameTitleCleaner.InspectPeExecutableRole(exeFullPath);
+            PeBinaryInfo peInfo = PeBinaryInspector.Inspect(exeFullPath);
             if (peRole == PeExecutableRole.RedirectorOrPrerequisiteStub)
             {
                 score -= 130.0;
@@ -1783,6 +1789,20 @@ public sealed partial class GameDirectoryScanner
             else if (peRole == PeExecutableRole.LauncherOrMenuWrapper)
             {
                 score -= 20.0;
+            }
+
+            // Console-subsystem (WINDOWS_CUI) utilities bundled inside game Binaries\ (e.g. 7za/8za_v2/CheckEnv)
+            // should lose decisively to real GUI game binaries while remaining selectable if no GUI binary exists.
+            if (peInfo.IsValidPe && peInfo.Subsystem == Subsystem.WindowsCui)
+            {
+                score -= 75.0;
+            }
+            else if (peInfo.IsValidPe
+                     && peInfo.HasEmbeddedIconGroup
+                     && !hasPenalizedStem
+                     && peRole is not (PeExecutableRole.RedirectorOrPrerequisiteStub or PeExecutableRole.LauncherOrMenuWrapper))
+            {
+                score += 6.0;
             }
 
             if (!isUeProjectBinary && ueRootsWithProjectBinaries.Contains(exeDir))
@@ -1842,6 +1862,38 @@ public sealed partial class GameDirectoryScanner
         }
 
         return bestRelPath;
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="exeFullPath"/> is an excluded helper, redirector/archive stub,
+    /// or console-subsystem (<c>WINDOWS_CUI</c>) tool rather than a primary GUI game executable.
+    /// </summary>
+    internal static bool IsLikelyAuxiliaryOrConsoleExecutable(string? exeFullPath)
+    {
+        if (string.IsNullOrWhiteSpace(exeFullPath))
+        {
+            return false;
+        }
+
+        string fileName = Path.GetFileName(exeFullPath);
+        if (ExcludedExecutableRegex().IsMatch(fileName))
+        {
+            return true;
+        }
+
+        if (!File.Exists(exeFullPath))
+        {
+            return false;
+        }
+
+        PeExecutableRole role = GameTitleCleaner.InspectPeExecutableRole(exeFullPath);
+        if (role == PeExecutableRole.RedirectorOrPrerequisiteStub)
+        {
+            return true;
+        }
+
+        PeBinaryInfo peInfo = PeBinaryInspector.Inspect(exeFullPath);
+        return peInfo.IsValidPe && peInfo.Subsystem == Subsystem.WindowsCui;
     }
 
     // -------------------------------------------------------------------------
@@ -2015,7 +2067,7 @@ public sealed partial class GameDirectoryScanner
     public static SteamAppManifestMetadata? TryParseAppManifestText(string? acfText) =>
         SteamLibraryDiscoveryService.ParseAppManifest(acfText);
 
-    private static string? TryResolveSteamRootFromCommonGameDir(string installDir)
+    internal static string? TryResolveSteamRootFromCommonGameDir(string installDir)
     {
         try
         {

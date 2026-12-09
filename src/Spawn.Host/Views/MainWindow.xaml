@@ -4234,10 +4234,20 @@
                                            HorizontalAlignment="Center"
                                            VerticalAlignment="Center"
                                            Visibility="{Binding CoverImage, Converter={StaticResource NullToVis}, ConverterParameter=Invert}" />
-                                <Image Source="{Binding CoverImage}"
+                                <Image x:Name="DetailHeaderPosterImage"
+                                       Source="{Binding CoverImage}"
                                        Stretch="UniformToFill"
                                        RenderOptions.BitmapScalingMode="HighQuality"
-                                       Visibility="{Binding CoverImage, Converter={StaticResource NullToVis}}" />
+                                       Visibility="{Binding HasPosterCover, Converter={StaticResource BoolToVis}}" />
+                                <Image x:Name="DetailHeaderFallbackIconImage"
+                                       Source="{Binding CoverImage}"
+                                       Width="52"
+                                       Height="52"
+                                       Stretch="Uniform"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       RenderOptions.BitmapScalingMode="HighQuality"
+                                       Visibility="{Binding HasFallbackIcon, Converter={StaticResource BoolToVis}}" />
                             </Grid>
                         </Border>
 

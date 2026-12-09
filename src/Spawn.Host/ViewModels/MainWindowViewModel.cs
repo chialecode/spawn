@@ -830,8 +830,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 CultureInfo.InvariantCulture,
                 $"网游刚退出，{Math.Max(1, Math.Ceiling(GuardCooldownRemainingSeconds)):0} 秒后可以启动"),
             _ => SelectedGame?.IsSteamLaunchConfigured == true
-                ? "默认通过 Steam 启动当前游戏（启用 Steam Input 手柄映射），并自动追踪游玩时长与成就进度"
-                : "启动当前游戏并自动追踪游玩时长与成就进度",
+                ? (SelectedGame.IsOfficialSteamLaunchTarget
+                    ? "默认通过 Steam 客户端启动当前游戏，并自动记录游玩时长与成就进度"
+                    : "默认通过 Steam 启动当前游戏（启用 Steam Input 手柄映射），并自动记录游玩时长与成就进度")
+                : "启动当前游戏并自动记录游玩时长与成就进度",
         };
 
     public bool ShowPrimaryLaunchPlayGlyph => PrimaryLaunchButtonPhase == GameLaunchButtonPhase.Idle;
@@ -2492,7 +2494,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         try
         {
             GameSteamLaunchSettings savedSettings = await _db
-                .GetGameSteamLaunchSettingsAsync(targetGameId, cancellationToken)
+                .GetGameSteamLaunchSettingsAsync(game.Record, cancellationToken)
                 .ConfigureAwait(true);
             game.UpdateSteamLaunchSettings(savedSettings);
 
@@ -2583,8 +2585,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             string baseError = prep.ErrorMessage ?? "当前游戏无法通过 Steam 启动。";
             bool isSteamMissing = prep.Status == SteamLaunchPreparationStatus.BlockedSteamNotFound;
-            string detailMessage = isSteamMissing && !baseError.Contains("设置 → 常规与游戏库", StringComparison.Ordinal)
-                ? $"{baseError}\n\n提示：请前往「设置 → 常规与游戏库 → Steam 客户端与手柄映射启动」重新检测或手动指定 Steam 安装目录 / steam.exe。"
+            string detailMessage = isSteamMissing
+                ? (baseError.Contains("设置 → 常规与游戏库", StringComparison.Ordinal)
+                    ? $"{baseError}\n\n如需跳过 Steam 直接启动，可点击右侧「⋯ → 直接启动」或在「游戏属性与启动设置」中改为直接启动。"
+                    : $"{baseError}\n\n提示：请前往「设置 → 常规与游戏库」重新检测或手动指定 Steam 目录；如需跳过 Steam 直接启动，也可使用「⋯ → 直接启动」。")
                 : baseError;
 
             ShowStatusBanner(baseError, isError: true);
@@ -2845,7 +2849,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             game.Record.ExecutableRelPath);
 
         GameSteamLaunchSettings currentSteamSettings = await _db
-            .GetGameSteamLaunchSettingsAsync(game.GameId)
+            .GetGameSteamLaunchSettingsAsync(game.Record)
             .ConfigureAwait(true);
 
         async Task<SteamLaunchPreparationResult> PreviewSteamLaunchAsync(
@@ -2922,7 +2926,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         GameLaunchMode requestedLaunchMode = edited.LaunchMode ?? currentSteamSettings.LaunchMode;
-        bool isOfficialSteamAfterEdit = game.Record.PlatformSource == PlatformSource.SteamLocal && edited.SteamAppId is > 0;
+        bool isOfficialSteamAfterEdit = GameSteamLaunchSettings.IsOfficialSteamLaunchTarget(game.Record.PlatformSource, edited.SteamAppId);
         if (requestedLaunchMode == GameLaunchMode.Steam
             && !isOfficialSteamAfterEdit
             && game.Record.AntiCheatTier >= AntiCheatTier.Tier2)
@@ -2973,7 +2977,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                     LaunchMode = requestedLaunchMode,
                     UseSteamAppIdAsShortcutName = useAppIdName,
                 };
-                await _db.SaveGameSteamLaunchSettingsAsync(game.GameId, updatedSteamSettings).ConfigureAwait(true);
+                await _db.SaveGameSteamLaunchSettingsAsync(updated, updatedSteamSettings).ConfigureAwait(true);
                 game.UpdateSteamLaunchSettings(updatedSteamSettings);
                 _shownSteamWarningGameIds.Remove(game.GameId);
             }
@@ -4320,7 +4324,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 .GetGameAchievementsAsync(record.GameId)
                 .ConfigureAwait(true);
             steamSettingsByGameId[record.GameId] = await _db
-                .GetGameSteamLaunchSettingsAsync(record.GameId)
+                .GetGameSteamLaunchSettingsAsync(record)
                 .ConfigureAwait(true);
         }
 

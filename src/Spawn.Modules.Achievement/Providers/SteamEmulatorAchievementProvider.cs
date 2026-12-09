@@ -24,6 +24,11 @@ public sealed class SteamEmulatorAchievementProvider : IAchievementSourceProvide
     {
         ArgumentNullException.ThrowIfNull(context);
 
+        if (GbeForkActivatorService.IsOfficialSteamAppsPath(context.Game.InstallDir))
+        {
+            return [];
+        }
+
         var targets = new List<AchievementWatchTarget>();
         var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 

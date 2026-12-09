@@ -83,6 +83,15 @@ public interface IGameLibraryService
         IReadOnlyCollection<int>? selectedAppIds = null,
         CancellationToken cancellationToken = default) =>
         Task.FromResult(new SteamLibraryImportResult());
+
+    /// <summary>
+    /// Non-destructively repairs missing or icon-fallback cover/hero/icon artwork (and unpinned auxiliary/console
+    /// executables) for already-imported Steam games using read-only local Steam cache and optional online fallback.
+    /// Never overwrites user-customized artwork paths, user-pinned executables/titles, or play/save history.
+    /// </summary>
+    Task<IReadOnlyList<GameRecord>> RepairIncompleteArtworkAsync(
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<GameRecord>>([]);
 }
 
 /// <summary>

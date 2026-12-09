@@ -270,6 +270,267 @@ public sealed class GameLibraryService : IGameLibraryService
         && string.IsNullOrWhiteSpace(steamOverride)
         && _steamClientLocator is SteamClientLocator { UsesDefaultHostProbe: true };
 
+    private async Task<string?> TryResolveSteamClientInstallDirAsync(CancellationToken cancellationToken)
+    {
+        string? steamOverride = await _database.GetSteamInstallDirectoryOverrideAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (ShouldSkipHostSteamDiscoveryInIsolation(steamOverride))
+        {
+            return null;
+        }
+
+        try
+        {
+            SteamClientDiscoveryResult client = _steamClientLocator.Discover(steamOverride);
+            if (!string.IsNullOrWhiteSpace(client.InstallDirectory) && Directory.Exists(client.InstallDirectory))
+            {
+                return client.InstallDirectory;
+            }
+        }
+        catch
+        {
+            // Ignore transient Steam discovery errors; callers fall back to common-dir parent when applicable.
+        }
+
+        return null;
+    }
+
+    public async Task<IReadOnlyList<GameRecord>> RepairIncompleteArtworkAsync(
+        CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<GameRecord> allGames = await _database.GetAllGamesAsync(cancellationToken).ConfigureAwait(false);
+        if (allGames.Count == 0)
+        {
+            return [];
+        }
+
+        string? steamClientDir = await TryResolveSteamClientInstallDirAsync(cancellationToken).ConfigureAwait(false);
+        var repairedGames = new List<GameRecord>();
+
+        foreach (GameRecord game in allGames)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (string.IsNullOrWhiteSpace(game.InstallDir) || !Directory.Exists(game.InstallDir))
+            {
+                continue;
+            }
+
+            if (game.SteamAppId is not (> 0 and not 480) && game.PlatformSource != PlatformSource.SteamLocal)
+            {
+                continue;
+            }
+
+            try
+            {
+                GameRecord? repaired = await TryRepairSingleGameArtworkAsync(game, steamClientDir, cancellationToken)
+                    .ConfigureAwait(false);
+                if (repaired is not null)
+                {
+                    repairedGames.Add(repaired);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                if (_logger.IsEnabled(LogLevel.Debug))
+                {
+                    _logger.LogDebug(ex, "Skipping artwork self-heal for game {GameId} ({Title}).", game.GameId, game.Title);
+                }
+            }
+        }
+
+        return repairedGames;
+    }
+
+    private async Task<GameRecord?> TryRepairSingleGameArtworkAsync(
+        GameRecord game,
+        string? steamClientDir,
+        CancellationToken cancellationToken)
+    {
+        string artworkDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_paths.GetGameArtworkDirectory(game.GameId)));
+        bool canRepairCover = IsOwnedByGameArtworkCache(game.CoverImagePath, artworkDir);
+        bool canRepairIcon = IsOwnedByGameArtworkCache(game.IconPath, artworkDir);
+        bool canRepairHero = IsOwnedByGameArtworkCache(game.HeroImagePath, artworkDir);
+
+        bool isUserPinnedExe = await IsExecutableUserPinnedAsync(game.GameId, cancellationToken).ConfigureAwait(false);
+        string effectiveExeRelPath = game.ExecutableRelPath;
+        string effectiveExeFullPath = game.ExecutableFullPath;
+        bool exeWasHealed = false;
+
+        if (!isUserPinnedExe
+            && game.PlatformSource == PlatformSource.SteamLocal
+            && (!File.Exists(effectiveExeFullPath) || GameDirectoryScanner.IsLikelyAuxiliaryOrConsoleExecutable(effectiveExeFullPath)))
+        {
+            string? betterExeRel = GameDirectoryScanner.SelectBestMainExecutable(game.InstallDir);
+            if (!string.IsNullOrWhiteSpace(betterExeRel))
+            {
+                string betterExeFull = Path.GetFullPath(Path.Combine(game.InstallDir, betterExeRel));
+                if (File.Exists(betterExeFull)
+                    && !GameDirectoryScanner.IsLikelyAuxiliaryOrConsoleExecutable(betterExeFull)
+                    && !string.Equals(betterExeRel, effectiveExeRelPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    effectiveExeRelPath = betterExeRel;
+                    effectiveExeFullPath = betterExeFull;
+                    exeWasHealed = true;
+                }
+            }
+        }
+
+        bool currentExeHasIcon = File.Exists(effectiveExeFullPath) && PeBinaryInspector.HasEmbeddedIconResource(effectiveExeFullPath);
+        bool iconFileExists = !string.IsNullOrWhiteSpace(game.IconPath) && File.Exists(game.IconPath);
+        bool existingIconIsLikelyStaleGenericExeIcon = canRepairIcon
+            && iconFileExists
+            && !currentExeHasIcon
+            && string.Equals(Path.GetFileName(game.IconPath), "icon.png", StringComparison.OrdinalIgnoreCase);
+
+        bool needsIconRepair = canRepairIcon && (!iconFileExists || exeWasHealed || existingIconIsLikelyStaleGenericExeIcon);
+        bool hasDedicatedPoster = GameArtworkExtractor.HasDedicatedPosterArtwork(game.CoverImagePath);
+        bool coverIsMissingOrIconFallback = GameArtworkExtractor.IsMissingOrIconFallbackArtwork(game.CoverImagePath, game.IconPath);
+        bool heroIsMissingOrIconFallback = GameArtworkExtractor.IsMissingOrIconFallbackArtwork(game.HeroImagePath, game.IconPath);
+
+        string? localSteamCacheRoot = !string.IsNullOrWhiteSpace(steamClientDir)
+            ? steamClientDir
+            : (game.PlatformSource == PlatformSource.SteamLocal
+                ? GameDirectoryScanner.TryResolveSteamRootFromCommonGameDir(game.InstallDir)
+                : null);
+
+        // Check local Steam cache whenever poster is not yet dedicated (cheap local stat) or cover/hero/icon is broken.
+        bool canTryLocalSteamCache = game.SteamAppId is > 0 and not 480 && !string.IsNullOrWhiteSpace(localSteamCacheRoot);
+        bool needsCoverRepair = canRepairCover && (coverIsMissingOrIconFallback || (!hasDedicatedPoster && canTryLocalSteamCache));
+        bool needsHeroRepair = canRepairHero && heroIsMissingOrIconFallback;
+
+        if (!exeWasHealed && !needsIconRepair && !needsCoverRepair && !needsHeroRepair)
+        {
+            return null;
+        }
+
+        string? reExtractedExeIcon = null;
+        bool iconRewrittenInPlace = false;
+        if (needsIconRepair && currentExeHasIcon)
+        {
+            reExtractedExeIcon = GameArtworkExtractor.TryExtractExeIconToPng(effectiveExeFullPath, artworkDir);
+            iconRewrittenInPlace = !string.IsNullOrWhiteSpace(reExtractedExeIcon)
+                && string.Equals(reExtractedExeIcon, game.IconPath, StringComparison.OrdinalIgnoreCase);
+        }
+
+        string? seedCover = !canRepairCover || !coverIsMissingOrIconFallback ? game.CoverImagePath : null;
+        string? seedHero = !canRepairHero || !heroIsMissingOrIconFallback ? game.HeroImagePath : null;
+        string? seedIcon = needsIconRepair ? reExtractedExeIcon : game.IconPath;
+
+        var artwork = new ExtractedGameArtwork(
+            CoverImagePath: seedCover,
+            IconPath: seedIcon,
+            HeroImagePath: seedHero);
+
+        if (canTryLocalSteamCache)
+        {
+            artwork = _scanner.ArtworkExtractor.EnrichFromSteamLocalLibraryCache(
+                localSteamCacheRoot,
+                game.SteamAppId!.Value,
+                game.GameId,
+                artwork);
+        }
+
+        // Only hit online CDN fallback when cover or hero is still completely missing / icon-only
+        // (avoids repeated startup network calls for games that already have a header/poster).
+        bool stillNeedsOnlineCover = canRepairCover && GameArtworkExtractor.IsMissingOrIconFallbackArtwork(artwork.CoverImagePath, artwork.IconPath);
+        bool stillNeedsOnlineHero = canRepairHero && GameArtworkExtractor.IsMissingOrIconFallbackArtwork(artwork.HeroImagePath, artwork.IconPath);
+        if (_scanner.AllowOnlineMetadataLookup
+            && game.SteamAppId is > 0 and not 480
+            && (stillNeedsOnlineCover || stillNeedsOnlineHero))
+        {
+            artwork = await _scanner.ArtworkExtractor.EnrichOnlineArtworkAsync(
+                    game.GameId,
+                    game.SteamAppId,
+                    game.GogGameId,
+                    artwork,
+                    _scanner.OnlineLookupTimeout,
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        string? finalIcon = canRepairIcon
+            ? (needsIconRepair ? artwork.IconPath : game.IconPath)
+            : game.IconPath;
+
+        string? finalCover = canRepairCover
+            ? (artwork.CoverImagePath ?? finalIcon)
+            : game.CoverImagePath;
+
+        string? finalHero = canRepairHero
+            ? artwork.HeroImagePath
+            : game.HeroImagePath;
+
+        bool metadataChanged = exeWasHealed
+            || iconRewrittenInPlace
+            || !string.Equals(finalCover, game.CoverImagePath, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(finalIcon, game.IconPath, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(finalHero, game.HeroImagePath, StringComparison.OrdinalIgnoreCase);
+
+        if (!metadataChanged)
+        {
+            return null;
+        }
+
+        // Clean up stale generic icon.png inside SPAWN's isolated artwork folder when cleared or replaced by steam_icon.*.
+        if (existingIconIsLikelyStaleGenericExeIcon
+            && !string.IsNullOrWhiteSpace(game.IconPath)
+            && !string.Equals(finalIcon, game.IconPath, StringComparison.OrdinalIgnoreCase))
+        {
+            TryDeleteFileWithinArtworkDir(game.IconPath, artworkDir);
+        }
+
+        GameRecord updated = game with
+        {
+            ExecutableRelPath = effectiveExeRelPath,
+            CoverImagePath = finalCover,
+            IconPath = finalIcon,
+            HeroImagePath = finalHero,
+        };
+
+        await _database.UpsertGameAsync(updated, cancellationToken).ConfigureAwait(false);
+        return updated;
+    }
+
+    private static bool IsOwnedByGameArtworkCache(string? candidatePath, string normalizedArtworkDir)
+    {
+        if (string.IsNullOrWhiteSpace(candidatePath))
+        {
+            return true;
+        }
+
+        try
+        {
+            string full = Path.GetFullPath(candidatePath);
+            return full.StartsWith(normalizedArtworkDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void TryDeleteFileWithinArtworkDir(string filePath, string normalizedArtworkDir)
+    {
+        try
+        {
+            string full = Path.GetFullPath(filePath);
+            if (full.StartsWith(normalizedArtworkDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                && File.Exists(full))
+            {
+                File.Delete(full);
+            }
+        }
+        catch
+        {
+            // Ignore transient cleanup failure.
+        }
+    }
+
     public async Task<GameRecord?> ImportGameAsync(
         string directoryOrExePath,
         CancellationToken cancellationToken = default)
@@ -385,11 +646,14 @@ public sealed class GameLibraryService : IGameLibraryService
             ? explicitExeRelPath
             : (isUserPinnedExe ? existing?.ExecutableRelPath : null);
 
+        string? resolvedSteamHint = steamClientInstallDirHint
+            ?? await TryResolveSteamClientInstallDirAsync(cancellationToken).ConfigureAwait(false);
+
         var scanned = await _scanner.ScanGameDirectoryAsync(
             installDir,
             gameId,
             preferredExeRelPath,
-            steamClientInstallDirHint,
+            resolvedSteamHint,
             cancellationToken).ConfigureAwait(false);
 
         if (scanned is null)
@@ -661,10 +925,12 @@ public sealed class GameLibraryService : IGameLibraryService
         }
 
         DateTimeOffset now = _timeProvider.GetUtcNow();
+        string? resolvedSteamHint = await TryResolveSteamClientInstallDirAsync(cancellationToken).ConfigureAwait(false);
         var scanned = await _scanner.ScanGameDirectoryAsync(
             existing.InstallDir,
             existing.GameId,
             explicitExeRelPath: isUserPinnedExe ? existing.ExecutableRelPath : null,
+            steamClientInstallDirHint: resolvedSteamHint,
             cancellationToken).ConfigureAwait(false);
 
         if (scanned is null)
@@ -755,10 +1021,12 @@ public sealed class GameLibraryService : IGameLibraryService
             : existingRelExeInNewDir;
 
         DateTimeOffset now = _timeProvider.GetUtcNow();
+        string? resolvedSteamHint = await TryResolveSteamClientInstallDirAsync(cancellationToken).ConfigureAwait(false);
         var scanned = await _scanner.ScanGameDirectoryAsync(
             targetInstallDir,
             existing.GameId,
             explicitExeRelPath: preferredExeRelPath,
+            steamClientInstallDirHint: resolvedSteamHint,
             cancellationToken).ConfigureAwait(false);
 
         if (scanned is null)

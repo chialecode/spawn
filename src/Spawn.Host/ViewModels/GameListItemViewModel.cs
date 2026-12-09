@@ -25,6 +25,7 @@ public sealed partial class GameListItemViewModel : ObservableObject
     {
         "icon",
         "icon_online",
+        "steam_icon",
         "sidebaricon",
         "sidebaricon2x",
     };

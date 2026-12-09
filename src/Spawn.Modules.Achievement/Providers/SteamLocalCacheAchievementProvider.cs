@@ -80,9 +80,10 @@ public sealed class SteamLocalCacheAchievementProvider : IAchievementSourceProvi
 
         if (targets.Count == 0 && IsOfficialSteamLocalGame(context.Game))
         {
-            foreach (string accountId in DiscoverKnownSteamAccountIds(steamRoot, statsDir))
+            foreach (uint profileSlot in DiscoverKnownSteamStatsProfileSlots(steamRoot, statsDir))
             {
-                string prospectivePath = Path.GetFullPath(Path.Combine(statsDir, $"UserGameStats_{accountId}_{appIdStr}.bin"));
+                string prospectivePath = Path.GetFullPath(
+                    Path.Combine(statsDir, $"UserGameStats_{profileSlot.ToString(CultureInfo.InvariantCulture)}_{appIdStr}.bin"));
                 targets.Add(new AchievementWatchTarget
                 {
                     ProviderId = ProviderId,
@@ -171,15 +172,15 @@ public sealed class SteamLocalCacheAchievementProvider : IAchievementSourceProvi
         return TryNormalizeExistingSteamDirectory(discovery.InstallDirectory);
     }
 
-    private static IReadOnlyList<string> DiscoverKnownSteamAccountIds(string steamRoot, string statsDir)
+    private static IReadOnlyList<uint> DiscoverKnownSteamStatsProfileSlots(string steamRoot, string statsDir)
     {
-        var bestTicksByAccount = new Dictionary<string, long>(StringComparer.Ordinal);
+        var bestTicksBySlot = new Dictionary<uint, long>();
 
-        void RecordAccount(string accountId, long ticks)
+        void RecordSlot(uint slotId, long ticks)
         {
-            if (!bestTicksByAccount.TryGetValue(accountId, out long existing) || ticks > existing)
+            if (!bestTicksBySlot.TryGetValue(slotId, out long existing) || ticks > existing)
             {
-                bestTicksByAccount[accountId] = ticks;
+                bestTicksBySlot[slotId] = ticks;
             }
         }
 
@@ -190,7 +191,7 @@ public sealed class SteamLocalCacheAchievementProvider : IAchievementSourceProvi
                 foreach (string file in Directory.GetFiles(statsDir, "UserGameStats_*_*.bin", SearchOption.TopDirectoryOnly))
                 {
                     string fileName = Path.GetFileNameWithoutExtension(file);
-                    // Expected format: UserGameStats_<accountId32>_<appId>
+                    // Expected format: UserGameStats_<steamId3>_<appId>
                     const string prefix = "UserGameStats_";
                     if (!fileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                     {
@@ -204,10 +205,10 @@ public sealed class SteamLocalCacheAchievementProvider : IAchievementSourceProvi
                         continue;
                     }
 
-                    string accountPart = rest[..sep];
-                    if (IsValidSteamAccountId32(accountPart))
+                    string slotPart = rest[..sep];
+                    if (TryParseSteamStatsSlotId(slotPart, out uint slotId))
                     {
-                        RecordAccount(accountPart, ResilientFileReader.GetMetadataStamp(file).LastWriteTicksUtc);
+                        RecordSlot(slotId, ResilientFileReader.GetMetadataStamp(file).LastWriteTicksUtc);
                     }
                 }
             }
@@ -225,7 +226,7 @@ public sealed class SteamLocalCacheAchievementProvider : IAchievementSourceProvi
                 foreach (string dir in Directory.GetDirectories(userdataDir))
                 {
                     string name = Path.GetFileName(dir);
-                    if (IsValidSteamAccountId32(name))
+                    if (TryParseSteamStatsSlotId(name, out uint slotId))
                     {
                         long ticks = 0;
                         try
@@ -237,7 +238,7 @@ public sealed class SteamLocalCacheAchievementProvider : IAchievementSourceProvi
                             // Ignore timestamp read errors.
                         }
 
-                        RecordAccount(name, ticks);
+                        RecordSlot(slotId, ticks);
                     }
                 }
             }
@@ -247,16 +248,19 @@ public sealed class SteamLocalCacheAchievementProvider : IAchievementSourceProvi
             }
         }
 
-        return [.. bestTicksByAccount
+        return [.. bestTicksBySlot
             .OrderByDescending(kv => kv.Value)
-            .ThenBy(kv => kv.Key, StringComparer.Ordinal)
+            .ThenBy(kv => kv.Key)
             .Select(kv => kv.Key)];
     }
 
-    private static bool IsValidSteamAccountId32(string raw) =>
-        !string.IsNullOrWhiteSpace(raw)
-        && uint.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out uint parsed)
-        && parsed > 0;
+    private static bool TryParseSteamStatsSlotId(string raw, out uint slotId)
+    {
+        slotId = 0;
+        return !string.IsNullOrWhiteSpace(raw)
+               && uint.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out slotId)
+               && slotId > 0;
+    }
 
     private static string? TryNormalizeExistingSteamDirectory(string? rawPath)
     {

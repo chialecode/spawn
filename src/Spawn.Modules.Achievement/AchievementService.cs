@@ -158,11 +158,14 @@ public sealed class AchievementService : IAchievementService, IAsyncDisposable, 
                 cancellationToken).ConfigureAwait(false);
 
             // Never overwrite existing non-empty definitions when an offline or rate-limited sync yields 0 items,
-            // and during automatic icon self-heal only persist when at least one broken/fallback icon actually improved.
+            // and during automatic icon self-heal only persist when the resolved schema does not shrink definition count
+            // and actually heals at least one broken/fallback icon.
             bool shouldPersistSchema = existingDefs.Count == 0
                 ? true
                 : (resolved.Definitions.Count > 0
-                   && (forceRefresh || AchievementIconProcessor.CountBrokenIcons(resolved.Definitions) < existingBrokenIcons));
+                   && (forceRefresh
+                       || (resolved.Definitions.Count >= existingDefs.Count
+                           && AchievementIconProcessor.CountBrokenIcons(resolved.Definitions) < existingBrokenIcons)));
 
             if (shouldPersistSchema)
             {
@@ -940,7 +943,7 @@ public sealed class AchievementService : IAchievementService, IAsyncDisposable, 
             {
                 if (_logger.IsEnabled(LogLevel.Debug))
                 {
-                    _logger.LogDebug(ex, "Could not attach FileSystemWatcher to {Dir}; micro-poller will cover changes.", watchDir);
+                    _logger.LogDebug(ex, "Could not attach FileSystemWatcher for GameId {GameId}; micro-poller will cover changes.", game.GameId);
                 }
             }
         }

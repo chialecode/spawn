@@ -667,6 +667,75 @@ public sealed class SteamLocalAchievementIconAndChannelTests
         }
     }
 
+    [Fact]
+    public async Task AchievementService_NonForcedIconSelfHeal_NeverOverwritesWithSmallerDegradedFallbackSchema()
+    {
+        await using var sandbox = new TestSandbox();
+        await sandbox.Database.InitializeAsync();
+
+        string steamRoot = sandbox.CreateSubDirectory("steam");
+        string statsDir = Directory.CreateDirectory(Path.Combine(steamRoot, "appcache", "stats")).FullName;
+        string gameDir = sandbox.CreateSubDirectory("steam", "steamapps", "common", "DegradedSchemaTest");
+        await File.WriteAllBytesAsync(Path.Combine(gameDir, "Game.exe"), new byte[1024]);
+
+        // Local bin has only 1 degraded entry (2 broken icon slots offline), while DB already holds 3 entries from SteamWebApi (6 broken slots).
+        await File.WriteAllBytesAsync(
+            Path.Combine(statsDir, "UserGameStatsSchema_4115450.bin"),
+            BuildSchemaBinaryVdf(
+                appId: 4115450,
+                statBlockId: 1,
+                achievements:
+                [
+                    (0, "ACH_001", "降级条目", "本地不完整描述", false, "degraded.jpg", "degraded_g.jpg"),
+                ]));
+
+        var game = new GameRecord
+        {
+            GameId = SpawnId.NewUlid(),
+            Title = "Degraded Schema Test",
+            InstallDir = gameDir,
+            ExecutableRelPath = "Game.exe",
+            PlatformSource = PlatformSource.SteamLocal,
+            AntiCheatTier = AntiCheatTier.Tier0,
+            SteamAppId = 4115450,
+            AchievementCaptureMode = AchievementCaptureMode.SteamLocalCache,
+            AchievementChannelLabel = SteamLocalCacheAchievementProvider.ReadyChannelLabel,
+        };
+        await sandbox.Database.UpsertGameAsync(game);
+
+        string iconDir = sandbox.Paths.GetAchievementIconDirectory("Steam_4115450");
+        string fallbackDir = Directory.CreateDirectory(Path.Combine(iconDir, "_fallback")).FullName;
+        string fbColor = Path.Combine(fallbackDir, "default_color.png");
+        string fbGray = Path.Combine(fallbackDir, "default_gray.png");
+        await File.WriteAllBytesAsync(fbColor, AchievementIconProcessor.GenerateProceduralFallbackBadgePng(grayscale: false));
+        await File.WriteAllBytesAsync(fbGray, AchievementIconProcessor.GenerateProceduralFallbackBadgePng(grayscale: true));
+
+        await sandbox.Database.UpsertAchievementSchemaAsync(
+            game.GameId,
+            "Steam_4115450",
+            AchievementSchemaSource.SteamWebApi,
+            "schinese",
+            [
+                new AchievementDefinitionDto { ApiName = "ACH_001", DisplayName = "成就一", IconPath = fbColor, IconGrayPath = fbGray, SortOrder = 0 },
+                new AchievementDefinitionDto { ApiName = "ACH_002", DisplayName = "成就二", IconPath = fbColor, IconGrayPath = fbGray, SortOrder = 1 },
+                new AchievementDefinitionDto { ApiName = "ACH_003", DisplayName = "成就三", IconPath = fbColor, IconGrayPath = fbGray, SortOrder = 2 },
+            ]);
+
+        using var http = new HttpClient(new DelegateHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)));
+        await using var service = BuildAchievementService(
+            sandbox,
+            new InMemorySpawnEventBus(),
+            http,
+            CreateIsolatedOverrides(sandbox, steamRoot),
+            allowNetworkDownloads: true,
+            apiKey: "SYNTHETIC-TEST-KEY");
+
+        var summary = await service.SyncGameSchemaAsync(game.GameId, forceRefresh: false);
+        Assert.Equal(3, summary.TotalCount);
+        Assert.Equal(AchievementSchemaSource.SteamWebApi, summary.SchemaSource);
+        Assert.Equal("成就一", summary.Items[0].Definition.DisplayName);
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------

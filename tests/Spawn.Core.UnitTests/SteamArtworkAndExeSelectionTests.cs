@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Reflection.PortableExecutable;
@@ -451,6 +452,218 @@ public sealed class SteamArtworkAndExeSelectionTests
         Assert.Empty(isolatedRepaired);
     }
 
+    [Fact]
+    public async Task RepairIncompleteArtworkAsync_ExcludesGogOfflineGamesWithSteamAppId_PreservingWebcacheIconAndCover()
+    {
+        await using var sandbox = new TestSandbox();
+        await sandbox.Database.InitializeAsync();
+
+        string steamRoot = sandbox.CreateSubDirectory("steam-gog-guard");
+        await File.WriteAllBytesAsync(Path.Combine(steamRoot, "steam.exe"), [0x4D, 0x5A]);
+        string steamCache48000 = Directory.CreateDirectory(
+            Path.Combine(steamRoot, "appcache", "librarycache", "48000")).FullName;
+        await File.WriteAllBytesAsync(
+            Path.Combine(steamCache48000, "library_600x900.jpg"),
+            CreateSolidJpegBytes(300, 450, SKColors.DarkMagenta));
+
+        // GogOffline game (e.g. LIMBO cross-mapped to SteamAppId=48000) with iconless EXE + webcache-extracted icon.png & cover.jpg.
+        string gogDir = sandbox.CreateSubDirectory("gog-games", "LIMBO");
+        await File.WriteAllBytesAsync(
+            Path.Combine(gogDir, "LIMBO.exe"),
+            CreateSyntheticPeBytes(Subsystem.WindowsGui, includeGroupIconResource: false, padToBytes: 4096));
+
+        const string gogGameId = "01TESTGOGOFFLINE0000000001";
+        string gogArtDir = sandbox.Paths.GetGameArtworkDirectory(gogGameId);
+        byte[] gogIconBytes = CreateSolidPngBytes(64, 64, SKColors.Black);
+        byte[] gogCoverBytes = CreateSolidJpegBytes(240, 320, SKColors.DimGray);
+        string gogIconPath = Path.Combine(gogArtDir, "icon.png");
+        string gogCoverPath = Path.Combine(gogArtDir, "cover.jpg");
+        await File.WriteAllBytesAsync(gogIconPath, gogIconBytes);
+        await File.WriteAllBytesAsync(gogCoverPath, gogCoverBytes);
+
+        await sandbox.Database.UpsertGameAsync(new GameRecord
+        {
+            GameId = gogGameId,
+            Title = "LIMBO",
+            SortTitle = "LIMBO",
+            InstallDir = gogDir,
+            ExecutableRelPath = "LIMBO.exe",
+            PlatformSource = PlatformSource.GogOffline,
+            SteamAppId = 48000,
+            GogGameId = "1724299977",
+            AchievementCaptureMode = AchievementCaptureMode.GogNativeSave,
+            CoverImagePath = gogCoverPath,
+            IconPath = gogIconPath,
+            HeroImagePath = gogCoverPath,
+            CreatedUtc = DateTimeOffset.UtcNow,
+        });
+
+        var locator = new SteamClientLocator(new FakeSteamProbe(steamRoot));
+        using var guard = new AntiCheatGuardService(residualProcessProbe: static () => []);
+        var scanner = new GameDirectoryScanner(
+            guard,
+            new GameArtworkExtractor(sandbox.Paths),
+            options: new GameScanOptions { AllowOnlineMetadataLookup = false });
+        var library = new GameLibraryService(
+            sandbox.Database,
+            sandbox.Paths,
+            scanner,
+            new InMemorySpawnEventBus(),
+            steamClientLocator: locator);
+
+        IReadOnlyList<GameRecord> repaired = await library.RepairIncompleteArtworkAsync();
+        Assert.Empty(repaired);
+
+        Assert.True(File.Exists(gogIconPath));
+        Assert.Equal(gogIconBytes, await File.ReadAllBytesAsync(gogIconPath));
+        Assert.True(File.Exists(gogCoverPath));
+        Assert.Equal(gogCoverBytes, await File.ReadAllBytesAsync(gogCoverPath));
+
+        GameRecord? after = await library.GetGameByIdAsync(gogGameId);
+        Assert.NotNull(after);
+        Assert.Equal(gogIconPath, after!.IconPath);
+        Assert.Equal(gogCoverPath, after.CoverImagePath);
+        Assert.Equal(gogCoverPath, after.HeroImagePath);
+    }
+
+    [Fact]
+    public async Task EnrichOnlineArtworkAsync_StalledLastMirrorsDoNotStarveAppDetailsFallback_AndTimedOutHostsAreNotRetried()
+    {
+        await using var sandbox = new TestSandbox();
+        byte[] hashedHeaderBytes = CreateSolidJpegBytes(460, 215, SKColors.DarkCyan);
+        byte[] hashedBgBytes = CreateSolidJpegBytes(640, 200, SKColors.DarkSlateBlue);
+
+        const string hashedHeaderUrl = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4115450/abcdef0123456789/header.jpg";
+        const string hashedBgUrl = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4115450/fedcba9876543210/page_bg_raw.jpg";
+        var hostRequestCounts = new ConcurrentDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        using var httpClient = new HttpClient(new StubHttpHandler(async (req, ct) =>
+        {
+            string url = req.RequestUri!.AbsoluteUri;
+            string host = req.RequestUri.Host;
+            hostRequestCounts.AddOrUpdate(host, 1, static (_, c) => c + 1);
+
+            // Simulate stalled mirrors: both shared.cloudflare (also last in heroUrls) and cdn.akamai (last in coverUrls) hang!
+            if (host.Equals("shared.cloudflare.steamstatic.com", StringComparison.OrdinalIgnoreCase)
+                || host.Equals("cdn.akamai.steamstatic.com", StringComparison.OrdinalIgnoreCase))
+            {
+                await Task.Delay(TimeSpan.FromSeconds(10), ct);
+            }
+
+            if (url.Contains("store.steampowered.com/api/appdetails?appids=4115450", StringComparison.OrdinalIgnoreCase))
+            {
+                string json = $$"""
+                    {
+                      "4115450": {
+                        "success": true,
+                        "data": {
+                          "name": "Phantom Blade Zero",
+                          "header_image": "{{hashedHeaderUrl}}",
+                          "background_raw": "{{hashedBgUrl}}"
+                        }
+                      }
+                    }
+                    """;
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(json, Encoding.UTF8, "application/json"),
+                };
+            }
+
+            if (string.Equals(url, hashedHeaderUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                return CreateImageResponse(hashedHeaderBytes, "image/jpeg");
+            }
+
+            if (string.Equals(url, hashedBgUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                return CreateImageResponse(hashedBgBytes, "image/jpeg");
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }));
+
+        var extractor = new GameArtworkExtractor(sandbox.Paths, httpClient);
+        ExtractedGameArtwork enriched = await extractor.EnrichOnlineArtworkAsync(
+            gameId: "online-stalled-last-mirror",
+            steamAppId: 4115450,
+            gogGameId: null,
+            existing: new ExtractedGameArtwork(null, null, null),
+            timeout: TimeSpan.FromMilliseconds(1200));
+
+        Assert.NotNull(enriched.CoverImagePath);
+        Assert.Equal("header.jpg", Path.GetFileName(enriched.CoverImagePath), ignoreCase: true);
+        Assert.Equal(hashedHeaderBytes, await File.ReadAllBytesAsync(enriched.CoverImagePath!));
+
+        Assert.NotNull(enriched.HeroImagePath);
+        Assert.Equal("hero.jpg", Path.GetFileName(enriched.HeroImagePath), ignoreCase: true);
+        Assert.Equal(hashedBgBytes, await File.ReadAllBytesAsync(enriched.HeroImagePath!));
+
+        // Each timed-out host must be probed only once and skipped for the remainder of the enrichment call.
+        Assert.Equal(1, hostRequestCounts.GetValueOrDefault("shared.cloudflare.steamstatic.com"));
+        Assert.Equal(1, hostRequestCounts.GetValueOrDefault("cdn.akamai.steamstatic.com"));
+    }
+
+    [Fact]
+    public async Task PeInspectionAndClassicBmpDibIco_MalformedFilesNeverThrow_AndClassicDibIcoExtractsToPng()
+    {
+        await using var sandbox = new TestSandbox();
+        string badPeDir = sandbox.CreateSubDirectory("malformed-pe");
+        string artworkDir = sandbox.CreateSubDirectory("artwork-malformed");
+
+        // Zero-byte, tiny garbage, truncated MZ header with bogus e_lfanew, and valid PE with out-of-bounds .rsrc count.
+        string zeroExe = Path.Combine(badPeDir, "zero.exe");
+        string tinyExe = Path.Combine(badPeDir, "tiny.exe");
+        string badLfanewExe = Path.Combine(badPeDir, "bad_lfanew.exe");
+        string corruptRsrcExe = Path.Combine(badPeDir, "corrupt_rsrc.exe");
+
+        await File.WriteAllBytesAsync(zeroExe, []);
+        await File.WriteAllBytesAsync(tinyExe, [0x4D, 0x5A, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00]);
+
+        byte[] badLfanew = new byte[128];
+        badLfanew[0] = (byte)'M';
+        badLfanew[1] = (byte)'Z';
+        BinaryPrimitives.WriteInt32LittleEndian(badLfanew.AsSpan(0x3C, 4), 0x7FFF_0000);
+        await File.WriteAllBytesAsync(badLfanewExe, badLfanew);
+
+        byte[] corruptRsrc = CreateSyntheticPeBytes(Subsystem.WindowsGui, includeGroupIconResource: true);
+        BinaryPrimitives.WriteUInt16LittleEndian(corruptRsrc.AsSpan(0x200 + 14, 2), 60000); // exceeds MaxRootResourceEntries & file bounds
+        await File.WriteAllBytesAsync(corruptRsrcExe, corruptRsrc);
+
+        foreach (string probe in new[] { zeroExe, tinyExe, badLfanewExe, corruptRsrcExe })
+        {
+            Assert.Null(GameArtworkExtractor.TryExtractExeIconToPng(probe, artworkDir));
+        }
+
+        // SelectBestMainExecutable tolerates malformed executables cleanly without throwing.
+        Assert.NotNull(GameDirectoryScanner.SelectBestMainExecutable(badPeDir));
+
+        // Classic non-PNG BMP/DIB .ico frame (32x32 32bpp BITMAPINFOHEADER + pixels + AND mask) decodes cleanly to PNG.
+        string steamRoot = sandbox.CreateSubDirectory("steam-classic-dib-ico");
+        const int appId = 555666;
+        const string iconSha1 = "0123456789abcdef0123456789abcdef01234567";
+        string appCache = Directory.CreateDirectory(
+            Path.Combine(steamRoot, "appcache", "librarycache", appId.ToString())).FullName;
+        string steamGamesDir = Directory.CreateDirectory(Path.Combine(steamRoot, "steam", "games")).FullName;
+
+        await File.WriteAllBytesAsync(Path.Combine(appCache, iconSha1 + ".jpg"), CreateSolidJpegBytes(32, 32, SKColors.Gray));
+        await File.WriteAllBytesAsync(Path.Combine(steamGamesDir, iconSha1 + ".ico"), CreateSyntheticClassicBmpDibIcoBytes(32, 32));
+
+        var extractor = new GameArtworkExtractor(sandbox.Paths);
+        ExtractedGameArtwork result = extractor.EnrichFromSteamLocalLibraryCache(
+            steamRoot,
+            appId,
+            gameId: "game-classic-dib-ico",
+            existing: new ExtractedGameArtwork(null, null, null));
+
+        Assert.NotNull(result.IconPath);
+        Assert.Equal("steam_icon.png", Path.GetFileName(result.IconPath), ignoreCase: true);
+        using SKBitmap? decoded = SKBitmap.Decode(result.IconPath!);
+        Assert.NotNull(decoded);
+        Assert.Equal(32, decoded!.Width);
+        Assert.Equal(32, decoded.Height);
+    }
+
     /// <summary>
     /// Builds a minimal, spec-compliant 64-bit PE32+ executable with the requested <see cref="Subsystem"/>
     /// and optional Win32 <c>RT_GROUP_ICON</c> (type 14) resource directory entry.
@@ -552,6 +765,53 @@ public sealed class SteamArtworkAndExeSelectionTests
 
         smallDummy.CopyTo(span.Slice(offsetSmall));
         embedded256Png.CopyTo(span.Slice(offsetLarge));
+        return ico;
+    }
+
+    private static byte[] CreateSyntheticClassicBmpDibIcoBytes(int width, int height)
+    {
+        // Classic Win32 ICO DIB frame: BITMAPINFOHEADER (40 bytes) + XOR 32bpp BGRA pixels + AND 1bpp mask.
+        int xorBytes = width * height * 4;
+        int andRowStride = ((width + 31) / 32) * 4;
+        int andBytes = andRowStride * height;
+        int dibSize = 40 + xorBytes + andBytes;
+        const int dataOffset = 6 + 16;
+
+        byte[] ico = new byte[dataOffset + dibSize];
+        Span<byte> span = ico;
+
+        // ICONDIR
+        BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(0, 2), 0);
+        BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(2, 2), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(4, 2), 1);
+
+        // ICONDIRENTRY
+        span[6] = (byte)(width == 256 ? 0 : width);
+        span[7] = (byte)(height == 256 ? 0 : height);
+        BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(10, 2), 1);  // planes
+        BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(12, 2), 32); // bpp
+        BinaryPrimitives.WriteUInt32LittleEndian(span.Slice(14, 4), (uint)dibSize);
+        BinaryPrimitives.WriteUInt32LittleEndian(span.Slice(18, 4), dataOffset);
+
+        // BITMAPINFOHEADER (biHeight = 2 * height for ICO XOR+AND)
+        Span<byte> dib = span.Slice(dataOffset);
+        BinaryPrimitives.WriteUInt32LittleEndian(dib.Slice(0, 4), 40);
+        BinaryPrimitives.WriteInt32LittleEndian(dib.Slice(4, 4), width);
+        BinaryPrimitives.WriteInt32LittleEndian(dib.Slice(8, 4), height * 2);
+        BinaryPrimitives.WriteUInt16LittleEndian(dib.Slice(12, 2), 1);  // biPlanes
+        BinaryPrimitives.WriteUInt16LittleEndian(dib.Slice(14, 2), 32); // biBitCount
+        BinaryPrimitives.WriteUInt32LittleEndian(dib.Slice(20, 4), (uint)(xorBytes + andBytes));
+
+        // Solid opaque blue pixels (BGRA = 0xD0, 0x60, 0x20, 0xFF)
+        Span<byte> pixels = dib.Slice(40, xorBytes);
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            pixels[i] = 0xD0;
+            pixels[i + 1] = 0x60;
+            pixels[i + 2] = 0x20;
+            pixels[i + 3] = 0xFF;
+        }
+
         return ico;
     }
 

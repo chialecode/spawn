@@ -316,6 +316,11 @@ public sealed class GameLibraryService : IGameLibraryService
                 continue;
             }
 
+            if (game.PlatformSource is not (PlatformSource.SteamLocal or PlatformSource.Steamrip))
+            {
+                continue;
+            }
+
             if (game.SteamAppId is not (> 0 and not 480) && game.PlatformSource != PlatformSource.SteamLocal)
             {
                 continue;

@@ -854,7 +854,8 @@ public sealed partial class GameArtworkExtractor
 
         bool hasDedicatedVerticalPoster = HasDedicatedPosterArtwork(coverPath);
         TimeSpan totalTimeout = timeout <= TimeSpan.Zero ? TimeSpan.FromSeconds(3.5) : timeout;
-        TimeSpan perHostAttemptTimeout = TimeSpan.FromMilliseconds(Math.Clamp(totalTimeout.TotalMilliseconds * 0.45, 100, 1800));
+        TimeSpan perHostAttemptTimeout = TimeSpan.FromMilliseconds(Math.Clamp(totalTimeout.TotalMilliseconds * 0.25, 80, 1200));
+        var timedOutHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         linkedCts.CancelAfter(totalTimeout);
@@ -879,6 +880,7 @@ public sealed partial class GameArtworkExtractor
                         artworkDir,
                         "poster_600x900",
                         perHostAttemptTimeout,
+                        timedOutHosts,
                         ct)
                     .ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(downloadedPoster))
@@ -902,6 +904,7 @@ public sealed partial class GameArtworkExtractor
                         artworkDir,
                         "hero",
                         perHostAttemptTimeout,
+                        timedOutHosts,
                         ct)
                     .ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(downloadedHero))
@@ -919,6 +922,7 @@ public sealed partial class GameArtworkExtractor
                 var (hashedHeaderUrl, hashedBackgroundUrl) = await TryFetchSteamAppDetailsArtworkUrlsAsync(
                         appId,
                         perHostAttemptTimeout,
+                        timedOutHosts,
                         ct)
                     .ConfigureAwait(false);
 
@@ -938,6 +942,7 @@ public sealed partial class GameArtworkExtractor
                             artworkDir,
                             "header",
                             perHostAttemptTimeout,
+                            timedOutHosts,
                             ct)
                         .ConfigureAwait(false);
                     if (!string.IsNullOrWhiteSpace(downloadedHeader))
@@ -966,6 +971,7 @@ public sealed partial class GameArtworkExtractor
                             artworkDir,
                             "hero",
                             perHostAttemptTimeout,
+                            timedOutHosts,
                             ct)
                         .ConfigureAwait(false);
                     if (!string.IsNullOrWhiteSpace(downloadedBg))
@@ -995,7 +1001,7 @@ public sealed partial class GameArtworkExtractor
                             string? logoUrl = NormalizeProtocolRelativeUrl(TryGetJsonString(images, "logo2x") ?? TryGetJsonString(images, "logo"));
                             if (!string.IsNullOrWhiteSpace(logoUrl))
                             {
-                                logoPath = await TryDownloadFirstAvailableImageAsync([logoUrl], artworkDir, "logo2x_online", perHostAttemptTimeout, ct)
+                                logoPath = await TryDownloadFirstAvailableImageAsync([logoUrl], artworkDir, "logo2x_online", perHostAttemptTimeout, timedOutHosts, ct)
                                     .ConfigureAwait(false);
                                 if (IsMissingOrIconFallbackArtwork(coverPath, iconPath) && !string.IsNullOrWhiteSpace(logoPath))
                                 {
@@ -1009,7 +1015,7 @@ public sealed partial class GameArtworkExtractor
                             string? bgUrl = NormalizeProtocolRelativeUrl(TryGetJsonString(images, "background"));
                             if (!string.IsNullOrWhiteSpace(bgUrl))
                             {
-                                heroPath = await TryDownloadFirstAvailableImageAsync([bgUrl], artworkDir, "background_online", perHostAttemptTimeout, ct)
+                                heroPath = await TryDownloadFirstAvailableImageAsync([bgUrl], artworkDir, "background_online", perHostAttemptTimeout, timedOutHosts, ct)
                                     .ConfigureAwait(false);
                             }
                         }
@@ -1019,7 +1025,7 @@ public sealed partial class GameArtworkExtractor
                             string? icoUrl = NormalizeProtocolRelativeUrl(TryGetJsonString(images, "icon") ?? TryGetJsonString(images, "sidebarIcon2x"));
                             if (!string.IsNullOrWhiteSpace(icoUrl))
                             {
-                                iconPath = await TryDownloadFirstAvailableImageAsync([icoUrl], artworkDir, "icon_online", perHostAttemptTimeout, ct)
+                                iconPath = await TryDownloadFirstAvailableImageAsync([icoUrl], artworkDir, "icon_online", perHostAttemptTimeout, timedOutHosts, ct)
                                     .ConfigureAwait(false);
                             }
                         }
@@ -1439,9 +1445,17 @@ public sealed partial class GameArtworkExtractor
     private async Task<(string? HeaderImageUrl, string? BackgroundImageUrl)> TryFetchSteamAppDetailsArtworkUrlsAsync(
         int appId,
         TimeSpan perAttemptTimeout,
+        HashSet<string>? timedOutHosts,
         CancellationToken cancellationToken)
     {
         if (cancellationToken.IsCancellationRequested)
+        {
+            return (null, null);
+        }
+
+        string url = $"https://store.steampowered.com/api/appdetails?appids={appId.ToString(CultureInfo.InvariantCulture)}&filters=basic";
+        string? host = Uri.TryCreate(url, UriKind.Absolute, out Uri? parsedUri) ? parsedUri.Host : null;
+        if (!string.IsNullOrWhiteSpace(host) && timedOutHosts?.Contains(host) == true)
         {
             return (null, null);
         }
@@ -1454,7 +1468,6 @@ public sealed partial class GameArtworkExtractor
 
         try
         {
-            string url = $"https://store.steampowered.com/api/appdetails?appids={appId.ToString(CultureInfo.InvariantCulture)}&filters=basic";
             using var response = await _httpClient.GetAsync(url, attemptCts.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
@@ -1479,11 +1492,23 @@ public sealed partial class GameArtworkExtractor
                 return (headerUrl, bgUrl);
             }
         }
-        catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or JsonException)
+        catch (OperationCanceledException ex)
+        {
+            if (!cancellationToken.IsCancellationRequested && !string.IsNullOrWhiteSpace(host))
+            {
+                timedOutHosts?.Add(host);
+            }
+
+            if (_logger.IsEnabled(LogLevel.Debug))
+            {
+                _logger.LogDebug(ex, "Steam appdetails artwork lookup timed out for AppId {AppId}.", appId);
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException)
         {
             if (_logger.IsEnabled(LogLevel.Debug))
             {
-                _logger.LogDebug(ex, "Steam appdetails artwork lookup skipped/timed out for AppId {AppId}.", appId);
+                _logger.LogDebug(ex, "Steam appdetails artwork lookup skipped for AppId {AppId}.", appId);
             }
         }
 
@@ -1495,6 +1520,7 @@ public sealed partial class GameArtworkExtractor
         string artworkDir,
         string outputStem,
         TimeSpan perAttemptTimeout,
+        HashSet<string>? timedOutHosts,
         CancellationToken cancellationToken)
     {
         for (int i = 0; i < urls.Count; i++)
@@ -1505,8 +1531,15 @@ public sealed partial class GameArtworkExtractor
                 break;
             }
 
-            bool isLastAttempt = i == urls.Count - 1;
-            using var attemptCts = !isLastAttempt && perAttemptTimeout > TimeSpan.Zero
+            string? host = Uri.TryCreate(url, UriKind.Absolute, out Uri? parsedUri) ? parsedUri.Host : null;
+            if (!string.IsNullOrWhiteSpace(host) && timedOutHosts?.Contains(host) == true)
+            {
+                continue;
+            }
+
+            // Enforce perAttemptTimeout on EVERY attempt (including the last URL) so a stalled mirror
+            // never exhausts the outer timeout and starves downstream fallbacks (e.g. Steam appdetails).
+            using var attemptCts = perAttemptTimeout > TimeSpan.Zero
                 ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
                 : null;
             if (attemptCts is not null)
@@ -1542,9 +1575,16 @@ public sealed partial class GameArtworkExtractor
                 await File.WriteAllBytesAsync(destPath, bytes, effectiveCt).ConfigureAwait(false);
                 return destPath;
             }
-            catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or IOException)
+            catch (OperationCanceledException)
             {
-                // Try next mirror URL or bail out cleanly if the outer token was cancelled.
+                if (!cancellationToken.IsCancellationRequested && !string.IsNullOrWhiteSpace(host))
+                {
+                    timedOutHosts?.Add(host);
+                }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException)
+            {
+                // Try next mirror URL cleanly.
             }
         }
 

@@ -42,12 +42,18 @@ public sealed class AchievementService : IAchievementService, IAsyncDisposable, 
     private CancellationTokenSource? _monitorCts;
     private Task? _debounceWorkerTask;
     private Task? _microPollWorkerTask;
+    private Task? _startupRepairWorkerTask;
     private volatile bool _isMonitoring;
     private int _disposed;
 
     public event EventHandler<AchievementUnlockedNotification>? AchievementUnlocked;
 
     public bool IsMonitoring => _isMonitoring;
+
+    /// <summary>
+    /// Background startup self-healing task (non-blocking to <see cref="StartMonitoringAsync"/>).
+    /// </summary>
+    public Task StartupRepairTask => _startupRepairWorkerTask ?? Task.CompletedTask;
 
     /// <summary>
     /// Diagnostic message produced by the most recent manual achievement mark/reset call.
@@ -131,25 +137,43 @@ public sealed class AchievementService : IAchievementService, IAsyncDisposable, 
         string preferredLang = await _database.GetSettingAsync(AppSettingKeys.AchievementLanguage, cancellationToken).ConfigureAwait(false)
                                ?? "schinese";
 
-        if (forceRefresh || existingDefs.Count == 0)
+        int existingBrokenIcons = !forceRefresh && existingDefs.Count > 0
+            ? AchievementIconProcessor.CountBrokenIcons(existingDefs)
+            : 0;
+        bool needsIconRepair = existingBrokenIcons > 0;
+
+        if (forceRefresh || existingDefs.Count == 0 || needsIconRepair)
         {
             var resolved = await _schemaService.FetchAndBuildSchemaAsync(game, preferredLang, forceRefresh, cancellationToken).ConfigureAwait(false);
+            IReadOnlyList<AchievementDefinitionDto> effectiveDefs = resolved.Definitions.Count > 0
+                ? resolved.Definitions
+                : existingDefs;
 
             // Persist resolved SteamAppId / GogGameId and detected capture channel onto GameRecord
             var updatedGame = await RefreshGameCaptureChannelRecordAsync(
                 game,
                 resolved.ResolvedSteamAppId,
                 resolved.ResolvedGogGameId,
-                resolved.Definitions,
+                effectiveDefs,
                 cancellationToken).ConfigureAwait(false);
 
-            await _database.UpsertAchievementSchemaAsync(
-                gameId: updatedGame.GameId,
-                schemaKey: resolved.SchemaKey,
-                source: resolved.Source,
-                language: preferredLang,
-                definitions: resolved.Definitions,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+            // Never overwrite existing non-empty definitions when an offline or rate-limited sync yields 0 items,
+            // and during automatic icon self-heal only persist when at least one broken/fallback icon actually improved.
+            bool shouldPersistSchema = existingDefs.Count == 0
+                ? true
+                : (resolved.Definitions.Count > 0
+                   && (forceRefresh || AchievementIconProcessor.CountBrokenIcons(resolved.Definitions) < existingBrokenIcons));
+
+            if (shouldPersistSchema)
+            {
+                await _database.UpsertAchievementSchemaAsync(
+                    gameId: updatedGame.GameId,
+                    schemaKey: resolved.SchemaKey,
+                    source: resolved.Source,
+                    language: preferredLang,
+                    definitions: resolved.Definitions,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
 
             if (_isMonitoring)
             {
@@ -543,17 +567,59 @@ public sealed class AchievementService : IAchievementService, IAsyncDisposable, 
             _monitorCts = new CancellationTokenSource();
             _isMonitoring = true;
 
+            bool allowBackgroundIconRepair = _options.AllowNetworkDownloads
+                                             && (!_paths.IsIsolatedOverride || _schemaService.HasInjectedHttpClient);
+            var gamesNeedingIconRepair = new List<string>();
+
             var games = await _database.GetAllGamesAsync(cancellationToken).ConfigureAwait(false);
             foreach (var game in games)
             {
+                GameRecord effectiveGame = game;
+                IReadOnlyList<AchievementDefinitionDto>? cachedDefs = null;
+
+                // Fast local-only channel repair so official SteamLocal games previously misclassified by emulator/native-save rules
+                // immediately heal back to SteamLocalCache on startup without touching the network.
+                if (SteamLocalCacheAchievementProvider.IsOfficialSteamLocalGame(game)
+                    && game.AchievementCaptureMode != AchievementCaptureMode.SteamLocalCache)
+                {
+                    cachedDefs = await _database.GetAchievementDefinitionsAsync(game.GameId, cancellationToken).ConfigureAwait(false);
+                    effectiveGame = await RefreshGameCaptureChannelRecordAsync(
+                        game,
+                        game.SteamAppId,
+                        game.GogGameId,
+                        cachedDefs,
+                        cancellationToken).ConfigureAwait(false);
+                    if (effectiveGame != game)
+                    {
+                        var refreshedSummary = await _database.GetGameAchievementSummaryAsync(effectiveGame.GameId, cancellationToken).ConfigureAwait(false);
+                        await PublishSchemaUpdatedEventAsync(refreshedSummary, cancellationToken).ConfigureAwait(false);
+                    }
+                }
+
+                if (allowBackgroundIconRepair)
+                {
+                    cachedDefs ??= await _database.GetAchievementDefinitionsAsync(effectiveGame.GameId, cancellationToken).ConfigureAwait(false);
+                    if (AchievementIconProcessor.NeedsIconRepair(cachedDefs))
+                    {
+                        gamesNeedingIconRepair.Add(effectiveGame.GameId);
+                    }
+                }
+
                 // Perform incremental silent seed across all parallel channels (including native/cloud save JSON rules)
                 // so achievements unlocked offline prior to SPAWN launch/update immediately appear in the library!
-                await ScanLocalUnlocksAsync(game.GameId, silentSeed: true, cancellationToken).ConfigureAwait(false);
-                await AttachOrRefreshGameWatchersAsync(game, cancellationToken).ConfigureAwait(false);
+                await ScanLocalUnlocksAsync(effectiveGame.GameId, silentSeed: true, cancellationToken).ConfigureAwait(false);
+                await AttachOrRefreshGameWatchersAsync(effectiveGame, cancellationToken).ConfigureAwait(false);
             }
 
             _debounceWorkerTask = Task.Run(() => RunDebounceConsumerLoopAsync(_debounceChannel.Reader, _monitorCts.Token), CancellationToken.None);
             _microPollWorkerTask = Task.Run(() => RunMetadataMicroPollerLoopAsync(_monitorCts.Token), CancellationToken.None);
+            if (gamesNeedingIconRepair.Count > 0)
+            {
+                CancellationToken repairCt = _monitorCts.Token;
+                _startupRepairWorkerTask = Task.Run(
+                    () => RunStartupAchievementSelfHealAsync(gamesNeedingIconRepair, repairCt),
+                    CancellationToken.None);
+            }
         }
         finally
         {
@@ -565,6 +631,7 @@ public sealed class AchievementService : IAchievementService, IAsyncDisposable, 
     {
         Task? debounceTask = null;
         Task? pollTask = null;
+        Task? repairTask = null;
 
         await _monitorLifecycleLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -589,8 +656,10 @@ public sealed class AchievementService : IAchievementService, IAsyncDisposable, 
 
             debounceTask = _debounceWorkerTask;
             pollTask = _microPollWorkerTask;
+            repairTask = _startupRepairWorkerTask;
             _debounceWorkerTask = null;
             _microPollWorkerTask = null;
+            _startupRepairWorkerTask = null;
         }
         finally
         {
@@ -607,6 +676,11 @@ public sealed class AchievementService : IAchievementService, IAsyncDisposable, 
             try { await pollTask.WaitAsync(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false); } catch { }
         }
 
+        if (repairTask is not null)
+        {
+            try { await repairTask.WaitAsync(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false); } catch { }
+        }
+
         await _cometDaemon.StopAsync(cancellationToken).ConfigureAwait(false);
 
         _monitorCts?.Dispose();
@@ -617,6 +691,33 @@ public sealed class AchievementService : IAchievementService, IAsyncDisposable, 
     // -------------------------------------------------------------------------
     // Internal Event Handlers & Monitoring Engine
     // -------------------------------------------------------------------------
+
+    private async Task RunStartupAchievementSelfHealAsync(IReadOnlyList<string> gameIds, CancellationToken ct)
+    {
+        foreach (string gameId in gameIds)
+        {
+            if (ct.IsCancellationRequested)
+            {
+                break;
+            }
+
+            try
+            {
+                await SyncGameSchemaAsync(gameId, forceRefresh: false, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                if (_logger.IsEnabled(LogLevel.Debug))
+                {
+                    _logger.LogDebug(ex, "Background achievement icon self-heal skipped for GameId {GameId}.", gameId);
+                }
+            }
+        }
+    }
 
     private async Task OnGameImportedOrRescannedAsync(GameImportedOrRescannedEvent evt, CancellationToken ct)
     {
@@ -1321,19 +1422,21 @@ public sealed class AchievementService : IAchievementService, IAsyncDisposable, 
             Crc32ToApiName = AchievementSourceContext.BuildCrc32Lookup(definitions.Select(d => d.ApiName)),
             EnvironmentOverrides = _options.EnvironmentOverrides,
             SteamInstallDirectoryOverride = globalSteamOverride,
+            AllowHostSteamProbe = !_paths.IsIsolatedOverride,
         };
 
         var targets = DiscoverAllTargets(ctx);
         AchievementCaptureMode mode;
         string label;
 
+        bool isOfficialSteamLocal = SteamLocalCacheAchievementProvider.IsOfficialSteamLocalGame(probeGame);
         var primaryTarget = targets.Count > 0 ? targets[0] : null;
         bool hasSteamEmuTarget = targets.Any(t => string.Equals(t.ProviderId, SteamEmulatorAchievementProvider.Id, StringComparison.OrdinalIgnoreCase));
         bool hasParallelSaveRule = targets.Any(t => string.Equals(t.ProviderId, NativeSaveAchievementProvider.Id, StringComparison.OrdinalIgnoreCase));
         bool hasEnablerManifest = !string.IsNullOrWhiteSpace(probeGame.InstallDir)
                                   && File.Exists(Path.Combine(probeGame.InstallDir, GbeForkActivatorService.ManifestFileName));
 
-        if (game.AchievementCaptureMode == AchievementCaptureMode.GbeForkActivated || hasEnablerManifest)
+        if (!isOfficialSteamLocal && (game.AchievementCaptureMode == AchievementCaptureMode.GbeForkActivated || hasEnablerManifest))
         {
             mode = AchievementCaptureMode.GbeForkActivated;
             label = hasParallelSaveRule
@@ -1346,6 +1449,11 @@ public sealed class AchievementService : IAchievementService, IAsyncDisposable, 
             label = hasSteamEmuTarget && hasParallelSaveRule
                 ? primaryTarget.ChannelLabel.Replace(" · 就绪", " + 存档双通道 · 就绪", StringComparison.Ordinal)
                 : primaryTarget.ChannelLabel;
+        }
+        else if (isOfficialSteamLocal && steamAppId is > 0)
+        {
+            mode = AchievementCaptureMode.SteamLocalCache;
+            label = SteamLocalCacheAchievementProvider.ReadyChannelLabel;
         }
         else if (GbeForkActivatorService.IsCandidateForActivation(probeGame))
         {
@@ -1396,6 +1504,7 @@ public sealed class AchievementService : IAchievementService, IAsyncDisposable, 
             Crc32ToApiName = AchievementSourceContext.BuildCrc32Lookup(defs.Select(d => d.ApiName)),
             EnvironmentOverrides = _options.EnvironmentOverrides,
             SteamInstallDirectoryOverride = globalSteamOverride,
+            AllowHostSteamProbe = !_paths.IsIsolatedOverride,
         };
     }
 
@@ -1423,12 +1532,27 @@ public sealed class AchievementService : IAchievementService, IAsyncDisposable, 
     private List<AchievementWatchTarget> DiscoverAllTargets(AchievementSourceContext context)
     {
         var all = new List<AchievementWatchTarget>();
-        foreach (var provider in _providers)
+        bool isOfficialSteam = SteamLocalCacheAchievementProvider.IsOfficialSteamLocalGame(context.Game);
+        IEnumerable<IAchievementSourceProvider> orderedProviders = isOfficialSteam
+            ? _providers
+                .OrderBy(p => string.Equals(p.ProviderId, SteamLocalCacheAchievementProvider.Id, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                .ThenBy(p => p.Priority)
+            : _providers;
+
+        foreach (var provider in orderedProviders)
         {
             var discovered = provider.DiscoverTargets(context);
             if (discovered.Count > 0)
             {
                 all.AddRange(discovered);
+
+                // Once official SteamLocalCache targets are resolved for a SteamLocal game, do not mix in
+                // stale offline emulator or alongside-emulator native-save targets (e.g. RUNE/CODEX Vampire Survivors saves).
+                if (isOfficialSteam
+                    && string.Equals(provider.ProviderId, SteamLocalCacheAchievementProvider.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    break;
+                }
             }
         }
 

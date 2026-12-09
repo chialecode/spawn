@@ -11,6 +11,7 @@ namespace Spawn.Modules.Achievement;
 public sealed class SteamLocalCacheAchievementProvider : IAchievementSourceProvider
 {
     public const string Id = "steam.local_cache";
+    public const string ReadyChannelLabel = "Steam 本地缓存监听 · 就绪";
 
     private readonly ISteamClientLocator? _steamLocator;
 
@@ -21,6 +22,11 @@ public sealed class SteamLocalCacheAchievementProvider : IAchievementSourceProvi
 
     public string ProviderId => Id;
     public int Priority => 40;
+
+    public static bool IsOfficialSteamLocalGame(GameRecord? game) =>
+        game is not null
+        && (game.PlatformSource == PlatformSource.SteamLocal
+            || GbeForkActivatorService.IsOfficialSteamAppsPath(game.InstallDir));
 
     public IReadOnlyList<AchievementWatchTarget> DiscoverTargets(AchievementSourceContext context)
     {
@@ -35,27 +41,27 @@ public sealed class SteamLocalCacheAchievementProvider : IAchievementSourceProvi
         string? steamRoot = ResolveSteamInstallPath(
             context.EnvironmentOverrides,
             context.SteamInstallDirectoryOverride,
-            _steamLocator);
+            _steamLocator,
+            context.AllowHostSteamProbe);
         if (string.IsNullOrWhiteSpace(steamRoot))
         {
             return [];
         }
 
         string statsDir = Path.Combine(steamRoot, "appcache", "stats");
-        if (!Directory.Exists(statsDir))
+        string appIdStr = appId.Value.ToString(CultureInfo.InvariantCulture);
+        string[] files = [];
+        if (Directory.Exists(statsDir))
         {
-            return [];
-        }
-
-        string pattern = $"UserGameStats_*_{appId.Value.ToString(CultureInfo.InvariantCulture)}.bin";
-        string[] files;
-        try
-        {
-            files = Directory.GetFiles(statsDir, pattern, SearchOption.TopDirectoryOnly);
-        }
-        catch
-        {
-            return [];
+            string pattern = $"UserGameStats_*_{appIdStr}.bin";
+            try
+            {
+                files = Directory.GetFiles(statsDir, pattern, SearchOption.TopDirectoryOnly);
+            }
+            catch
+            {
+                files = [];
+            }
         }
 
         var targets = new List<AchievementWatchTarget>();
@@ -66,10 +72,27 @@ public sealed class SteamLocalCacheAchievementProvider : IAchievementSourceProvi
                 ProviderId = ProviderId,
                 Flavor = EmulatorFlavor.SteamLocalBin,
                 CaptureMode = AchievementCaptureMode.SteamLocalCache,
-                ChannelLabel = "Steam 本地缓存监听 · 就绪",
+                ChannelLabel = ReadyChannelLabel,
                 FilePath = Path.GetFullPath(file),
                 IsPrimary = targets.Count == 0,
             });
+        }
+
+        if (targets.Count == 0 && IsOfficialSteamLocalGame(context.Game))
+        {
+            foreach (string accountId in DiscoverKnownSteamAccountIds(steamRoot, statsDir))
+            {
+                string prospectivePath = Path.GetFullPath(Path.Combine(statsDir, $"UserGameStats_{accountId}_{appIdStr}.bin"));
+                targets.Add(new AchievementWatchTarget
+                {
+                    ProviderId = ProviderId,
+                    Flavor = EmulatorFlavor.SteamLocalBin,
+                    CaptureMode = AchievementCaptureMode.SteamLocalCache,
+                    ChannelLabel = ReadyChannelLabel,
+                    FilePath = prospectivePath,
+                    IsPrimary = targets.Count == 0,
+                });
+            }
         }
 
         return targets;
@@ -114,7 +137,8 @@ public sealed class SteamLocalCacheAchievementProvider : IAchievementSourceProvi
     public static string? ResolveSteamInstallPath(
         AchievementEnvironmentOverrides? overrides,
         string? globalSteamInstallDirOverride = null,
-        ISteamClientLocator? steamLocator = null)
+        ISteamClientLocator? steamLocator = null,
+        bool allowHostSteamProbe = true)
     {
         if (overrides is not null)
         {
@@ -130,6 +154,11 @@ public sealed class SteamLocalCacheAchievementProvider : IAchievementSourceProvi
             return TryNormalizeExistingSteamDirectory(globalSteamInstallDirOverride);
         }
 
+        if (!allowHostSteamProbe && (steamLocator is null or SteamClientLocator { UsesDefaultHostProbe: true }))
+        {
+            return null;
+        }
+
         ISteamClientLocator locator = steamLocator ?? SteamClientLocator.Default;
         if (locator is SteamClientLocator concreteLocator)
         {
@@ -141,6 +170,93 @@ public sealed class SteamLocalCacheAchievementProvider : IAchievementSourceProvi
         SteamClientDiscoveryResult discovery = locator.Discover(explicitInstallDirOverride: null);
         return TryNormalizeExistingSteamDirectory(discovery.InstallDirectory);
     }
+
+    private static IReadOnlyList<string> DiscoverKnownSteamAccountIds(string steamRoot, string statsDir)
+    {
+        var bestTicksByAccount = new Dictionary<string, long>(StringComparer.Ordinal);
+
+        void RecordAccount(string accountId, long ticks)
+        {
+            if (!bestTicksByAccount.TryGetValue(accountId, out long existing) || ticks > existing)
+            {
+                bestTicksByAccount[accountId] = ticks;
+            }
+        }
+
+        if (Directory.Exists(statsDir))
+        {
+            try
+            {
+                foreach (string file in Directory.GetFiles(statsDir, "UserGameStats_*_*.bin", SearchOption.TopDirectoryOnly))
+                {
+                    string fileName = Path.GetFileNameWithoutExtension(file);
+                    // Expected format: UserGameStats_<accountId32>_<appId>
+                    const string prefix = "UserGameStats_";
+                    if (!fileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    string rest = fileName[prefix.Length..];
+                    int sep = rest.IndexOf('_');
+                    if (sep <= 0)
+                    {
+                        continue;
+                    }
+
+                    string accountPart = rest[..sep];
+                    if (IsValidSteamAccountId32(accountPart))
+                    {
+                        RecordAccount(accountPart, ResilientFileReader.GetMetadataStamp(file).LastWriteTicksUtc);
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore transient filesystem errors during discovery.
+            }
+        }
+
+        string userdataDir = Path.Combine(steamRoot, "userdata");
+        if (Directory.Exists(userdataDir))
+        {
+            try
+            {
+                foreach (string dir in Directory.GetDirectories(userdataDir))
+                {
+                    string name = Path.GetFileName(dir);
+                    if (IsValidSteamAccountId32(name))
+                    {
+                        long ticks = 0;
+                        try
+                        {
+                            ticks = Directory.GetLastWriteTimeUtc(dir).Ticks;
+                        }
+                        catch
+                        {
+                            // Ignore timestamp read errors.
+                        }
+
+                        RecordAccount(name, ticks);
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore transient filesystem errors during discovery.
+            }
+        }
+
+        return [.. bestTicksByAccount
+            .OrderByDescending(kv => kv.Value)
+            .ThenBy(kv => kv.Key, StringComparer.Ordinal)
+            .Select(kv => kv.Key)];
+    }
+
+    private static bool IsValidSteamAccountId32(string raw) =>
+        !string.IsNullOrWhiteSpace(raw)
+        && uint.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out uint parsed)
+        && parsed > 0;
 
     private static string? TryNormalizeExistingSteamDirectory(string? rawPath)
     {

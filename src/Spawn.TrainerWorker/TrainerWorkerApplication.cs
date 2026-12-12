@@ -49,14 +49,30 @@ internal sealed class TrainerWorkerApplication
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _autoHideWindowDuration;
     private readonly TimeSpan _autoHidePollInterval;
+    private readonly AsciiJunctionLaunchBridge _junctionBridge;
+    private readonly bool _hasExplicitJunctionBridge;
 
     private readonly Lock _sessionGate = new();
     private readonly Lock _windowVisibilityGate = new();
+    private readonly Lock _startupSweepGate = new();
     private TrainerSandboxJob? _activeJob;
+    private AsciiJunctionLaunchLease? _activeJunctionLease;
     private string? _activeSessionId;
     private int _activeHoldMs = TrainerSettingsDto.DefaultHotkeyHoldMs;
     private CancellationTokenSource? _autoHideCts;
     private int _sessionEndedSent;
+    private bool _startupSweepCompleted;
+
+    internal AsciiJunctionLaunchLease? ActiveJunctionLease
+    {
+        get
+        {
+            lock (_sessionGate)
+            {
+                return _activeJunctionLease;
+            }
+        }
+    }
 
     public TrainerWorkerApplication(
         TrainerWorkerCliOptions cliOptions,
@@ -69,7 +85,8 @@ internal sealed class TrainerWorkerApplication
         IAntiCheatSystemProbe? antiCheatProbe = null,
         TimeProvider? timeProvider = null,
         TimeSpan? autoHideWindowDuration = null,
-        TimeSpan? autoHidePollInterval = null)
+        TimeSpan? autoHidePollInterval = null,
+        AsciiJunctionLaunchBridge? junctionBridge = null)
     {
         _cliOptions = cliOptions ?? throw new ArgumentNullException(nameof(cliOptions));
         _hotkeyProxy = hotkeyProxy ?? new TrainerHotkeyProxy();
@@ -86,6 +103,8 @@ internal sealed class TrainerWorkerApplication
         _autoHidePollInterval = autoHidePollInterval is { } interval && interval > TimeSpan.Zero
             ? interval
             : TimeSpan.FromMilliseconds(100);
+        _hasExplicitJunctionBridge = junctionBridge is not null;
+        _junctionBridge = junctionBridge ?? new AsciiJunctionLaunchBridge();
     }
 
     public static bool TryParseArguments(string[] args, out TrainerWorkerCliOptions? options)
@@ -244,6 +263,8 @@ internal sealed class TrainerWorkerApplication
         try
         {
             await client.ConnectAndAuthenticateAsync(TimeSpan.FromSeconds(5), shutdownCts.Token).ConfigureAwait(false);
+            // Sweep stale orphan junctions strictly AFTER mutual Host authentication succeeds.
+            EnsurePostAuthStartupSweep();
             using var reg = shutdownCts.Token.Register(() => exitCompletion.TrySetResult(0));
             return await exitCompletion.Task.ConfigureAwait(false);
         }
@@ -334,6 +355,7 @@ internal sealed class TrainerWorkerApplication
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        EnsurePostAuthStartupSweep();
         if (request is null)
         {
             return Task.FromResult(new TrainerLaunchResponse
@@ -438,6 +460,7 @@ internal sealed class TrainerWorkerApplication
         job.ActiveProcessZero += exitCode =>
         {
             CancelAutoHideSweep();
+            DisposeActiveJunctionLease();
             if (Interlocked.Exchange(ref _sessionEndedSent, 1) != 0)
             {
                 return;
@@ -468,21 +491,120 @@ internal sealed class TrainerWorkerApplication
             });
         };
 
-        SandboxLaunchResult launchResult = job.LaunchAtomically(
-            validated.ExecutableFullPath!,
-            validated.WorkingDirectory!,
-            request.HideOriginalWindow);
+        AsciiJunctionLaunchLease junctionLease;
+        try
+        {
+            junctionLease = _junctionBridge.PrepareLaunchPath(
+                validated.ExecutableFullPath!,
+                validated.WorkingDirectory!,
+                request.Sha256,
+                request.SessionId);
+        }
+        catch (Exception ex)
+        {
+            CancelAutoHideSweep();
+            lock (_sessionGate)
+            {
+                if (ReferenceEquals(_activeJob, job))
+                {
+                    _activeJob = null;
+                    _activeSessionId = null;
+                }
+            }
+
+            job.Dispose();
+            return Task.FromResult(new TrainerLaunchResponse
+            {
+                Succeeded = false,
+                ErrorCode = "LAUNCH_PREPARE_FAILED",
+                ErrorMessage = $"Failed to prepare trainer launch path: {ex.Message}",
+            });
+        }
+
+        if (junctionLease.Sha256VerificationFailed)
+        {
+            junctionLease.Dispose();
+            CancelAutoHideSweep();
+            lock (_sessionGate)
+            {
+                if (ReferenceEquals(_activeJob, job))
+                {
+                    _activeJob = null;
+                    _activeSessionId = null;
+                }
+            }
+
+            job.Dispose();
+            return Task.FromResult(new TrainerLaunchResponse
+            {
+                Succeeded = false,
+                ErrorCode = "SHA256_MISMATCH",
+                ErrorMessage = junctionLease.DiagnosticMessage
+                    ?? "Trainer image SHA-256 verification failed through launch path; launch refused.",
+            });
+        }
+
+        bool leaseAttached;
+        lock (_sessionGate)
+        {
+            leaseAttached = ReferenceEquals(_activeJob, job) && !job.IsDisposed;
+            if (leaseAttached)
+            {
+                _activeJunctionLease = junctionLease;
+            }
+        }
+
+        if (!leaseAttached)
+        {
+            junctionLease.Dispose();
+            job.Dispose();
+            return Task.FromResult(new TrainerLaunchResponse
+            {
+                Succeeded = false,
+                ErrorCode = "WORKER_SHUTTING_DOWN",
+                ErrorMessage = "Trainer worker began shutting down before launch completed.",
+            });
+        }
+
+        SandboxLaunchResult launchResult;
+        try
+        {
+            launchResult = job.LaunchAtomically(
+                junctionLease.LaunchExecutablePath,
+                junctionLease.LaunchWorkingDirectory,
+                request.HideOriginalWindow);
+        }
+        finally
+        {
+            // Release the junction's FILE_SHARE_READ TOCTOU lock as soon as CreateProcessW has mapped the image,
+            // keeping the junction alive on disk for the running trainer until exit/stop teardown.
+            junctionLease.ReleaseLaunchLock();
+        }
 
         if (!launchResult.Succeeded)
         {
             CancelAutoHideSweep();
             lock (_sessionGate)
             {
-                _activeJob = null;
-                _activeSessionId = null;
+                if (ReferenceEquals(_activeJob, job))
+                {
+                    _activeJob = null;
+                    _activeSessionId = null;
+                }
             }
 
             job.Dispose();
+            DisposeActiveJunctionLease();
+
+            string? errorMessage = launchResult.ErrorMessage;
+            if (junctionLease.Mode == AsciiLaunchPathMode.FallbackOriginalPath
+                && !string.IsNullOrWhiteSpace(junctionLease.DiagnosticMessage))
+            {
+                errorMessage = string.IsNullOrWhiteSpace(errorMessage)
+                    ? junctionLease.DiagnosticMessage
+                    : $"{errorMessage} ({junctionLease.DiagnosticMessage})";
+            }
+
             return Task.FromResult(new TrainerLaunchResponse
             {
                 Succeeded = false,
@@ -492,7 +614,7 @@ internal sealed class TrainerWorkerApplication
                     : launchResult.Win32ErrorCode == 4551
                         ? "SMART_APP_CONTROL_BLOCKED"
                         : "CREATE_PROCESS_FAILED",
-                ErrorMessage = launchResult.ErrorMessage,
+                ErrorMessage = errorMessage,
             });
         }
 
@@ -634,6 +756,8 @@ internal sealed class TrainerWorkerApplication
             Interlocked.Exchange(ref _sessionEndedSent, 1);
             stopResult = await job.StopAsync(Math.Max(0, gracefulTimeoutMs), _windowInterop, cancellationToken).ConfigureAwait(false);
         }
+
+        DisposeActiveJunctionLease();
 
         if (!string.IsNullOrWhiteSpace(sessionId) && client.IsConnected)
         {
@@ -805,6 +929,50 @@ internal sealed class TrainerWorkerApplication
         {
             job.TerminateNow();
             job.Dispose();
+        }
+
+        DisposeActiveJunctionLease();
+    }
+
+    private void DisposeActiveJunctionLease()
+    {
+        AsciiJunctionLaunchLease? lease;
+        lock (_sessionGate)
+        {
+            lease = _activeJunctionLease;
+            _activeJunctionLease = null;
+        }
+
+        lease?.Dispose();
+    }
+
+    private void EnsurePostAuthStartupSweep()
+    {
+        lock (_startupSweepGate)
+        {
+            if (_startupSweepCompleted)
+            {
+                return;
+            }
+
+            _startupSweepCompleted = true;
+
+            // Test isolation guard: never sweep machine-global %TEMP%/%PUBLIC% spawn_tr_j roots
+            // during spawn-test-ipc-* runs unless an isolated test junctionBridge was explicitly injected.
+            if (!_hasExplicitJunctionBridge
+                && _cliOptions.PipeName.StartsWith("spawn-test-ipc-", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            try
+            {
+                _ = _junctionBridge.CleanupStaleJunctions();
+            }
+            catch
+            {
+                // Startup orphan sweep is strictly best-effort and must never block Worker operation.
+            }
         }
     }
 

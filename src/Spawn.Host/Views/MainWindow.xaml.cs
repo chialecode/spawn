@@ -2219,14 +2219,22 @@ public partial class MainWindow : Window
         root.Children.Add(idsGrid);
 
         // 4b. Per-Game Launch Mode (Direct vs Launch via Steam / Steam Input)
-        GameSteamLaunchSettings initialSteamSettings = req.SteamLaunchSettings ?? new GameSteamLaunchSettings();
+        bool isOfficialSteamInitial = GameSteamLaunchSettings.IsOfficialSteamLaunchTarget(req.PlatformSource, req.SteamAppId);
+        GameSteamLaunchSettings initialSteamSettings = req.SteamLaunchSettings
+            ?? GameSteamLaunchSettings.CreateDefaultFor(req.PlatformSource, req.SteamAppId);
         root.Children.Add(CreateLabel("启动方式"));
 
-        var launchModeOptions = new[]
-        {
-            new NamedOption<GameLaunchMode>(GameLaunchMode.Direct, "直接启动（默认）"),
-            new NamedOption<GameLaunchMode>(GameLaunchMode.Steam, "通过 Steam 启动（Steam Input 手柄映射）"),
-        };
+        NamedOption<GameLaunchMode>[] launchModeOptions = isOfficialSteamInitial
+            ?
+            [
+                new NamedOption<GameLaunchMode>(GameLaunchMode.Steam, "通过 Steam 启动（默认）"),
+                new NamedOption<GameLaunchMode>(GameLaunchMode.Direct, "直接启动"),
+            ]
+            :
+            [
+                new NamedOption<GameLaunchMode>(GameLaunchMode.Direct, "直接启动（默认）"),
+                new NamedOption<GameLaunchMode>(GameLaunchMode.Steam, "通过 Steam 启动（Steam Input 手柄映射）"),
+            ];
 
         var launchModeCombo = new ComboBox
         {
@@ -2350,7 +2358,9 @@ public partial class MainWindow : Window
         }
 
         GameLaunchMode GetSelectedLaunchMode() =>
-            launchModeCombo.SelectedValue is GameLaunchMode m ? m : GameLaunchMode.Direct;
+            launchModeCombo.SelectedValue is GameLaunchMode m
+                ? m
+                : GameSteamLaunchSettings.GetDefaultLaunchMode(req.PlatformSource, TryParseCurrentSteamAppId());
 
         void RefreshSteamLaunchSection(bool debounce = false)
         {
@@ -2359,7 +2369,7 @@ public partial class MainWindow : Window
             steamPreviewCts = null;
 
             int? parsedAppId = TryParseCurrentSteamAppId();
-            bool isOfficialSteam = req.PlatformSource == PlatformSource.SteamLocal && parsedAppId is > 0;
+            bool isOfficialSteam = GameSteamLaunchSettings.IsOfficialSteamLaunchTarget(req.PlatformSource, parsedAppId);
             bool isNonSteamTier23 = !isOfficialSteam && req.AntiCheatTier >= AntiCheatTier.Tier2;
             GameLaunchMode selectedMode = GetSelectedLaunchMode();
 
@@ -2399,12 +2409,15 @@ public partial class MainWindow : Window
 
             if (isOfficialSteam)
             {
+                string customArgsNote = !string.IsNullOrWhiteSpace(argsBox.Text)
+                    ? "\n提示：通过 Steam 启动时将使用 Steam 客户端内设置的启动选项；上方填写的启动参数仅在「直接启动」时生效。"
+                    : string.Empty;
                 string tierNote = req.AntiCheatTier >= AntiCheatTier.Tier2
-                    ? $"\n反作弊保护：当前为 {req.AntiCheatTier}，经由 Steam 启动将强制执行高敏组件清场、Explorer 脱钩与退出后 15 秒安全冷却（忽略单机离线放行）。"
+                    ? "\n安全保护：该游戏带有反作弊，通过 Steam 启动会自动清理修改器并在退出后等待 15 秒再解锁修改器功能。"
                     : string.Empty;
                 officialSteamText.Text =
-                    $"将通过官方协议 steam://rungameid/{parsedAppId!.Value.ToString(CultureInfo.InvariantCulture)} 启动本机 Steam 客户端以启用 Steam Input 手柄映射。\n"
-                    + "无需修改 shortcuts.vdf，也不会重启 Steam 客户端。"
+                    "Steam 游戏默认通过本机 Steam 客户端启动，完整支持手柄映射、云存档、Steam 覆盖层与 Steam 成就，不会修改非 Steam 快捷方式或重启 Steam。"
+                    + customArgsNote
                     + tierNote;
                 officialSteamBanner.Visibility = Visibility.Visible;
                 nonSteamOptionsPanel.Visibility = Visibility.Collapsed;
@@ -2506,7 +2519,7 @@ public partial class MainWindow : Window
                         {
                             case SteamLaunchPreparationStatus.ReadyOfficialSteam:
                                 steamLiveStatusText.Foreground = runningGreenBrush;
-                                steamLiveStatusText.Text = $"Steam 客户端已就绪 · 将直接通过 {prep.LaunchUri} 启动";
+                                steamLiveStatusText.Text = "Steam 客户端已就绪 · 点击启动将直接通过 Steam 打开游戏";
                                 break;
                             case SteamLaunchPreparationStatus.ReadyNonSteamShortcut:
                                 steamLiveStatusText.Foreground = runningGreenBrush;
@@ -2819,10 +2832,10 @@ public partial class MainWindow : Window
             }
 
             GameLaunchMode chosenMode = GetSelectedLaunchMode();
-            bool isOfficialSteam = req.PlatformSource == PlatformSource.SteamLocal && parsedSteamId is > 0;
+            bool isOfficialSteam = GameSteamLaunchSettings.IsOfficialSteamLaunchTarget(req.PlatformSource, parsedSteamId);
             if (chosenMode == GameLaunchMode.Steam && !isOfficialSteam && req.AntiCheatTier >= AntiCheatTier.Tier2)
             {
-                validationText.Text = $"非 Steam 来源的 {req.AntiCheatTier} 游戏禁止启用「通过 Steam 启动」，请改回「直接启动（默认）」。";
+                validationText.Text = "非 Steam 来源的反作弊游戏不能启用「通过 Steam 启动」，请改回「直接启动」。";
                 validationText.Visibility = Visibility.Visible;
                 return;
             }

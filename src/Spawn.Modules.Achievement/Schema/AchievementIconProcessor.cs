@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using SkiaSharp;
 using Spawn.Contracts;
@@ -11,6 +12,27 @@ namespace Spawn.Modules.Achievement;
 /// </summary>
 public sealed class AchievementIconProcessor(SpawnPaths paths)
 {
+    public const string SteamPrimaryCommunityAssetsBaseUrl = "https://shared.fastly.steamstatic.com/community_assets/images/apps";
+    public const string SteamSecondaryCommunityAssetsBaseUrl = "https://shared.akamai.steamstatic.com/community_assets/images/apps";
+    private const string SteamLegacyCommunityPublicBaseUrl = "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps";
+
+    private static readonly HashSet<string> KnownSteamAchievementIconHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "shared.fastly.steamstatic.com",
+        "shared.akamai.steamstatic.com",
+        "steamcdn-a.akamaihd.net",
+        "cdn.akamai.steamstatic.com",
+        "cdn.cloudflare.steamstatic.com",
+        "cdn.fastly.steamstatic.com",
+        "media.steampowered.com",
+    };
+
+    private static readonly string[] SteamAchievementPathPrefixes =
+    [
+        "/community_assets/images/apps/",
+        "/steamcommunity/public/images/apps/",
+    ];
+
     // Rec.709 luminance weights (0.2126 R + 0.7152 G + 0.0722 B) slightly dimmed (0.78x) for clear locked distinction, alpha * 0.90
     private static readonly float[] Rec709GrayscaleColorMatrix =
     [
@@ -22,6 +44,8 @@ public sealed class AchievementIconProcessor(SpawnPaths paths)
 
     private const string FallbackSubdirectoryName = "_fallback";
     private static readonly Lock FallbackBadgeLock = new();
+
+    internal bool IsIsolatedOverride => paths.IsIsolatedOverride;
 
     public Task<IReadOnlyList<AchievementDefinitionDto>> CacheAndProcessIconsAsync(
         string schemaKey,
@@ -84,6 +108,217 @@ public sealed class AchievementIconProcessor(SpawnPaths paths)
 
         string normalized = path.Replace('/', '\\');
         return normalized.Contains($@"\{FallbackSubdirectoryName}\", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when any definition points to a shared procedural offline fallback badge
+    /// or references a cached local icon file that is missing from disk.
+    /// </summary>
+    public static bool NeedsIconRepair(IReadOnlyList<AchievementDefinitionDto>? definitions) =>
+        CountBrokenIcons(definitions) > 0;
+
+    /// <summary>
+    /// Counts how many color/gray icon slots across <paramref name="definitions"/> currently point to a
+    /// procedural offline fallback badge or a missing local cache file.
+    /// </summary>
+    public static int CountBrokenIcons(IReadOnlyList<AchievementDefinitionDto>? definitions)
+    {
+        if (definitions is null || definitions.Count == 0)
+        {
+            return 0;
+        }
+
+        int broken = 0;
+        foreach (var def in definitions)
+        {
+            if (NeedsSingleIconRepair(def.IconPath))
+            {
+                broken++;
+            }
+
+            if (NeedsSingleIconRepair(def.IconGrayPath))
+            {
+                broken++;
+            }
+        }
+
+        return broken;
+    }
+
+    /// <summary>
+    /// Builds a canonical modern Steam community_assets achievement icon URL from either a bare icon filename/hash
+    /// or an existing Steam CDN URL (upgrading legacy <c>steamcdn-a.akamaihd.net</c> / <c>cdn.akamai.steamstatic.com</c>
+    /// <c>/steamcommunity/public/images/apps/</c> URLs that return HTTP 404 on newer Steam apps).
+    /// Non-Steam URLs (e.g., GOG or test hosts) are returned unchanged.
+    /// </summary>
+    public static string? BuildCanonicalSteamAchievementIconUrl(int appId, string? iconHashOrUrl)
+    {
+        if (string.IsNullOrWhiteSpace(iconHashOrUrl))
+        {
+            return null;
+        }
+
+        string trimmed = iconHashOrUrl.Trim();
+        if (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            return CanonicalizeSteamAchievementIconUrl(trimmed);
+        }
+
+        if (appId <= 0)
+        {
+            return null;
+        }
+
+        string normalized = trimmed.Replace('\\', '/').TrimStart('/');
+        string appIdStr = appId.ToString(CultureInfo.InvariantCulture);
+        foreach (string prefix in SteamAchievementPathPrefixes)
+        {
+            string relPrefix = $"{prefix.TrimStart('/')}{appIdStr}/";
+            if (normalized.StartsWith(relPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                normalized = normalized[relPrefix.Length..].TrimStart('/');
+                break;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(normalized) || normalized.Contains("..", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return $"{SteamPrimaryCommunityAssetsBaseUrl}/{appIdStr}/{normalized}";
+    }
+
+    /// <summary>
+    /// Rewrites recognized Steam achievement icon CDN URLs to the modern primary
+    /// <c>shared.fastly.steamstatic.com/community_assets/images/apps/&lt;appId&gt;/&lt;file&gt;</c> endpoint.
+    /// Non-Steam URLs are returned unchanged.
+    /// </summary>
+    public static string? CanonicalizeSteamAchievementIconUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return null;
+        }
+
+        string trimmed = url.Trim();
+        if (TryParseSteamAchievementIconUrl(trimmed, out int appId, out string iconFileName))
+        {
+            return $"{SteamPrimaryCommunityAssetsBaseUrl}/{appId.ToString(CultureInfo.InvariantCulture)}/{iconFileName}";
+        }
+
+        return trimmed;
+    }
+
+    /// <summary>
+    /// Expands a recognized Steam achievement icon URL into an ordered, deduplicated CDN mirror list
+    /// (<c>shared.fastly</c> -&gt; <c>shared.akamai</c> -&gt; original URL -&gt; legacy <c>cdn.akamai</c>).
+    /// Non-Steam URLs return a single-element list containing only the original URL.
+    /// </summary>
+    public static IReadOnlyList<string> EnumerateCandidateDownloadUrls(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return [];
+        }
+
+        string trimmed = url.Trim();
+        if (!TryParseSteamAchievementIconUrl(trimmed, out int appId, out string iconFileName))
+        {
+            return [trimmed];
+        }
+
+        string appIdStr = appId.ToString(CultureInfo.InvariantCulture);
+        var candidates = new List<string>(4);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Add(string candidate)
+        {
+            if (seen.Add(candidate))
+            {
+                candidates.Add(candidate);
+            }
+        }
+
+        Add($"{SteamPrimaryCommunityAssetsBaseUrl}/{appIdStr}/{iconFileName}");
+        Add($"{SteamSecondaryCommunityAssetsBaseUrl}/{appIdStr}/{iconFileName}");
+        Add(trimmed);
+        Add($"{SteamLegacyCommunityPublicBaseUrl}/{appIdStr}/{iconFileName}");
+        return candidates;
+    }
+
+    public static bool TryParseSteamAchievementIconUrl(string? url, out int appId, out string iconFileName)
+    {
+        appId = 0;
+        iconFileName = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return false;
+        }
+
+        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out Uri? uri)
+            || (!uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                && !uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+            || !KnownSteamAchievementIconHosts.Contains(uri.Host))
+        {
+            return false;
+        }
+
+        string path = uri.AbsolutePath;
+        foreach (string prefix in SteamAchievementPathPrefixes)
+        {
+            if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            string remainder = path[prefix.Length..];
+            int slash = remainder.IndexOf('/');
+            if (slash <= 0 || slash >= remainder.Length - 1)
+            {
+                return false;
+            }
+
+            string appIdPart = remainder[..slash];
+            string filePart = remainder[(slash + 1)..].TrimStart('/');
+            if (int.TryParse(appIdPart, NumberStyles.None, CultureInfo.InvariantCulture, out int parsedAppId)
+                && parsedAppId > 0
+                && !string.IsNullOrWhiteSpace(filePart)
+                && !filePart.Contains("..", StringComparison.Ordinal))
+            {
+                appId = parsedAppId;
+                iconFileName = filePart;
+                return true;
+            }
+
+            return false;
+        }
+
+        return false;
+    }
+
+    private static bool NeedsSingleIconRepair(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        if (IsFallbackPlaceholderPath(path))
+        {
+            return true;
+        }
+
+        if (!path.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            && !path.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            && !File.Exists(path))
+        {
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -306,22 +541,47 @@ public sealed class AchievementIconProcessor(SpawnPaths paths)
                 return null;
             }
 
-            try
-            {
-                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                cts.CancelAfter(TimeSpan.FromSeconds(6));
-                using var resp = await httpClient.GetAsync(urlOrPath, HttpCompletionOption.ResponseContentRead, cts.Token).ConfigureAwait(false);
-                if (!resp.IsSuccessStatusCode)
-                {
-                    return null;
-                }
+            IReadOnlyList<string> candidates = EnumerateCandidateDownloadUrls(urlOrPath);
+            bool validateDecodedImage = candidates.Count > 1;
 
-                return await resp.Content.ReadAsByteArrayAsync(cts.Token).ConfigureAwait(false);
-            }
-            catch
+            foreach (string candidateUrl in candidates)
             {
-                return null;
+                ct.ThrowIfCancellationRequested();
+
+                try
+                {
+                    using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    cts.CancelAfter(TimeSpan.FromSeconds(6));
+                    using var resp = await httpClient.GetAsync(candidateUrl, HttpCompletionOption.ResponseContentRead, cts.Token).ConfigureAwait(false);
+                    if (!resp.IsSuccessStatusCode)
+                    {
+                        continue;
+                    }
+
+                    byte[] payload = await resp.Content.ReadAsByteArrayAsync(cts.Token).ConfigureAwait(false);
+                    if (payload.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    if (validateDecodedImage && !IsDecodableImage(payload))
+                    {
+                        continue;
+                    }
+
+                    return payload;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch
+                {
+                    // Try the next CDN mirror on timeout/transient failure.
+                }
             }
+
+            return null;
         }
 
         if (File.Exists(urlOrPath))
@@ -330,6 +590,24 @@ public sealed class AchievementIconProcessor(SpawnPaths paths)
         }
 
         return null;
+    }
+
+    private static bool IsDecodableImage(ReadOnlySpan<byte> encodedBytes)
+    {
+        if (encodedBytes.IsEmpty)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var bmp = SKBitmap.Decode(encodedBytes);
+            return bmp is { Width: > 0, Height: > 0 };
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static byte[]? NormalizeToPngBytes(ReadOnlySpan<byte> encodedBytes)

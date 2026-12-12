@@ -18,7 +18,7 @@
     <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageVersion Include="SkiaSharp" Version="3.119.4" />
     <PackageVersion Include="Google.Protobuf" Version="3.36.2" />
-    <PackageVersion Include="NAudio.Wasapi" Version="2.4.0" />
+    <PackageVersion Include="NAudio.Wasapi" Version="3.3.0" />
 
     <!-- M3 Progress Module & Trainer Worker (MIT) -->
     <PackageVersion Include="SharpCompress" Version="0.50.11" />

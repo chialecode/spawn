@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -67,11 +68,25 @@ public sealed class GameDataManagementOptions
             ? Path.GetFullPath(UserProfileOverride)
             : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
+    private static readonly Guid FolderIdLocalAppDataLow = new("A520A1A4-1780-4FF6-BD18-167343C5AF16");
+    private static readonly Guid FolderIdSavedGames = new("4C5C32FF-BB9D-43B0-B5B4-2D72E54EAAA4");
+    private static readonly Guid FolderIdPublicDocuments = new("ED4824AF-DCE4-45A8-81E2-FC7965083634");
+
     public string ResolveLocalLow()
     {
         if (!string.IsNullOrWhiteSpace(LocalLowOverride))
         {
             return Path.GetFullPath(LocalLowOverride);
+        }
+
+        // Preserve isolated test sandboxes whenever UserProfileOverride is explicitly configured.
+        if (string.IsNullOrWhiteSpace(UserProfileOverride))
+        {
+            string? known = TryResolveWindowsKnownFolder(FolderIdLocalAppDataLow);
+            if (!string.IsNullOrWhiteSpace(known))
+            {
+                return known;
+            }
         }
 
         string profile = ResolveUserProfile();
@@ -85,6 +100,15 @@ public sealed class GameDataManagementOptions
         if (!string.IsNullOrWhiteSpace(PublicDocumentsOverride))
         {
             return Path.GetFullPath(PublicDocumentsOverride);
+        }
+
+        if (string.IsNullOrWhiteSpace(UserProfileOverride))
+        {
+            string? known = TryResolveWindowsKnownFolder(FolderIdPublicDocuments);
+            if (!string.IsNullOrWhiteSpace(known))
+            {
+                return known;
+            }
         }
 
         string commonDocs = Environment.GetFolderPath(Environment.SpecialFolder.CommonDocuments);
@@ -123,11 +147,59 @@ public sealed class GameDataManagementOptions
             return Path.GetFullPath(SavedGamesOverride);
         }
 
+        // Preserve isolated test sandboxes whenever UserProfileOverride is explicitly configured.
+        if (string.IsNullOrWhiteSpace(UserProfileOverride))
+        {
+            string? known = TryResolveWindowsKnownFolder(FolderIdSavedGames);
+            if (!string.IsNullOrWhiteSpace(known))
+            {
+                return known;
+            }
+        }
+
         string profile = ResolveUserProfile();
         return string.IsNullOrWhiteSpace(profile)
             ? string.Empty
             : Path.Combine(profile, "Saved Games");
     }
+
+    private static string? TryResolveWindowsKnownFolder(Guid folderId)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return null;
+        }
+
+        nint pszPath = 0;
+        try
+        {
+            int hr = SHGetKnownFolderPath(ref folderId, dwFlags: 0, hToken: 0, out pszPath);
+            if (hr == 0 && pszPath != 0)
+            {
+                string? raw = Marshal.PtrToStringUni(pszPath);
+                if (!string.IsNullOrWhiteSpace(raw))
+                {
+                    return Path.TrimEndingDirectorySeparator(Path.GetFullPath(raw.Trim()));
+                }
+            }
+        }
+        catch
+        {
+            // Fall back cleanly to Environment.GetFolderPath / UserProfile.
+        }
+        finally
+        {
+            if (pszPath != 0)
+            {
+                Marshal.FreeCoTaskMem(pszPath);
+            }
+        }
+
+        return null;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHGetKnownFolderPath(ref Guid rfid, uint dwFlags, nint hToken, out nint ppszPath);
 
     public string ResolveProgramData() =>
         !string.IsNullOrWhiteSpace(ProgramDataOverride)
@@ -1147,8 +1219,14 @@ public static partial class PcGamingWikiRuleParser
     private static List<(GameDataCategory, string)> ExpandWildcardFilesystemPaths(
         string patternWithSentinel,
         string sentinel,
-        GameDataCategory category)
+        GameDataCategory category,
+        int depth = 0)
     {
+        if (depth > 3)
+        {
+            return [];
+        }
+
         int idx = patternWithSentinel.IndexOf(sentinel, StringComparison.Ordinal);
         if (idx <= 0)
         {
@@ -1164,6 +1242,7 @@ public static partial class PcGamingWikiRuleParser
         }
 
         var expanded = new List<(GameDataCategory, string)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
             foreach (string childDir in Directory.EnumerateDirectories(prefixDir))
@@ -1178,12 +1257,29 @@ public static partial class PcGamingWikiRuleParser
                     ? childDir
                     : Path.Combine(childDir, suffix);
 
+                if (combined.Contains(sentinel, StringComparison.Ordinal))
+                {
+                    foreach (var nested in ExpandWildcardFilesystemPaths(combined, sentinel, category, depth + 1))
+                    {
+                        if (seen.Add(nested.Item2))
+                        {
+                            expanded.Add(nested);
+                        }
+                    }
+
+                    continue;
+                }
+
                 if (combined.Contains('*') || combined.Contains('?'))
                 {
                     combined = Path.GetDirectoryName(combined) ?? combined;
                 }
 
-                expanded.Add((category, Path.TrimEndingDirectorySeparator(Path.GetFullPath(combined))));
+                string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(combined));
+                if (seen.Add(full))
+                {
+                    expanded.Add((category, full));
+                }
             }
         }
         catch

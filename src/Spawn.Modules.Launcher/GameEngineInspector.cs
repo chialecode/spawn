@@ -20,7 +20,13 @@ public sealed record DetectedSteamEmulatorInfo(
     string ChannelLabel,
     int? SteamAppId,
     string? ConfigFilePath,
-    string? LocalStorageCustomPath);
+    string? LocalStorageCustomPath)
+{
+    public string? CustomSavesFolderName { get; init; }
+    public string? CustomLocalSavePath { get; init; }
+    public bool SceneLocalSaveEnabled { get; init; }
+    public string? EmulatorDirectoryPath { get; init; }
+}
 
 /// <summary>
 /// Inspects Unity (<c>*_Data\app.info</c>), Unreal Engine (<c>Engine\</c> + <c>Binaries\</c>),
@@ -91,6 +97,7 @@ public static partial class GameEngineInspector
         "tenoke.ini",
         "codex.ini",
         "rune.ini",
+        "plaza.ini",
         "flt.ini",
         "ColdClientLoader.ini",
         "ALI213.ini",
@@ -99,6 +106,7 @@ public static partial class GameEngineInspector
         "hlm.ini",
         "skidrow.ini",
         "SmartSteamEmu.ini",
+        "cream_api.ini",
         "configs.main.ini",
         "configs.app.ini",
         "configs.user.ini",
@@ -112,6 +120,15 @@ public static partial class GameEngineInspector
 
     [GeneratedRegex(@"^\s*LocalStorage\s*=\s*(.+?)\s*$", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex IniLocalStorageRegex();
+
+    [GeneratedRegex(@"^\s*LocalSave\s*=\s*(1|true|yes)\b", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex IniLocalSaveFlagRegex();
+
+    [GeneratedRegex(@"^\s*saves_folder_name\s*=\s*(.+?)\s*$", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex GbeSavesFolderNameRegex();
+
+    [GeneratedRegex(@"^\s*local_save_path\s*=\s*(.+?)\s*$", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex GbeLocalSavePathRegex();
 
     public static bool ShouldSkipAssetDirectory(string directoryName) =>
         SkippedAssetDirectoryNames.Contains(directoryName);
@@ -370,6 +387,7 @@ public static partial class GameEngineInspector
         bool hasSteamSettingsFolder = false;
         bool hasGbeForkConfig = false;
         bool hasSteamDataFolder = Directory.Exists(Path.Combine(installDir, "SteamData"));
+        bool hasSteamEmuFolder = Directory.Exists(Path.Combine(installDir, "SteamEmu"));
 
         int? txtAppId = null;
         int? realIniAppId = null;
@@ -378,6 +396,10 @@ public static partial class GameEngineInspector
         string? primaryConfigPath = null;
         string? detectedIniFlavor = null;
         string? localStorageCustomPath = null;
+        string? customSavesFolderName = null;
+        string? customLocalSavePath = null;
+        bool sceneLocalSaveEnabled = false;
+        string? emulatorDirectoryPath = null;
 
         foreach (string filePath in files)
         {
@@ -430,10 +452,30 @@ public static partial class GameEngineInspector
                     txtAppId ??= parsed;
                 }
             }
+            else if (fileName.Equals("local_save.txt", StringComparison.OrdinalIgnoreCase))
+            {
+                hasSteamSettingsFolder = true;
+                try
+                {
+                    string rel = File.ReadAllText(filePath).Trim().Trim('"', '\'');
+                    string dllDir = Path.GetDirectoryName(filePath) ?? installDir;
+                    string resolved = string.IsNullOrWhiteSpace(rel)
+                        ? Path.Combine(dllDir, "steam_saves")
+                        : (Path.IsPathRooted(rel) ? rel : Path.Combine(dllDir, rel));
+                    customLocalSavePath ??= resolved;
+                    emulatorDirectoryPath ??= dllDir;
+                }
+                catch
+                {
+                    // Ignore unreadable local_save.txt.
+                }
+            }
             else if (EmulatorConfigNames.Contains(fileName, StringComparer.OrdinalIgnoreCase))
             {
                 primaryConfigPath ??= filePath;
-                var (realId, genId, iniFlavorHint, localStorage) = ParseEmulatorIniDetails(filePath, fileName);
+                emulatorDirectoryPath ??= Path.GetDirectoryName(filePath);
+                var (realId, genId, iniFlavorHint, localStorage, savesFolderName, gbeLocalSave, localSaveEnabled) =
+                    ParseEmulatorIniDetails(filePath, fileName, installDir);
                 if (realId is > 0 and not 480)
                 {
                     realIniAppId ??= realId;
@@ -450,6 +492,9 @@ public static partial class GameEngineInspector
 
                 detectedIniFlavor ??= iniFlavorHint;
                 localStorageCustomPath ??= localStorage;
+                customSavesFolderName ??= savesFolderName;
+                customLocalSavePath ??= gbeLocalSave;
+                sceneLocalSaveEnabled |= localSaveEnabled;
             }
         }
 
@@ -483,6 +528,10 @@ public static partial class GameEngineInspector
         {
             flavor = "TENOKE";
         }
+        else if (hasSteamEmuFolder)
+        {
+            flavor = "SKIDROW";
+        }
         else if (hasFltFile)
         {
             flavor = "FLT";
@@ -495,6 +544,7 @@ public static partial class GameEngineInspector
             {
                 "CODEX" => "CODEX 离线成就监听 · 就绪",
                 "RUNE" => "RUNE 离线成就监听 · 就绪",
+                "PLAZA" => "PLAZA 离线成就监听 · 就绪",
                 "gbe_fork" => "Goldberg GSE · 就绪",
                 "Goldberg" => "Goldberg 离线成就监听 · 就绪",
                 "TENOKE" => "TENOKE 离线成就监听 · 就绪",
@@ -502,6 +552,8 @@ public static partial class GameEngineInspector
                 "ALI213" => "ALI213 离线成就监听 · 就绪",
                 "3DM" => "3DM 离线成就监听 · 就绪",
                 "SSE" => "SmartSteamEmu 监听 · 就绪",
+                "SKIDROW" => "SKIDROW 离线成就监听 · 就绪",
+                "CreamAPI" => "CreamAPI 离线成就监听 · 就绪",
                 _ => $"{flavor} 离线成就监听 · 就绪",
             };
 
@@ -510,7 +562,13 @@ public static partial class GameEngineInspector
                 ChannelLabel: label,
                 SteamAppId: resolvedAppId,
                 ConfigFilePath: primaryConfigPath,
-                LocalStorageCustomPath: localStorageCustomPath);
+                LocalStorageCustomPath: localStorageCustomPath)
+            {
+                CustomSavesFolderName = customSavesFolderName,
+                CustomLocalSavePath = customLocalSavePath,
+                SceneLocalSaveEnabled = sceneLocalSaveEnabled,
+                EmulatorDirectoryPath = emulatorDirectoryPath,
+            };
         }
 
         return (emuInfo, resolvedAppId, hasSteamApiDll, hasGbeForkBackup);
@@ -550,9 +608,17 @@ public static partial class GameEngineInspector
         return null;
     }
 
-    private static (int? RealId, int? GenericId, string? FlavorHint, string? LocalStorage) ParseEmulatorIniDetails(
+    private static (
+        int? RealId,
+        int? GenericId,
+        string? FlavorHint,
+        string? LocalStorage,
+        string? CustomSavesFolderName,
+        string? CustomLocalSavePath,
+        bool SceneLocalSaveEnabled) ParseEmulatorIniDetails(
         string filePath,
-        string fileName)
+        string fileName,
+        string installDir)
     {
         string? flavorHint = fileName.ToLowerInvariant() switch
         {
@@ -560,9 +626,12 @@ public static partial class GameEngineInspector
             "tenoke.ini" => "TENOKE",
             "codex.ini" => "CODEX",
             "rune.ini" => "RUNE",
+            "plaza.ini" => "PLAZA",
             "ali213.ini" or "valve.ini" => "ALI213",
             "3dmgame.ini" => "3DM",
             "smartsteamemu.ini" => "SSE",
+            "skidrow.ini" => "SKIDROW",
+            "cream_api.ini" => "CreamAPI",
             "coldclientloader.ini" or "configs.main.ini" or "configs.app.ini" or "configs.user.ini" => "gbe_fork",
             _ => null,
         };
@@ -577,6 +646,10 @@ public static partial class GameEngineInspector
                     || content.Contains("=-RUNE-", StringComparison.OrdinalIgnoreCase))
                 {
                     flavorHint = "RUNE";
+                }
+                else if (content.Contains(@"\Steam\PLAZA\", StringComparison.OrdinalIgnoreCase))
+                {
+                    flavorHint = "PLAZA";
                 }
                 else if (content.Contains(@"\Steam\CODEX\", StringComparison.OrdinalIgnoreCase))
                 {
@@ -617,18 +690,49 @@ public static partial class GameEngineInspector
             var lsMatch = IniLocalStorageRegex().Match(content);
             if (lsMatch.Success)
             {
-                string rawLs = lsMatch.Groups[1].Value.Trim();
+                string rawLs = lsMatch.Groups[1].Value.Trim().Trim('"', '\'');
                 if (!rawLs.StartsWith('#') && !rawLs.StartsWith(';') && rawLs.Length > 0)
                 {
                     localStorage = rawLs;
                 }
             }
 
-            return (realId, genericId, flavorHint, localStorage);
+            string? customSavesFolderName = null;
+            string? customLocalSavePath = null;
+            if (fileName.Equals("configs.user.ini", StringComparison.OrdinalIgnoreCase))
+            {
+                var folderMatch = GbeSavesFolderNameRegex().Match(content);
+                if (folderMatch.Success)
+                {
+                    string rawFolder = folderMatch.Groups[1].Value.Trim().Trim('"', '\'');
+                    if (!rawFolder.StartsWith('#') && !rawFolder.StartsWith(';') && rawFolder.Length > 0)
+                    {
+                        customSavesFolderName = rawFolder;
+                    }
+                }
+
+                var localMatch = GbeLocalSavePathRegex().Match(content);
+                if (localMatch.Success)
+                {
+                    string rawLocal = localMatch.Groups[1].Value.Trim().Trim('"', '\'');
+                    if (!rawLocal.StartsWith('#') && !rawLocal.StartsWith(';') && rawLocal.Length > 0)
+                    {
+                        string settingsDir = Path.GetDirectoryName(filePath) ?? installDir;
+                        string baseDir = Directory.GetParent(settingsDir)?.FullName ?? installDir;
+                        customLocalSavePath = Path.IsPathRooted(rawLocal)
+                            ? rawLocal
+                            : Path.Combine(baseDir, rawLocal);
+                    }
+                }
+            }
+
+            bool sceneLocalSaveEnabled = IniLocalSaveFlagRegex().IsMatch(content);
+
+            return (realId, genericId, flavorHint, localStorage, customSavesFolderName, customLocalSavePath, sceneLocalSaveEnabled);
         }
         catch
         {
-            return (null, null, flavorHint, null);
+            return (null, null, flavorHint, null, null, null, false);
         }
     }
 }

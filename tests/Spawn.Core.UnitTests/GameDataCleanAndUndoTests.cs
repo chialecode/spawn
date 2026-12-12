@@ -1438,6 +1438,720 @@ public sealed class GameDataCleanAndUndoTests
         }
     }
 
+    [Fact]
+    public async Task GameData_RuneAndSceneEmulatorResiduals_DetectsCleansRemovesAppIdFolderAndRestores100Percent()
+    {
+        await using var sandbox = new TestSandbox();
+        await sandbox.Database.InitializeAsync();
+
+        string testRegSubRoot = $"SpawnTests_{Guid.NewGuid():N}";
+        var options = CreateSandboxGameDataOptions(sandbox, $@"Software\{testRegSubRoot}");
+
+        string vsDir = sandbox.CreateSubDirectory("games", "Vampire Survivors");
+        await File.WriteAllBytesAsync(Path.Combine(vsDir, "VampireSurvivors.exe"), new byte[2048]);
+        await File.WriteAllBytesAsync(Path.Combine(vsDir, "UnityPlayer.dll"), new byte[1024]);
+        string dataDir = Directory.CreateDirectory(Path.Combine(vsDir, "VampireSurvivors_Data")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(dataDir, "app.info"), "poncle\nVampire Survivors\n", Encoding.UTF8);
+        string pluginsDir = Directory.CreateDirectory(Path.Combine(dataDir, "Plugins", "x86_64")).FullName;
+        await File.WriteAllBytesAsync(Path.Combine(pluginsDir, "steam_api64.rne"), [0x4D, 0x5A]);
+        await File.WriteAllTextAsync(Path.Combine(pluginsDir, "steam_emu.ini"), "[Settings]\nAppId=1794680\nUserName=RUNE\n", Encoding.UTF8);
+
+        var game = new GameRecord
+        {
+            GameId = SpawnId.NewUlid(),
+            Title = "Vampire Survivors - 吸血鬼幸存者",
+            InstallDir = vsDir,
+            ExecutableRelPath = "VampireSurvivors.exe",
+            PlatformSource = PlatformSource.Steamrip,
+            SteamAppId = 1794680,
+            AchievementCaptureMode = AchievementCaptureMode.SteamEmulator,
+        };
+        await sandbox.Database.UpsertGameAsync(game);
+
+        // Seed realistic RUNE\1794680 folder including sibling files/dirs that previously blocked folder removal
+        string runeParent = Directory.CreateDirectory(Path.Combine(options.PublicDocumentsOverride!, "Steam", "RUNE")).FullName;
+        string runeAppDir = Directory.CreateDirectory(Path.Combine(runeParent, "1794680")).FullName;
+        string runeRemoteDir = Directory.CreateDirectory(Path.Combine(runeAppDir, "remote")).FullName;
+        string runeLocalDir = Directory.CreateDirectory(Path.Combine(runeAppDir, "local")).FullName;
+        string runeSaveFile = Path.Combine(runeRemoteDir, "SaveData");
+        string runeAchFile = Path.Combine(runeAppDir, "achievements.ini");
+        string runeMappingsFile = Path.Combine(runeAppDir, "filemappings.ini");
+        string runeLeaderboardsFile = Path.Combine(runeAppDir, "leaderboards.ini");
+
+        await File.WriteAllTextAsync(runeSaveFile, "RUNE_SAVE_PAYLOAD", Encoding.UTF8);
+        await File.WriteAllTextAsync(runeAchFile, "[SteamAchievements]\nCount=0\n", Encoding.UTF8);
+        await File.WriteAllTextAsync(runeMappingsFile, "[Mapping]\nsavedata=SaveData\n", Encoding.UTF8);
+        await File.WriteAllTextAsync(runeLeaderboardsFile, "[SteamLeaderboards]\nCount=0\n", Encoding.UTF8);
+        // Mark leaderboards.ini read-only to verify safe attribute clearing before deletion
+        File.SetAttributes(runeLeaderboardsFile, File.GetAttributes(runeLeaderboardsFile) | FileAttributes.ReadOnly);
+
+        var service = new GameDataManagementService(sandbox.Database, sandbox.Paths, new ControllableLaunchServiceStub(), options: options);
+
+        // 1. All 5 RUNE targets (remote, achievements.ini, local, filemappings.ini, leaderboards.ini) must be discovered & default-selected.
+        var inspected = await service.InspectGameDataAsync(game.GameId);
+        foreach (string expected in new[] { runeRemoteDir, runeAchFile, runeLocalDir, runeMappingsFile, runeLeaderboardsFile })
+        {
+            var entry = Assert.Single(inspected, e => string.Equals(e.PathOrRegistryKey, expected, StringComparison.OrdinalIgnoreCase));
+            Assert.True(entry.Exists, $"Expected Exists=true for {expected}");
+            Assert.True(entry.IsSafeToClean, $"Expected IsSafeToClean=true for {expected}");
+            Assert.True(entry.DefaultSelected, $"Expected DefaultSelected=true for {expected}");
+        }
+
+        // 2. Simulate partial prior cleanup where remote + achievements.ini were already removed: residuals must STILL be surfaced!
+        Directory.Delete(runeRemoteDir, recursive: true);
+        File.Delete(runeAchFile);
+        var partialInspected = await service.InspectGameDataAsync(game.GameId);
+        Assert.Contains(partialInspected, e => string.Equals(e.PathOrRegistryKey, runeLocalDir, StringComparison.OrdinalIgnoreCase) && e.Exists);
+        Assert.Contains(partialInspected, e => string.Equals(e.PathOrRegistryKey, runeMappingsFile, StringComparison.OrdinalIgnoreCase) && e.Exists);
+        Assert.Contains(partialInspected, e => string.Equals(e.PathOrRegistryKey, runeLeaderboardsFile, StringComparison.OrdinalIgnoreCase) && e.Exists);
+
+        // Clean remaining residuals -> entire RUNE\1794680 directory MUST be removed, while shared RUNE parent stays intact!
+        var partialClean = await service.CleanGameDataAsync(new GameDataCleanRequest
+        {
+            GameId = game.GameId,
+            EntryIds = partialInspected.Where(e => e.Exists && e.IsSafeToClean).Select(e => e.EntryId).ToList(),
+            ResetSpawnAchievementsAndPlaytime = false,
+            CreateUndoBackup = true,
+        });
+        Assert.True(partialClean.Succeeded, partialClean.Message);
+        Assert.False(Directory.Exists(runeAppDir));
+        Assert.True(Directory.Exists(runeParent));
+
+        // 3. Undo restore brings back local\, filemappings.ini, and leaderboards.ini cleanly,
+        //    AND removes the consumed ReadOnly snapshot directory from TrashDir so GetLatestUndoSnapshotAsync returns null!
+        var restoreRes = await service.RestoreLastCleanupAsync(game.GameId);
+        Assert.True(restoreRes.Succeeded, restoreRes.Message);
+        Assert.True(Directory.Exists(runeLocalDir));
+        Assert.True(File.Exists(runeMappingsFile));
+        Assert.True(File.Exists(runeLeaderboardsFile));
+        Assert.Equal("[Mapping]\nsavedata=SaveData\n", await File.ReadAllTextAsync(runeMappingsFile));
+        Assert.Null(await service.GetLatestUndoSnapshotAsync(game.GameId));
+
+        // 3b. Re-clean with ReadOnly leaderboards.ini and verify PurgeTrashSnapshotsAsync succeeds without UnauthorizedAccessException!
+        File.SetAttributes(runeLeaderboardsFile, FileAttributes.ReadOnly);
+        var reinspected = await service.InspectGameDataAsync(game.GameId);
+        var recleanRes = await service.CleanGameDataAsync(new GameDataCleanRequest
+        {
+            GameId = game.GameId,
+            EntryIds = reinspected.Where(e => e.Exists && e.IsSafeToClean).Select(e => e.EntryId).ToList(),
+            ResetSpawnAchievementsAndPlaytime = false,
+            CreateUndoBackup = true,
+        });
+        Assert.True(recleanRes.Succeeded, recleanRes.Message);
+        Assert.NotNull(await service.GetLatestUndoSnapshotAsync(game.GameId));
+
+        var purgeRes = await service.PurgeTrashSnapshotsAsync(game.GameId);
+        Assert.True(purgeRes.Succeeded, purgeRes.Message);
+        Assert.True(purgeRes.DeletedSnapshotCount >= 1);
+        Assert.Null(await service.GetLatestUndoSnapshotAsync(game.GameId));
+
+        // 4. Empty leftover RUNE\1794680 directory (0 children) is also detected and removable!
+        Directory.CreateDirectory(runeAppDir);
+        Assert.True(Directory.Exists(runeAppDir));
+
+        var emptyInspected = await service.InspectGameDataAsync(game.GameId);
+        var emptyDirEntry = Assert.Single(emptyInspected, e => string.Equals(e.PathOrRegistryKey, runeAppDir, StringComparison.OrdinalIgnoreCase));
+        Assert.True(emptyDirEntry.Exists);
+        Assert.True(emptyDirEntry.IsSafeToClean);
+
+        var emptyClean = await service.CleanGameDataAsync(new GameDataCleanRequest
+        {
+            GameId = game.GameId,
+            EntryIds = [emptyDirEntry.EntryId],
+            ResetSpawnAchievementsAndPlaytime = false,
+            CreateUndoBackup = true,
+        });
+        Assert.True(emptyClean.Succeeded, emptyClean.Message);
+        Assert.False(Directory.Exists(runeAppDir));
+        Assert.True(Directory.Exists(runeParent));
+    }
+
+    [Fact]
+    public async Task GameData_ExpandedEmulatorsSteamUserdataAndMissingInstallDir_DetectsAllSourcesWhileEnforcingSafetyFences()
+    {
+        await using var sandbox = new TestSandbox();
+        await sandbox.Database.InitializeAsync();
+
+        string testRegSubRoot = $"SpawnTests_{Guid.NewGuid():N}";
+        string hkcuPrefix = $@"Software\{testRegSubRoot}";
+        var options = CreateSandboxGameDataOptions(sandbox, hkcuPrefix);
+
+        try
+        {
+            // Game whose InstallDir has ALREADY been deleted from disk (e.g. user deleted folder before cleaning leftover saves)
+            string missingInstallDir = Path.Combine(sandbox.RootDirectory, "games", "DeletedVampireCopy");
+            var game = new GameRecord
+            {
+                GameId = SpawnId.NewUlid(),
+                Title = "Vampire Survivors - 吸血鬼幸存者",
+                InstallDir = missingInstallDir,
+                ExecutableRelPath = "VampireSurvivors.exe",
+                PlatformSource = PlatformSource.Steamrip,
+                SteamAppId = 1794680,
+            };
+            await sandbox.Database.UpsertGameAsync(game);
+
+            // Seed Steam userdata (remote + local + remotecache.vdf) AND Steam screenshots (760 — MUST NEVER be touched!)
+            string steamUidDir = Directory.CreateDirectory(Path.Combine(options.SteamInstallDirOverride!, "userdata", "123456789")).FullName;
+            string steamAppDir = Directory.CreateDirectory(Path.Combine(steamUidDir, "1794680")).FullName;
+            string steamRemote = Directory.CreateDirectory(Path.Combine(steamAppDir, "remote")).FullName;
+            string steamLocal = Directory.CreateDirectory(Path.Combine(steamAppDir, "local")).FullName;
+            string steamRemoteCache = Path.Combine(steamAppDir, "remotecache.vdf");
+            await File.WriteAllTextAsync(Path.Combine(steamRemote, "SaveData"), "STEAM_SAVE");
+            await File.WriteAllTextAsync(Path.Combine(steamLocal, "local.cfg"), "STEAM_LOCAL");
+            await File.WriteAllTextAsync(steamRemoteCache, "\"1794680\" {}");
+
+            string steamScreenshotsDir = Directory.CreateDirectory(Path.Combine(steamUidDir, "760", "remote", "1794680", "screenshots")).FullName;
+            string screenshotFile = Path.Combine(steamScreenshotsDir, "shot01.jpg");
+            await File.WriteAllBytesAsync(screenshotFile, [0xFF, 0xD8, 0xFF]);
+
+            // Seed expanded offline emulator roots
+            string plazaAppDir = Directory.CreateDirectory(Path.Combine(options.PublicDocumentsOverride!, "Steam", "PLAZA", "1794680")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(Directory.CreateDirectory(Path.Combine(plazaAppDir, "remote")).FullName, "p.sav"), "PLAZA");
+            string dynamicGroupDir = Directory.CreateDirectory(Path.Combine(options.PublicDocumentsOverride!, "Steam", "CHRONOS", "1794680")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(dynamicGroupDir, "stats.ini"), "CHRONOS");
+            string appDataTenokeDir = Directory.CreateDirectory(Path.Combine(options.AppDataRoamingOverride!, "Steam", "TENOKE", "1794680")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(appDataTenokeDir, "stats.ini"), "APPDATA_TENOKE");
+            string appDataEmpressDir = Directory.CreateDirectory(Path.Combine(options.AppDataRoamingOverride!, "Steam", "EMPRESS", "1794680")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(appDataEmpressDir, "stats.ini"), "APPDATA_EMPRESS");
+            string rldAppDir = Directory.CreateDirectory(Path.Combine(options.ProgramDataOverride!, "Steam", "RLD!", "1794680")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(rldAppDir, "rld.sav"), "RLD");
+            string empressAppDataDir = Directory.CreateDirectory(Path.Combine(options.AppDataRoamingOverride!, "EMPRESS", "1794680")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(empressAppDataDir, "emp.sav"), "EMPRESS");
+            string fltDir = Directory.CreateDirectory(Path.Combine(options.AppDataRoamingOverride!, "FLT", "1794680")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(fltDir, "flt.sav"), "FLT");
+            string razorDir = Directory.CreateDirectory(Path.Combine(options.AppDataRoamingOverride!, ".1911", "1794680")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(razorDir, "1911.sav"), "1911");
+            string creamDir = Directory.CreateDirectory(Path.Combine(options.AppDataRoamingOverride!, "CreamAPI", "1794680")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(creamDir, "cream.cfg"), "CREAM");
+            string skidrowDocsDir = Directory.CreateDirectory(Path.Combine(options.UserDocumentsOverride!, "SKIDROW", "1794680")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(skidrowDocsDir, "achiev.ini"), "SKIDROW");
+
+            // Seed GreenLuma HKCU key + Unity LocalLow + Saved Games + HKCU PlayerPrefs (all discovered even with missing InstallDir!)
+            string glSubKey = $@"{hkcuPrefix}\GLR\AppID\1794680";
+            using (var glKey = Registry.CurrentUser.CreateSubKey(glSubKey, writable: true))
+            {
+                glKey!.SetValue("ACH_1", 1, RegistryValueKind.DWord);
+            }
+
+            string poncleRegSubKey = $@"{hkcuPrefix}\poncle\Vampire Survivors";
+            using (var regKey = Registry.CurrentUser.CreateSubKey(poncleRegSubKey, writable: true))
+            {
+                regKey!.SetValue("Volume", 80, RegistryValueKind.DWord);
+            }
+
+            string localLowDir = Directory.CreateDirectory(Path.Combine(options.LocalLowOverride!, "poncle", "Vampire Survivors")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(localLowDir, "prefs.bin"), "PREFS");
+            string savedGamesDir = Directory.CreateDirectory(Path.Combine(options.SavedGamesOverride!, "Vampire Survivors")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(savedGamesDir, "slot1.sav"), "SAVED_GAMES");
+
+            // Verify safety fence blocks Steam 760 screenshots & GreenLuma shared container root!
+            var identity = GameDataTargetIdentity.FromGame(game);
+            Assert.False(GameDataSafetyFence.ValidateFilesystemTarget(steamScreenshotsDir, missingInstallDir, identity, sandbox.Paths, options).IsSafe);
+            Assert.False(GameDataSafetyFence.ValidateTrustedSaveTarget(steamScreenshotsDir, missingInstallDir, sandbox.Paths, options).IsSafe);
+            Assert.False(GameDataSafetyFence.ValidateRegistryTarget($@"HKCU\{hkcuPrefix}\GLR\AppID", options).IsSafe);
+            Assert.True(GameDataSafetyFence.ValidateRegistryTarget($@"HKCU\{glSubKey}", options).IsSafe);
+            Assert.False(GameDataSafetyFence.ValidateFilesystemTarget(Path.Combine(options.PublicDocumentsOverride!, "Steam", "PLAZA"), missingInstallDir, identity, sandbox.Paths, options).IsSafe);
+            Assert.False(GameDataSafetyFence.ValidateFilesystemTarget(Path.Combine(options.AppDataRoamingOverride!, "FLT"), missingInstallDir, identity, sandbox.Paths, options).IsSafe);
+
+            var service = new GameDataManagementService(sandbox.Database, sandbox.Paths, new ControllableLaunchServiceStub(), options: options);
+            var entries = await service.InspectGameDataAsync(game.GameId);
+
+            // Assert Steam 760 screenshots never appear
+            Assert.DoesNotContain(entries, e => e.PathOrRegistryKey.Contains(@"\760\", StringComparison.OrdinalIgnoreCase));
+
+            // Assert ALL expanded targets were discovered despite missing InstallDir
+            foreach (string expected in new[]
+            {
+                steamRemote,
+                steamLocal,
+                steamRemoteCache,
+                Path.Combine(plazaAppDir, "remote"),
+                Path.Combine(dynamicGroupDir, "stats.ini"),
+                Path.Combine(appDataTenokeDir, "stats.ini"),
+                Path.Combine(appDataEmpressDir, "stats.ini"),
+                rldAppDir,
+                empressAppDataDir,
+                fltDir,
+                razorDir,
+                creamDir,
+                skidrowDocsDir,
+                localLowDir,
+                savedGamesDir,
+                $@"HKCU\{glSubKey}",
+                $@"HKCU\{poncleRegSubKey}",
+            })
+            {
+                Assert.Contains(entries, e => string.Equals(e.PathOrRegistryKey, expected, StringComparison.OrdinalIgnoreCase) && e.Exists && e.IsSafeToClean);
+            }
+
+            // One-click clean all existing safe items -> removes everything including steamAppDir, leaves screenshotFile 100% untouched!
+            var cleanRes = await service.CleanGameDataAsync(new GameDataCleanRequest
+            {
+                GameId = game.GameId,
+                EntryIds = entries.Where(e => e.Exists && e.IsSafeToClean).Select(e => e.EntryId).ToList(),
+                ResetSpawnAchievementsAndPlaytime = false,
+                CreateUndoBackup = true,
+            });
+            Assert.True(cleanRes.Succeeded, cleanRes.Message);
+            Assert.False(Directory.Exists(steamAppDir));
+            Assert.False(Directory.Exists(localLowDir));
+            Assert.False(Directory.Exists(savedGamesDir));
+            Assert.False(Directory.Exists(rldAppDir));
+            Assert.False(Directory.Exists(dynamicGroupDir));
+            Assert.Null(Registry.CurrentUser.OpenSubKey(glSubKey, writable: false));
+            Assert.Null(Registry.CurrentUser.OpenSubKey(poncleRegSubKey, writable: false));
+            Assert.True(File.Exists(screenshotFile));
+
+            // Restore brings everything back
+            var restoreRes = await service.RestoreLastCleanupAsync(game.GameId);
+            Assert.True(restoreRes.Succeeded, restoreRes.Message);
+            Assert.True(File.Exists(steamRemoteCache));
+            Assert.True(File.Exists(Path.Combine(localLowDir, "prefs.bin")));
+            Assert.NotNull(Registry.CurrentUser.OpenSubKey(glSubKey, writable: false));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(hkcuPrefix, throwOnMissingSubKey: false);
+        }
+    }
+
+    [Fact]
+    public async Task GameData_LudusaviRulesAndCustomLocations_IntegratedIntoInspectCleanAndUndoWithHardRedlines()
+    {
+        await using var sandbox = new TestSandbox();
+        await sandbox.Database.InitializeAsync();
+
+        string testRegSubRoot = $"SpawnTests_{Guid.NewGuid():N}";
+        var options = CreateSandboxGameDataOptions(sandbox, $@"Software\{testRegSubRoot}");
+
+        string wukongDir = sandbox.CreateSubDirectory("games", "BlackMythSynthetic");
+        await File.WriteAllBytesAsync(Path.Combine(wukongDir, "b1.exe"), new byte[1024]);
+        string inGameSaveDir = Directory.CreateDirectory(Path.Combine(wukongDir, "b1", "Saved", "SaveGames")).FullName;
+        string saveFile = Path.Combine(inGameSaveDir, "ArchiveSaveFile.sav");
+        await File.WriteAllTextAsync(saveFile, "WUKONG_SAVE_DATA");
+
+        string customSaveDir = Directory.CreateDirectory(Path.Combine(options.SavedGamesOverride!, "MyCustomSlot")).FullName;
+        string customFile = Path.Combine(customSaveDir, "custom.sav");
+        await File.WriteAllTextAsync(customFile, "CUSTOM_SAVE_DATA");
+
+        // Short-segment LocalAppData\b1\Saved\SaveGames: PCGamingWiki heuristic fence blocks "b1" (< 4 chars),
+        // but Ludusavi trusted rule must upgrade that same deduplicated entry to IsSafeToClean = true!
+        string localAppDataB1SaveDir = Directory.CreateDirectory(Path.Combine(options.LocalAppDataOverride!, "b1", "Saved", "SaveGames")).FullName;
+        string localB1SaveFile = Path.Combine(localAppDataB1SaveDir, "LocalSlot.sav");
+        await File.WriteAllTextAsync(localB1SaveFile, "LOCAL_B1_SAVE");
+
+        var game = new GameRecord
+        {
+            GameId = SpawnId.NewUlid(),
+            Title = "Black Myth: Wukong",
+            InstallDir = wukongDir,
+            ExecutableRelPath = "b1.exe",
+            PlatformSource = PlatformSource.Standalone,
+            SteamAppId = 2358720,
+        };
+        await sandbox.Database.UpsertGameAsync(game);
+
+        // Seed PCGamingWiki cache rule pointing to the exact same LocalAppData\b1\Saved\SaveGames path BEFORE Ludusavi runs!
+        await sandbox.Database.UpsertGameDataRuleCacheAsync(new GameDataRuleCacheRecord
+        {
+            CacheKey = "pcgw:steam:2358720",
+            GameId = game.GameId,
+            SteamAppId = 2358720,
+            Provider = "PCGamingWiki",
+            RulesJson = JsonSerializer.Serialize(new[]
+            {
+                new PcGamingWikiRawRule(GameDataCategory.SaveData, @"{{p|localappdata}}\b1\Saved\SaveGames"),
+            }),
+            FetchedUtc = DateTimeOffset.UtcNow,
+        });
+
+        // Seed ludusavi_rules & save_custom_locations (plus an unsafe custom location pointing to InstallDir root!)
+        await sandbox.Database.UpsertLudusaviRulesBatchAsync(
+        [
+            new LudusaviRuleRecord
+            {
+                RuleName = "Black Myth: Wukong",
+                SteamAppId = 2358720,
+                SavePaths = ["<base>/b1/Saved/SaveGames/**", "<winLocalAppData>/b1/Saved/SaveGames/**"],
+                ConfigPaths = ["<winLocalAppData>/b1/Saved/Config/Windows/**"],
+                RegistryRules = [],
+                UpdatedAtUtc = DateTimeOffset.UtcNow,
+            },
+        ]);
+
+        await sandbox.Database.UpsertSaveCustomLocationAsync(new SaveCustomLocationRecord
+        {
+            LocationId = SpawnId.NewUlid(),
+            GameId = game.GameId,
+            PathOrRegistryKey = customSaveDir,
+            LocationKind = SaveCustomLocationKind.Directory,
+            Category = SaveFileCategory.Save,
+            Label = "手动存档",
+            CreatedAtUtc = DateTimeOffset.UtcNow,
+        });
+
+        await sandbox.Database.UpsertSaveCustomLocationAsync(new SaveCustomLocationRecord
+        {
+            LocationId = SpawnId.NewUlid(),
+            GameId = game.GameId,
+            PathOrRegistryKey = wukongDir, // Must be blocked by hard redline!
+            LocationKind = SaveCustomLocationKind.Directory,
+            Category = SaveFileCategory.Save,
+            Label = "非法根目录",
+            CreatedAtUtc = DateTimeOffset.UtcNow,
+        });
+
+        var service = new GameDataManagementService(sandbox.Database, sandbox.Paths, new ControllableLaunchServiceStub(), options: options);
+        var entries = await service.InspectGameDataAsync(game.GameId);
+
+        var ludusaviEntry = Assert.Single(entries, e => string.Equals(e.PathOrRegistryKey, inGameSaveDir, StringComparison.OrdinalIgnoreCase));
+        Assert.True(ludusaviEntry.Exists);
+        Assert.True(ludusaviEntry.IsSafeToClean);
+
+        var upgradedPcgwEntry = Assert.Single(entries, e => string.Equals(e.PathOrRegistryKey, localAppDataB1SaveDir, StringComparison.OrdinalIgnoreCase));
+        Assert.True(upgradedPcgwEntry.Exists);
+        Assert.True(upgradedPcgwEntry.IsSafeToClean);
+        Assert.Null(upgradedPcgwEntry.SafetyNote);
+        Assert.True(upgradedPcgwEntry.DefaultSelected);
+
+        var customEntry = Assert.Single(entries, e => string.Equals(e.PathOrRegistryKey, customSaveDir, StringComparison.OrdinalIgnoreCase));
+        Assert.True(customEntry.Exists);
+        Assert.True(customEntry.IsSafeToClean);
+
+        var blockedRootEntry = Assert.Single(entries, e => string.Equals(e.PathOrRegistryKey, wukongDir, StringComparison.OrdinalIgnoreCase));
+        Assert.False(blockedRootEntry.IsSafeToClean);
+
+        // Clean + Undo round-trip on trusted Ludusavi (including upgraded PCGW dedup entry) + custom entries while wukongDir executable stays intact
+        var cleanRes = await service.CleanGameDataAsync(new GameDataCleanRequest
+        {
+            GameId = game.GameId,
+            EntryIds = [ludusaviEntry.EntryId, upgradedPcgwEntry.EntryId, customEntry.EntryId, blockedRootEntry.EntryId],
+            ResetSpawnAchievementsAndPlaytime = false,
+            CreateUndoBackup = true,
+        });
+        Assert.True(cleanRes.Succeeded, cleanRes.Message);
+        Assert.False(File.Exists(saveFile));
+        Assert.False(File.Exists(localB1SaveFile));
+        Assert.False(File.Exists(customFile));
+        Assert.True(File.Exists(Path.Combine(wukongDir, "b1.exe")));
+
+        var restoreRes = await service.RestoreLastCleanupAsync(game.GameId);
+        Assert.True(restoreRes.Succeeded, restoreRes.Message);
+        Assert.Equal("WUKONG_SAVE_DATA", await File.ReadAllTextAsync(saveFile));
+        Assert.Equal("LOCAL_B1_SAVE", await File.ReadAllTextAsync(localB1SaveFile));
+        Assert.Equal("CUSTOM_SAVE_DATA", await File.ReadAllTextAsync(customFile));
+    }
+
+    [Fact]
+    public async Task GameData_LudusaviMidPathDoubleStar_NeverWidensToParentDirAndProtectsAssetsAndSiblingGames()
+    {
+        await using var sandbox = new TestSandbox();
+        await sandbox.Database.InitializeAsync();
+
+        var options = CreateSandboxGameDataOptions(sandbox, $@"Software\SpawnTests_{Guid.NewGuid():N}");
+        string installDir = sandbox.CreateSubDirectory("games", "MidGlobAdventure");
+        await File.WriteAllBytesAsync(Path.Combine(installDir, "Adventure.exe"), new byte[1024]);
+
+        // In-game <base>/data with both core assets.bin and nested .sav
+        string inGameDataDir = Directory.CreateDirectory(Path.Combine(installDir, "data")).FullName;
+        string assetFile = Path.Combine(inGameDataDir, "assets.bin");
+        await File.WriteAllTextAsync(assetFile, "CORE_GAME_ASSET_DO_NOT_DELETE");
+        string nestedSaveDir = Directory.CreateDirectory(Path.Combine(inGameDataDir, "profiles", "slot1")).FullName;
+        string nestedSaveFile = Path.Combine(nestedSaveDir, "progress.sav");
+        await File.WriteAllTextAsync(nestedSaveFile, "SAVE_PROGRESS_1");
+
+        // Shared vendor folder under Documents with GameA (.sav) and GameB (other game's data)
+        string studioDir = Directory.CreateDirectory(Path.Combine(options.UserDocumentsOverride!, "SomeStudio")).FullName;
+        string gameADir = Directory.CreateDirectory(Path.Combine(studioDir, "GameA")).FullName;
+        string gameASave = Path.Combine(gameADir, "slotA.sav");
+        await File.WriteAllTextAsync(gameASave, "GAME_A_SAVE");
+        string gameBDir = Directory.CreateDirectory(Path.Combine(studioDir, "GameB")).FullName;
+        string gameBData = Path.Combine(gameBDir, "campaign.dat");
+        await File.WriteAllTextAsync(gameBData, "GAME_B_OTHER_DATA");
+
+        var game = new GameRecord
+        {
+            GameId = SpawnId.NewUlid(),
+            Title = "MidGlob Adventure",
+            InstallDir = installDir,
+            ExecutableRelPath = "Adventure.exe",
+            PlatformSource = PlatformSource.Standalone,
+            SteamAppId = 994411,
+        };
+        await sandbox.Database.UpsertGameAsync(game);
+
+        await sandbox.Database.UpsertLudusaviRulesBatchAsync(
+        [
+            new LudusaviRuleRecord
+            {
+                RuleName = "MidGlob Adventure",
+                SteamAppId = 994411,
+                SavePaths = ["<base>/data/**/*.sav", "<winDocuments>/SomeStudio/**/*.sav"],
+                ConfigPaths = [],
+                RegistryRules = [],
+                UpdatedAtUtc = DateTimeOffset.UtcNow,
+            },
+        ]);
+
+        var service = new GameDataManagementService(sandbox.Database, sandbox.Paths, new ControllableLaunchServiceStub(), options: options);
+        var entries = await service.InspectGameDataAsync(game.GameId);
+
+        // Must NEVER widen mid-path ** to parent directories (<base>\data or Documents\SomeStudio)!
+        Assert.DoesNotContain(entries, e => string.Equals(e.PathOrRegistryKey, inGameDataDir, StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(entries, e => string.Equals(e.PathOrRegistryKey, studioDir, StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(entries, e => string.Equals(e.PathOrRegistryKey, nestedSaveFile, StringComparison.OrdinalIgnoreCase) && e.IsSafeToClean);
+        Assert.Contains(entries, e => string.Equals(e.PathOrRegistryKey, gameASave, StringComparison.OrdinalIgnoreCase) && e.IsSafeToClean);
+
+        var cleanRes = await service.CleanGameDataAsync(new GameDataCleanRequest
+        {
+            GameId = game.GameId,
+            EntryIds = entries.Where(e => e.Exists && e.IsSafeToClean).Select(e => e.EntryId).ToList(),
+            ResetSpawnAchievementsAndPlaytime = false,
+            CreateUndoBackup = true,
+        });
+        Assert.True(cleanRes.Succeeded, cleanRes.Message);
+        Assert.False(File.Exists(nestedSaveFile));
+        Assert.False(File.Exists(gameASave));
+        Assert.True(File.Exists(assetFile));
+        Assert.Equal("CORE_GAME_ASSET_DO_NOT_DELETE", await File.ReadAllTextAsync(assetFile));
+        Assert.True(Directory.Exists(gameBDir));
+        Assert.True(File.Exists(gameBData));
+        Assert.Equal("GAME_B_OTHER_DATA", await File.ReadAllTextAsync(gameBData));
+    }
+
+    [Fact]
+    public async Task GameData_ValidateTrustedSaveTarget_BlocksAncestorSpecialRootsSteamUidVaultUncAndTraversal()
+    {
+        await using var sandbox = new TestSandbox();
+        await sandbox.Database.InitializeAsync();
+
+        string userProfileRoot = sandbox.CreateSubDirectory("env", "UserProfile");
+        string appDataRoot = Directory.CreateDirectory(Path.Combine(userProfileRoot, "AppData")).FullName;
+        string appDataRoaming = Directory.CreateDirectory(Path.Combine(appDataRoot, "Roaming")).FullName;
+        string appDataLocal = Directory.CreateDirectory(Path.Combine(appDataRoot, "Local")).FullName;
+        string appDataLocalLow = Directory.CreateDirectory(Path.Combine(appDataRoot, "LocalLow")).FullName;
+        string oneDriveRoot = Directory.CreateDirectory(Path.Combine(userProfileRoot, "OneDrive")).FullName;
+        string redirectedDocs = Directory.CreateDirectory(Path.Combine(oneDriveRoot, "Documents")).FullName;
+        string steamRoot = sandbox.CreateSubDirectory("env", "Steam");
+        string steamUidDir = Directory.CreateDirectory(Path.Combine(steamRoot, "userdata", "123456789")).FullName;
+        string steamAppRemote = Directory.CreateDirectory(Path.Combine(steamUidDir, "555555", "remote")).FullName;
+        string steamScreenshots = Directory.CreateDirectory(Path.Combine(steamUidDir, "760", "remote", "555555")).FullName;
+
+        // Separate vault directory outside DataRoot (simulating SPAWN_VAULT_DIR on another drive/folder)
+        string separateVaultParent = sandbox.CreateSubDirectory("external-storage");
+        string separateVaultDir = Directory.CreateDirectory(Path.Combine(separateVaultParent, "SPAWN_Vault")).FullName;
+        string separateVaultChild = Directory.CreateDirectory(Path.Combine(separateVaultDir, "Saves", "game-1")).FullName;
+        var customVaultPaths = new SpawnPaths(
+            explicitDataDir: sandbox.Paths.DataRoot,
+            isProduction: false,
+            explicitIdentity: "spawn-test",
+            explicitVaultDir: separateVaultDir);
+
+        var options = new GameDataManagementOptions
+        {
+            AllowOnlinePcGamingWikiLookup = false,
+            UserProfileOverride = userProfileRoot,
+            AppDataRoamingOverride = appDataRoaming,
+            LocalAppDataOverride = appDataLocal,
+            LocalLowOverride = appDataLocalLow,
+            UserDocumentsOverride = redirectedDocs,
+            PublicDocumentsOverride = sandbox.CreateSubDirectory("env", "Public", "Documents"),
+            SavedGamesOverride = sandbox.CreateSubDirectory("env", "SavedGames"),
+            ProgramDataOverride = sandbox.CreateSubDirectory("env", "ProgramData"),
+            SteamInstallDirOverride = steamRoot,
+            HkcuSoftwarePrefix = $@"Software\SpawnTests_{Guid.NewGuid():N}",
+        };
+
+        string installDir = sandbox.CreateSubDirectory("games", "FenceRedlineGame");
+        var game = new GameRecord
+        {
+            GameId = SpawnId.NewUlid(),
+            Title = "Fence Redline Game",
+            InstallDir = installDir,
+            ExecutableRelPath = "Fence.exe",
+            PlatformSource = PlatformSource.Standalone,
+            SteamAppId = 555555,
+        };
+        await sandbox.Database.UpsertGameAsync(game);
+        var identity = GameDataTargetIdentity.FromGame(game);
+
+        // 1. Ancestor special roots (%USERPROFILE%\AppData & OneDrive root) -> blocked!
+        Assert.False(GameDataSafetyFence.ValidateTrustedSaveTarget(appDataRoot, installDir, customVaultPaths, options).IsSafe);
+        Assert.False(GameDataSafetyFence.ValidateTrustedSaveTarget(oneDriveRoot, installDir, customVaultPaths, options).IsSafe);
+
+        // 2. Steam userdata & userdata\<uid> account root & 760 screenshots -> blocked; single AppId remote -> allowed!
+        Assert.False(GameDataSafetyFence.ValidateTrustedSaveTarget(Path.Combine(steamRoot, "userdata"), installDir, customVaultPaths, options).IsSafe);
+        Assert.False(GameDataSafetyFence.ValidateTrustedSaveTarget(steamUidDir, installDir, customVaultPaths, options).IsSafe);
+        Assert.False(GameDataSafetyFence.ValidateTrustedSaveTarget(steamScreenshots, installDir, customVaultPaths, options).IsSafe);
+        Assert.True(GameDataSafetyFence.ValidateTrustedSaveTarget(steamAppRemote, installDir, customVaultPaths, options).IsSafe);
+
+        // 3. Separate SPAWN_Vault directory (root, child, and parent) -> blocked in BOTH trusted & heuristic fences!
+        Assert.False(GameDataSafetyFence.ValidateTrustedSaveTarget(separateVaultDir, installDir, customVaultPaths, options, isUserCustomPath: true).IsSafe);
+        Assert.False(GameDataSafetyFence.ValidateTrustedSaveTarget(separateVaultChild, installDir, customVaultPaths, options, isUserCustomPath: true).IsSafe);
+        Assert.False(GameDataSafetyFence.ValidateTrustedSaveTarget(separateVaultParent, installDir, customVaultPaths, options, isUserCustomPath: true).IsSafe);
+        Assert.False(GameDataSafetyFence.ValidateFilesystemTarget(separateVaultParent, installDir, identity, customVaultPaths, options).IsSafe);
+        Assert.False(GameDataSafetyFence.ValidateFilesystemTarget(separateVaultDir, installDir, identity, customVaultPaths, options).IsSafe);
+
+        // 4. UNC paths, Win32 device paths, and relative traversal segments (.. / .) -> blocked!
+        Assert.False(GameDataSafetyFence.ValidateTrustedSaveTarget(@"\\fileserver\share\saves", installDir, customVaultPaths, options, isUserCustomPath: true).IsSafe);
+        Assert.False(GameDataSafetyFence.ValidateTrustedSaveTarget(@"\\?\C:\Temp\Saves", installDir, customVaultPaths, options, isUserCustomPath: true).IsSafe);
+        Assert.False(GameDataSafetyFence.ValidateTrustedSaveTarget(Path.Combine(redirectedDocs, "..", "Secrets"), installDir, customVaultPaths, options, isUserCustomPath: true).IsSafe);
+        Assert.False(GameDataSafetyFence.ValidateTrustedSaveTarget(Path.Combine(redirectedDocs, ".", "MyGame"), installDir, customVaultPaths, options, isUserCustomPath: true).IsSafe);
+
+        // End-to-end via InspectGameDataAsync: none of these dangerous custom/Ludusavi paths may EVER be marked IsSafeToClean = true!
+        await sandbox.Database.UpsertLudusaviRulesBatchAsync(
+        [
+            new LudusaviRuleRecord
+            {
+                RuleName = "Fence Redline Game",
+                SteamAppId = 555555,
+                SavePaths =
+                [
+                    "<root>/userdata/<storeUserId>/**",
+                    "<home>/AppData/**",
+                    "<home>/OneDrive/**",
+                    "<winDocuments>/../Secrets/**",
+                    @"\\fileserver\share\saves",
+                ],
+                ConfigPaths = [],
+                RegistryRules = [],
+                UpdatedAtUtc = DateTimeOffset.UtcNow,
+            },
+        ]);
+        await sandbox.Database.UpsertSaveCustomLocationAsync(new SaveCustomLocationRecord
+        {
+            LocationId = SpawnId.NewUlid(),
+            GameId = game.GameId,
+            PathOrRegistryKey = separateVaultChild,
+            LocationKind = SaveCustomLocationKind.Directory,
+            Category = SaveFileCategory.Save,
+            Label = "非法Vault子目录",
+            CreatedAtUtc = DateTimeOffset.UtcNow,
+        });
+
+        var service = new GameDataManagementService(sandbox.Database, customVaultPaths, new ControllableLaunchServiceStub(), options: options);
+        var inspected = await service.InspectGameDataAsync(game.GameId);
+        var unsafeMatches = inspected.Where(e =>
+            e.IsSafeToClean
+            && (string.Equals(e.PathOrRegistryKey, steamUidDir, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(e.PathOrRegistryKey, appDataRoot, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(e.PathOrRegistryKey, oneDriveRoot, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(e.PathOrRegistryKey, separateVaultChild, StringComparison.OrdinalIgnoreCase)
+                || e.PathOrRegistryKey.StartsWith(@"\\", StringComparison.Ordinal)
+                || e.PathOrRegistryKey.Contains("Secrets", StringComparison.OrdinalIgnoreCase))).ToList();
+        Assert.Empty(unsafeMatches);
+    }
+
+    [Fact]
+    public async Task GameData_IntermediateAncestorAndChildJunctions_ZeroTraversalZeroDeletionAndSentinelIntact()
+    {
+        await using var sandbox = new TestSandbox();
+        await sandbox.Database.InitializeAsync();
+
+        var options = CreateSandboxGameDataOptions(sandbox, $@"Software\SpawnTests_{Guid.NewGuid():N}");
+        string installDir = sandbox.CreateSubDirectory("games", "JunctionGuardGame");
+        await File.WriteAllBytesAsync(Path.Combine(installDir, "Guard.exe"), new byte[1024]);
+
+        var game = new GameRecord
+        {
+            GameId = SpawnId.NewUlid(),
+            Title = "Junction Guard Game",
+            InstallDir = installDir,
+            ExecutableRelPath = "Guard.exe",
+            PlatformSource = PlatformSource.Steamrip,
+            SteamAppId = 1794680,
+        };
+        await sandbox.Database.UpsertGameAsync(game);
+
+        // External sentinel targets that MUST NEVER be enumerated or deleted
+        string sentinelAncestorRoot = sandbox.CreateSubDirectory("external-sentinel-ancestor");
+        string sentinelAncestorRemote = Directory.CreateDirectory(Path.Combine(sentinelAncestorRoot, "1794680", "remote")).FullName;
+        string sentinelAncestorFile = Path.Combine(sentinelAncestorRemote, "ancestor_sentinel.sav");
+        await File.WriteAllTextAsync(sentinelAncestorFile, "ANCESTOR_SENTINEL_INTACT");
+
+        string sentinelChildTarget = sandbox.CreateSubDirectory("external-sentinel-child");
+        string sentinelChildFile = Path.Combine(sentinelChildTarget, "child_sentinel.sav");
+        await File.WriteAllTextAsync(sentinelChildFile, "CHILD_SENTINEL_INTACT");
+
+        string runeAncestorJunction = Path.Combine(options.PublicDocumentsOverride!, "Steam", "RUNE");
+        string codexAppDir = Directory.CreateDirectory(Path.Combine(options.PublicDocumentsOverride!, "Steam", "CODEX", "1794680")).FullName;
+        string codexLocalJunction = Path.Combine(codexAppDir, "local");
+
+        bool createdAncestor = CreateDirectoryJunction(runeAncestorJunction, sentinelAncestorRoot);
+        bool createdChild = CreateDirectoryJunction(codexLocalJunction, sentinelChildTarget);
+        Assert.True(createdAncestor, "Failed to create test NTFS Junction for intermediate ancestor RUNE.");
+        Assert.True(createdChild, "Failed to create test NTFS Junction for child directory CODEX\\1794680\\local.");
+
+        try
+        {
+            var service = new GameDataManagementService(sandbox.Database, sandbox.Paths, new ControllableLaunchServiceStub(), options: options);
+            var entries = await service.InspectGameDataAsync(game.GameId);
+
+            // 1. Intermediate ancestor Junction (Public\Documents\Steam\RUNE -> external):
+            //    NO entry under RUNE may be safe, and NO entry may count sentinel files inside external target!
+            var runeEntries = entries
+                .Where(e => e.PathOrRegistryKey.StartsWith(runeAncestorJunction, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            Assert.All(runeEntries, e =>
+            {
+                Assert.False(e.IsSafeToClean);
+                Assert.Equal(0, e.FileCount);
+                Assert.Equal(0, e.TotalBytes);
+            });
+
+            // 2. Child Junction (Public\Documents\Steam\CODEX\1794680\local -> external):
+            //    Must be marked IsSafeToClean = false and FileCount = 0 (never traversed!).
+            var codexLocalEntry = Assert.Single(entries, e => string.Equals(e.PathOrRegistryKey, codexLocalJunction, StringComparison.OrdinalIgnoreCase));
+            Assert.False(codexLocalEntry.IsSafeToClean);
+            Assert.Equal(0, codexLocalEntry.FileCount);
+            Assert.Equal(0, codexLocalEntry.TotalBytes);
+
+            // 3. Even if CleanGameDataAsync is invoked with ALL EntryIds (including unsafe ones), both external sentinels stay 100% intact!
+            var cleanRes = await service.CleanGameDataAsync(new GameDataCleanRequest
+            {
+                GameId = game.GameId,
+                EntryIds = entries.Select(e => e.EntryId).ToList(),
+                ResetSpawnAchievementsAndPlaytime = false,
+                CreateUndoBackup = true,
+            });
+            Assert.True(File.Exists(sentinelAncestorFile));
+            Assert.Equal("ANCESTOR_SENTINEL_INTACT", await File.ReadAllTextAsync(sentinelAncestorFile));
+            Assert.True(File.Exists(sentinelChildFile));
+            Assert.Equal("CHILD_SENTINEL_INTACT", await File.ReadAllTextAsync(sentinelChildFile));
+        }
+        finally
+        {
+            if (Directory.Exists(codexLocalJunction))
+            {
+                Directory.Delete(codexLocalJunction, recursive: false);
+            }
+
+            if (Directory.Exists(runeAncestorJunction))
+            {
+                Directory.Delete(runeAncestorJunction, recursive: false);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task GameData_PcGamingWikiMultiUidExpansion_ExpandsNestedUidPlaceholdersSafely()
+    {
+        await using var sandbox = new TestSandbox();
+        var options = CreateSandboxGameDataOptions(sandbox, $@"Software\SpawnTests_{Guid.NewGuid():N}");
+        string installDir = sandbox.CreateSubDirectory("games", "NestedUidGame");
+
+        string nestedSave = Directory.CreateDirectory(
+            Path.Combine(options.LocalAppDataOverride!, "NestedUidGame", "userA", "slotB", "saves")).FullName;
+
+        var rule = new PcGamingWikiRawRule(
+            GameDataCategory.SaveData,
+            @"{{p|localappdata}}\NestedUidGame\{{p|uid}}\{{p|uid}}\saves");
+        var expanded = PcGamingWikiRuleParser.ExpandTemplateRule(rule, installDir, options);
+
+        Assert.Contains(expanded, x => string.Equals(x.ResolvedPathOrKey, nestedSave, StringComparison.OrdinalIgnoreCase));
+    }
+
     private static bool CreateDirectoryJunction(string linkPath, string targetPath)
     {
         string? parent = Path.GetDirectoryName(linkPath);

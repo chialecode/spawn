@@ -52,6 +52,11 @@ public sealed partial class GameDataItemViewModel : ObservableObject
                 return string.Create(CultureInfo.InvariantCulture, $"{Entry.FileCount} 个文件 · {UiFormatters.FormatByteSize(Entry.TotalBytes)}");
             }
 
+            if (Entry.TotalBytes == 0)
+            {
+                return "空文件夹";
+            }
+
             return UiFormatters.FormatByteSize(Entry.TotalBytes);
         }
     }

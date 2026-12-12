@@ -156,6 +156,10 @@
                                   Header="游戏属性与启动设置…"
                                   Command="{Binding EditGamePropertiesCommand}"
                                   CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                        <MenuItem Style="{StaticResource ThemeMenuItemStyle}"
+                                  Header="一键清理游戏数据…"
+                                  Command="{Binding OneClickCleanSpecificGameDataCommand}"
+                                  CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                         <Separator Margin="6,4" Background="{DynamicResource DividerBrush}" />
                         <MenuItem Style="{StaticResource DangerThemeMenuItemStyle}"
                                   Header="从游戏库移除…"
@@ -4535,9 +4539,13 @@
                                                     Click="OnAnyPopupMenuItemClick"
                                                     Command="{Binding OpenGameSavesSubTabCommand}" />
                                             <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
-                                                    Content="清理游戏数据"
+                                                    Content="查看游戏数据"
                                                     Click="OnAnyPopupMenuItemClick"
                                                     Command="{Binding OpenGameDataSubTabCommand}" />
+                                            <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
+                                                    Content="一键清理游戏数据…"
+                                                    Click="OnAnyPopupMenuItemClick"
+                                                    Command="{Binding OneClickCleanSelectedGameFromMenuCommand}" />
                                             <Button Style="{StaticResource FloatingMenuItemButtonStyle}"
                                                     Content="打开修改器"
                                                     Click="OnAnyPopupMenuItemClick"
@@ -4634,7 +4642,7 @@
                                                 Height="28"
                                                 Margin="0,2,2,2"
                                                 Padding="8,0"
-                                                Content="全选"
+                                                Content="全选已有"
                                                 Command="{Binding SelectAllSafeGameDataCommand}" />
                                         <Button Style="{StaticResource SubtleIconButtonStyle}"
                                                 Width="Auto"
@@ -4659,11 +4667,18 @@
                                                 Command="{Binding RestoreLastCleanupCommand}"
                                                 IsEnabled="{Binding IsBusyWorking, Converter={StaticResource EqToBool}, ConverterParameter=False}"
                                                 Visibility="{Binding HasUndoSnapshot, Converter={StaticResource BoolToVis}}" />
+                                        <Button Style="{StaticResource SecondaryCapsuleButtonStyle}"
+                                                Height="34"
+                                                Margin="0,2,8,2"
+                                                Content="{Binding CleanSelectedButtonText}"
+                                                Command="{Binding CleanSelectedGameDataCommand}"
+                                                IsEnabled="{Binding IsBusyWorking, Converter={StaticResource EqToBool}, ConverterParameter=False}"
+                                                Visibility="{Binding HasCustomGameDataSelection, Converter={StaticResource BoolToVis}}" />
                                         <Button Style="{StaticResource PrimaryCapsuleButtonStyle}"
                                                 Height="34"
                                                 Margin="0,2,0,2"
-                                                Content="{Binding CleanSelectedButtonText}"
-                                                Command="{Binding CleanSelectedGameDataCommand}"
+                                                Content="{Binding OneClickCleanAllButtonText}"
+                                                Command="{Binding OneClickCleanGameDataCommand}"
                                                 IsEnabled="{Binding IsBusyWorking, Converter={StaticResource EqToBool}, ConverterParameter=False}" />
                                     </WrapPanel>
                                 </Grid>

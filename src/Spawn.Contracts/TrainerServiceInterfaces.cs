@@ -101,6 +101,22 @@ public interface ITrainerCatalogService
 
     Task SaveHotkeyBindingsAsync(string trainerId, IReadOnlyList<TrainerHotkeyBindingRecord> bindings, CancellationToken ct = default) =>
         Task.CompletedTask;
+
+    Task<IReadOnlyList<TrainerCompanionReadmeDto>> GetCompanionReadmesAsync(
+        string trainerId,
+        CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<TrainerCompanionReadmeDto>>([]);
+}
+
+/// <summary>
+/// Read-only detector and PE validator for a user-installed local official Cheat Engine executable (Mode C).
+/// Strictly zero bundling, mirroring, or automatic downloading.
+/// </summary>
+public interface ICheatEngineLocator
+{
+    CheatEngineDetectionResult Resolve(string? configuredExecutablePath = null);
+    CheatEngineDetectionResult ValidateExecutablePath(string? candidatePath);
+    CheatEngineDetectionResult AutoDetect();
 }
 
 /// <summary>

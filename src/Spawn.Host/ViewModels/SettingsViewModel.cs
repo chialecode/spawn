@@ -68,6 +68,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private readonly IDefenderExclusionAssistant? _defenderAssistant;
     private readonly ITrainerAudioController? _trainerAudioController;
     private readonly ITrainerRuntimeService? _trainerRuntime;
+    private readonly ICheatEngineLocator _cheatEngineLocator;
     private readonly ISaveTimeMachineService? _saveService;
     private readonly ICloudSaveSyncService? _cloudSyncService;
     private readonly ILudusaviRuleResolver? _ruleResolver;
@@ -96,6 +97,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public Func<string?>? OpenBackupArchiveFilePickerHandler { get; set; }
     public Func<ShellConfirmPrompt, bool>? ConfirmPromptHandler { get; set; }
     public Action<UserDataImportResult>? ImportCompletedNoticeHandler { get; set; }
+    public Func<string?>? CheatEngineExecutablePickerHandler { get; set; }
 
     public IUserDataBackupService UserDataBackupService => _userDataBackupService;
 
@@ -313,6 +315,19 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private bool _isDefenderWorking;
+
+    // Cheat Engine Mode C (.ct / .cetrainer) Local Executable Configuration
+    [ObservableProperty]
+    private string _cheatEngineExecutablePathInput = string.Empty;
+
+    [ObservableProperty]
+    private string? _appliedCheatEngineExecutablePath;
+
+    [ObservableProperty]
+    private bool _cheatEnginePreferElevated = true;
+
+    [ObservableProperty]
+    private CheatEngineDetectionResult? _cheatEngineDetection;
 
     // Save Time Machine & Cloud Sync Settings (Category 8: SettingsCategory.SavesAndCloudSync)
     [ObservableProperty]
@@ -563,6 +578,51 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             or DefenderExclusionStatus.UacCancelledByUser
             or DefenderExclusionStatus.Failed;
 
+    public bool IsCheatEngineAvailable => CheatEngineDetection?.IsAvailable == true;
+    public bool HasConfiguredCheatEnginePath => !string.IsNullOrWhiteSpace(AppliedCheatEngineExecutablePath);
+
+    public string CheatEngineStatusBadgeText => CheatEngineDetection?.Source switch
+    {
+        CheatEngineResolutionSource.UserConfigured when CheatEngineDetection.IsAvailable => "已配置",
+        CheatEngineResolutionSource.AutoDetectedProgramFiles or CheatEngineResolutionSource.AutoDetectedUninstallRegistry
+            when CheatEngineDetection.IsAvailable => "已检测到",
+        CheatEngineResolutionSource.InvalidConfiguredPath => "路径无效",
+        _ => "未检测到",
+    };
+
+    public string CheatEngineStatusSummaryText
+    {
+        get
+        {
+            if (CheatEngineDetection is null)
+            {
+                return "正在检查本机 Cheat Engine…";
+            }
+
+            if (CheatEngineDetection.IsAvailable && !string.IsNullOrWhiteSpace(CheatEngineDetection.ExecutablePath))
+            {
+                string sourceLabel = CheatEngineDetection.Source == CheatEngineResolutionSource.UserConfigured
+                    ? "手动指定"
+                    : "自动检测";
+                string ver = string.IsNullOrWhiteSpace(CheatEngineDetection.DetectedVersion)
+                    ? string.Empty
+                    : $" v{CheatEngineDetection.DetectedVersion}";
+                string arch = string.IsNullOrWhiteSpace(CheatEngineDetection.PeMachine)
+                    ? string.Empty
+                    : $" · {CheatEngineDetection.PeMachine}";
+                return $"当前使用（{sourceLabel}{ver}{arch}）：{CheatEngineDetection.ExecutablePath}";
+            }
+
+            if (CheatEngineDetection.Source == CheatEngineResolutionSource.InvalidConfiguredPath
+                && !string.IsNullOrWhiteSpace(CheatEngineDetection.ValidationError))
+            {
+                return CheatEngineDetection.ValidationError!;
+            }
+
+            return "未检测到本机 Cheat Engine，如需使用 .ct 修改表，请通过右侧「浏览选择…」指定本机已安装的程序路径。";
+        }
+    }
+
     public string BuildProductName => _buildSnapshot.DisplayProductName;
     public bool IsDevOrSourceBuild => _buildSnapshot.IsDevOrSourceChannel;
     public string BuildVersionText => _buildSnapshot.Version;
@@ -607,7 +667,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         int volumeDebounceMs = 250,
         ISteamClientLocator? steamClientLocator = null,
         IUserDataBackupService? userDataBackupService = null,
-        IGameLibraryService? libraryService = null)
+        IGameLibraryService? libraryService = null,
+        ICheatEngineLocator? cheatEngineLocator = null)
     {
         _paths = paths;
         _buildSnapshot = SpawnBuildInfo.GetSnapshot(paths.Identity);
@@ -621,6 +682,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _defenderAssistant = defenderAssistant;
         _trainerAudioController = trainerAudioController;
         _trainerRuntime = trainerRuntime;
+        _cheatEngineLocator = cheatEngineLocator ?? new CheatEngineLocator();
         _saveService = saveService;
         _cloudSyncService = cloudSyncService;
         _ruleResolver = ruleResolver;
@@ -805,6 +867,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             SelectedTrainerSnapshotMaxSizeMb = trainerSettings.PreTrainerSnapshotMaxSizeMb;
             TrainerIncludeFlingArchive = trainerSettings.IncludeFlingArchiveInSearch;
             TrainerStrictVanguardMode = trainerSettings.StrictVanguardMode;
+            AppliedCheatEngineExecutablePath = trainerSettings.CheatEngineExecutablePath;
+            CheatEngineExecutablePathInput = trainerSettings.CheatEngineExecutablePath ?? string.Empty;
+            CheatEnginePreferElevated = trainerSettings.CheatEnginePreferElevated;
+            RefreshCheatEngineDetection(emitFeedback: false);
             OnPropertyChanged(nameof(EffectiveTrainerSandboxRoot));
             OnPropertyChanged(nameof(HasCustomTrainerSandboxRoot));
             OnPropertyChanged(nameof(HasNonAsciiTrainerSandboxPath));
@@ -906,12 +972,19 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             _ = RefreshSteamLibraryDiscoveryCoreAsync(emitFeedback: false);
         }
 
-        if (value == SettingsCategory.TrainerAndSandbox
-            && _defenderAssistant is not null
-            && DefenderStatusReport is null
-            && !IsDefenderWorking)
+        if (value == SettingsCategory.TrainerAndSandbox)
         {
-            _ = InspectDefenderExclusionCoreAsync(emitFeedback: false);
+            if (_isInitialized)
+            {
+                RefreshCheatEngineDetection(emitFeedback: false);
+            }
+
+            if (_defenderAssistant is not null
+                && DefenderStatusReport is null
+                && !IsDefenderWorking)
+            {
+                _ = InspectDefenderExclusionCoreAsync(emitFeedback: false);
+            }
         }
     }
 
@@ -1281,6 +1354,20 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowDefenderManualGuidance));
     }
 
+    partial void OnAppliedCheatEngineExecutablePathChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasConfiguredCheatEnginePath));
+    }
+
+    partial void OnCheatEnginePreferElevatedChanged(bool value) => PersistTrainerSettingsIfReady();
+
+    partial void OnCheatEngineDetectionChanged(CheatEngineDetectionResult? value)
+    {
+        OnPropertyChanged(nameof(IsCheatEngineAvailable));
+        OnPropertyChanged(nameof(CheatEngineStatusBadgeText));
+        OnPropertyChanged(nameof(CheatEngineStatusSummaryText));
+    }
+
     partial void OnSaveAutoWatchByDefaultChanged(bool value) => PersistSaveSettingsIfReady();
     partial void OnSavePostExitSnapshotByDefaultChanged(bool value) => PersistSaveSettingsIfReady();
     partial void OnSaveIncludeConfigByDefaultChanged(bool value) => PersistSaveSettingsIfReady();
@@ -1448,6 +1535,111 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             EmitStatusFeedback($"无法打开 Steam Web API Key 申请页面：{ex.Message}", isError: true);
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // Cheat Engine (.ct / .cetrainer) Mode C Configuration Commands (Category 6)
+    // -------------------------------------------------------------------------
+
+    public void RefreshCheatEngineDetection(bool emitFeedback)
+    {
+        CheatEngineDetection = _cheatEngineLocator.Resolve(AppliedCheatEngineExecutablePath);
+        if (emitFeedback)
+        {
+            EmitStatusFeedback(CheatEngineStatusSummaryText, isError: !CheatEngineDetection.IsAvailable);
+        }
+    }
+
+    [RelayCommand]
+    public async Task BrowseCheatEngineExecutableAsync()
+    {
+        string? picked;
+        if (CheatEngineExecutablePickerHandler is not null)
+        {
+            picked = CheatEngineExecutablePickerHandler();
+        }
+        else
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = "选择本机已安装的 Cheat Engine 主程序 (.exe)",
+                Filter = "Cheat Engine 可执行文件 (*.exe)|*.exe|所有文件 (*.*)|*.*",
+                CheckFileExists = true,
+                Multiselect = false,
+            };
+
+            picked = dialog.ShowDialog() == true ? dialog.FileName : null;
+        }
+
+        if (string.IsNullOrWhiteSpace(picked))
+        {
+            return;
+        }
+
+        CheatEngineExecutablePathInput = picked;
+        await ApplyCheatEnginePathAsync().ConfigureAwait(true);
+    }
+
+    [RelayCommand]
+    public async Task ApplyCheatEnginePathAsync()
+    {
+        string raw = CheatEngineExecutablePathInput.Trim().Trim('"');
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            await ClearCheatEnginePathAsync().ConfigureAwait(true);
+            return;
+        }
+
+        CheatEngineDetectionResult validation = _cheatEngineLocator.ValidateExecutablePath(raw);
+        if (!validation.IsAvailable || string.IsNullOrWhiteSpace(validation.ExecutablePath))
+        {
+            CheatEngineDetection = validation with { Source = CheatEngineResolutionSource.InvalidConfiguredPath };
+            EmitStatusFeedback(validation.ValidationError ?? "指定的 Cheat Engine 文件无效，请选择有效的 .exe 程序", isError: true);
+            return;
+        }
+
+        AppliedCheatEngineExecutablePath = validation.ExecutablePath;
+        CheatEngineExecutablePathInput = validation.ExecutablePath;
+        CheatEngineDetection = validation with { Source = CheatEngineResolutionSource.UserConfigured };
+        await PersistTrainerSettingsNowAsync().ConfigureAwait(true);
+        EmitStatusFeedback($"已保存 Cheat Engine 路径：{validation.ExecutablePath}", isError: false);
+    }
+
+    [RelayCommand]
+    public async Task AutoDetectCheatEngineAsync()
+    {
+        CheatEngineDetectionResult detected = _cheatEngineLocator.AutoDetect();
+        if (detected.IsAvailable && !string.IsNullOrWhiteSpace(detected.ExecutablePath))
+        {
+            // Clear any stale manual override so auto-detection stays active (and show the detected path).
+            if (!string.IsNullOrWhiteSpace(AppliedCheatEngineExecutablePath))
+            {
+                AppliedCheatEngineExecutablePath = null;
+                await PersistTrainerSettingsNowAsync().ConfigureAwait(true);
+            }
+
+            CheatEngineExecutablePathInput = string.Empty;
+            CheatEngineDetection = detected;
+            EmitStatusFeedback($"已自动检测到 Cheat Engine：{detected.ExecutablePath}", isError: false);
+            return;
+        }
+
+        CheatEngineDetection = detected;
+        EmitStatusFeedback("未检测到本机 Cheat Engine，请通过「浏览选择…」指定本机已安装的程序路径", isError: true);
+    }
+
+    [RelayCommand]
+    public async Task ClearCheatEnginePathAsync()
+    {
+        AppliedCheatEngineExecutablePath = null;
+        CheatEngineExecutablePathInput = string.Empty;
+        await PersistTrainerSettingsNowAsync().ConfigureAwait(true);
+        CheatEngineDetection = _cheatEngineLocator.AutoDetect();
+        EmitStatusFeedback(
+            CheatEngineDetection.IsAvailable
+                ? $"已清除手动路径，当前自动使用：{CheatEngineDetection.ExecutablePath}"
+                : "已清除手动指定的 Cheat Engine 路径",
+            isError: false);
     }
 
     // -------------------------------------------------------------------------
@@ -2063,14 +2255,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _ = _db.SaveOverlaySettingsAsync(dto);
     }
 
-    private void PersistTrainerSettingsIfReady(bool applyAudioPolicy = false)
-    {
-        if (_suppressAutoSave)
-        {
-            return;
-        }
-
-        var dto = new TrainerSettingsDto
+    private TrainerSettingsDto BuildTrainerSettingsDto() =>
+        new()
         {
             CustomSandboxRoot = string.IsNullOrWhiteSpace(AppliedCustomTrainerSandboxRoot)
                 ? null
@@ -2087,7 +2273,23 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             StrictVanguardMode = TrainerStrictVanguardMode,
             IncludeFlingArchiveInSearch = TrainerIncludeFlingArchive,
             DefaultScanCodeMode = TrainerDefaultScanCodeMode,
+            CheatEngineExecutablePath = string.IsNullOrWhiteSpace(AppliedCheatEngineExecutablePath)
+                ? null
+                : AppliedCheatEngineExecutablePath.Trim(),
+            CheatEnginePreferElevated = CheatEnginePreferElevated,
         };
+
+    private Task PersistTrainerSettingsNowAsync() =>
+        _db.SaveTrainerSettingsAsync(BuildTrainerSettingsDto());
+
+    private void PersistTrainerSettingsIfReady(bool applyAudioPolicy = false)
+    {
+        if (_suppressAutoSave)
+        {
+            return;
+        }
+
+        TrainerSettingsDto dto = BuildTrainerSettingsDto();
 
         _ = _db.SaveTrainerSettingsAsync(dto);
         if (applyAudioPolicy && _trainerAudioController is not null)

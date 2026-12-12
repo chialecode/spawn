@@ -13,7 +13,9 @@ internal sealed record ValidatedTrainerLaunchTarget(
     string? ExecutableFullPath = null,
     string? WorkingDirectory = null,
     string? ErrorCode = null,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    TrainerArtifactKind ArtifactKind = TrainerArtifactKind.Executable,
+    string? PinnedTableFullPath = null);
 
 /// <summary>
 /// Defense-in-depth Worker command whitelist: ensures target executables and working directories reside strictly
@@ -94,22 +96,35 @@ internal static class TrainerLaunchValidator
 
         if (!IsStrictlyInsideRoot(fullExePath, normalizedSandboxRoot))
         {
-            return Fail("PATH_OUTSIDE_SANDBOX", "Resolved executable path escapes SandboxRoot.");
+            return Fail("PATH_OUTSIDE_SANDBOX", "Resolved target path escapes SandboxRoot.");
         }
 
-        if (!string.Equals(Path.GetExtension(fullExePath), ".exe", StringComparison.OrdinalIgnoreCase))
+        bool isCheatEngineMode = request.ArtifactKind is TrainerArtifactKind.CheatTable or TrainerArtifactKind.CheatEngineTrainer;
+        if (isCheatEngineMode)
+        {
+            string expectedTableExt = request.ArtifactKind == TrainerArtifactKind.CheatTable ? ".ct" : ".cetrainer";
+            if (!string.Equals(Path.GetExtension(fullExePath), expectedTableExt, StringComparison.OrdinalIgnoreCase))
+            {
+                return Fail(
+                    "INVALID_TABLE_EXTENSION",
+                    $"Cheat Engine Mode C requires a '{expectedTableExt}' table file strictly inside the sandbox.");
+            }
+        }
+        else if (!string.Equals(Path.GetExtension(fullExePath), ".exe", StringComparison.OrdinalIgnoreCase))
         {
             return Fail("INVALID_EXECUTABLE_EXTENSION", "Only .exe targets inside the sandbox may be launched.");
         }
 
         if (HasReparsePointBetween(normalizedSandboxRoot, fullExePath))
         {
-            return Fail("SANDBOX_REPARSE_REJECTED", "Executable path traverses a reparse point (symlink/junction).");
+            return Fail("SANDBOX_REPARSE_REJECTED", "Target path traverses a reparse point (symlink/junction).");
         }
 
         if (!File.Exists(fullExePath))
         {
-            return Fail("EXECUTABLE_NOT_FOUND", $"Target executable does not exist inside sandbox: {fullExePath}");
+            return Fail(
+                isCheatEngineMode ? "TABLE_NOT_FOUND" : "EXECUTABLE_NOT_FOUND",
+                $"Target file does not exist inside sandbox: {fullExePath}");
         }
 
         // Validate WorkingDirectory (defaults to executable parent directory).
@@ -165,10 +180,23 @@ internal static class TrainerLaunchValidator
             return Fail("SHA256_MISMATCH", $"SHA-256 mismatch: expected {expectedHex}, actual {actualHex}.");
         }
 
-        // Optional PE architecture check.
+        // In Mode C, independently validate the locally installed official Cheat Engine executable.
+        string launchExecutablePath = fullExePath;
+        if (isCheatEngineMode)
+        {
+            ValidatedTrainerLaunchTarget ceValidation = ValidateCheatEngineExecutable(request.CheatEngineExecutablePath);
+            if (!ceValidation.Succeeded || string.IsNullOrWhiteSpace(ceValidation.ExecutableFullPath))
+            {
+                return ceValidation;
+            }
+
+            launchExecutablePath = ceValidation.ExecutableFullPath!;
+        }
+
+        // Optional PE architecture check (verified against the launched executable: trainer .exe or CE .exe).
         if (!string.IsNullOrWhiteSpace(request.ExpectedArchitecture))
         {
-            string? actualArch = TryReadPeMachineLabel(fullExePath);
+            string? actualArch = TryReadPeMachineLabel(launchExecutablePath);
             if (!ArchitectureMatches(request.ExpectedArchitecture, actualArch))
             {
                 return Fail(
@@ -179,8 +207,99 @@ internal static class TrainerLaunchValidator
 
         return new ValidatedTrainerLaunchTarget(
             Succeeded: true,
-            ExecutableFullPath: fullExePath,
-            WorkingDirectory: normalizedWorkDir);
+            ExecutableFullPath: launchExecutablePath,
+            WorkingDirectory: normalizedWorkDir,
+            ArtifactKind: request.ArtifactKind,
+            PinnedTableFullPath: isCheatEngineMode ? fullExePath : null);
+    }
+
+    internal static ValidatedTrainerLaunchTarget ValidateCheatEngineExecutable(string? rawExecutablePath)
+    {
+        if (string.IsNullOrWhiteSpace(rawExecutablePath))
+        {
+            return Fail("CHEAT_ENGINE_NOT_CONFIGURED", "Cheat Engine executable path is not configured.");
+        }
+
+        string trimmed = rawExecutablePath.Trim();
+        if (trimmed.Contains('"', StringComparison.Ordinal))
+        {
+            return Fail("CHEAT_ENGINE_EXECUTABLE_INVALID", "Cheat Engine executable path must not contain quotes.");
+        }
+
+        foreach (char ch in trimmed)
+        {
+            if (ch == '\0' || ch < 0x20 || ch is '*' or '?' or '<' or '>' or '|')
+            {
+                return Fail("CHEAT_ENGINE_EXECUTABLE_INVALID", "Cheat Engine executable path contains invalid characters.");
+            }
+        }
+
+        if (trimmed.StartsWith(@"\\", StringComparison.Ordinal) || trimmed.StartsWith("//", StringComparison.Ordinal))
+        {
+            return Fail("CHEAT_ENGINE_EXECUTABLE_INVALID", "UNC or device paths are rejected for Cheat Engine executable.");
+        }
+
+        if (!Path.IsPathFullyQualified(trimmed)
+            || trimmed.Length < 4
+            || !char.IsAsciiLetter(trimmed[0])
+            || trimmed[1] != ':'
+            || (trimmed[2] != '\\' && trimmed[2] != '/'))
+        {
+            return Fail("CHEAT_ENGINE_EXECUTABLE_INVALID", "Cheat Engine executable must be a local drive-rooted path.");
+        }
+
+        string[] rawSegments = trimmed.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        if (rawSegments.Any(static s => s is "." or ".."))
+        {
+            return Fail("CHEAT_ENGINE_EXECUTABLE_INVALID", "Relative traversal segments are rejected in Cheat Engine path.");
+        }
+
+        string fullCePath;
+        try
+        {
+            fullCePath = Path.GetFullPath(trimmed);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return Fail("CHEAT_ENGINE_EXECUTABLE_INVALID", $"Malformed Cheat Engine path: {ex.Message}");
+        }
+
+        if (!string.Equals(Path.GetExtension(fullCePath), ".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return Fail("CHEAT_ENGINE_EXECUTABLE_INVALID", "Cheat Engine executable must have a .exe extension.");
+        }
+
+        if (!File.Exists(fullCePath))
+        {
+            return Fail("CHEAT_ENGINE_EXECUTABLE_INVALID", $"Cheat Engine executable does not exist: {fullCePath}");
+        }
+
+        try
+        {
+            FileAttributes attrs = File.GetAttributes(fullCePath);
+            if ((attrs & FileAttributes.Directory) != 0)
+            {
+                return Fail("CHEAT_ENGINE_EXECUTABLE_INVALID", "Cheat Engine path points to a directory.");
+            }
+
+            if (HasReparsePointToDriveRoot(fullCePath))
+            {
+                return Fail("CHEAT_ENGINE_REPARSE_REJECTED", "Cheat Engine executable or an ancestor directory cannot be a symlink or reparse point.");
+            }
+        }
+        catch (Exception ex)
+        {
+            return Fail("CHEAT_ENGINE_EXECUTABLE_INVALID", $"Unable to inspect Cheat Engine file attributes: {ex.Message}");
+        }
+
+        if (!IsValidNonDllPeExecutable(fullCePath))
+        {
+            return Fail("CHEAT_ENGINE_NOT_PE", "Configured Cheat Engine file is not a valid Windows PE executable (.exe).");
+        }
+
+        return new ValidatedTrainerLaunchTarget(
+            Succeeded: true,
+            ExecutableFullPath: fullCePath);
     }
 
     /// <summary>
@@ -208,6 +327,49 @@ internal static class TrainerLaunchValidator
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Treated as verification failure below.
+        }
+
+        stream?.Dispose();
+        return null;
+    }
+
+    /// <summary>
+    /// Closes the TOCTOU window on the external official Cheat Engine executable between validation and
+    /// <c>CreateProcessW</c>: opens the file with <c>FileShare.Read</c> (blocking writes/renames) and verifies
+    /// it is a valid non-DLL PE executable through that same handle.
+    /// </summary>
+    public static FileStream? OpenVerifiedCheatEnginePeLock(string ceExecutableFullPath)
+    {
+        if (string.IsNullOrWhiteSpace(ceExecutableFullPath))
+        {
+            return null;
+        }
+
+        FileStream? stream = null;
+        try
+        {
+            if (HasReparsePointToDriveRoot(ceExecutableFullPath))
+            {
+                return null;
+            }
+
+            stream = new FileStream(ceExecutableFullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (stream.Length < 64)
+            {
+                stream.Dispose();
+                return null;
+            }
+
+            using var pe = new PEReader(stream, PEStreamOptions.LeaveOpen);
+            if (pe.PEHeaders.PEHeader is not null
+                && (pe.PEHeaders.CoffHeader.Characteristics & Characteristics.Dll) == 0)
+            {
+                return stream;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or BadImageFormatException)
         {
             // Treated as verification failure below.
         }
@@ -250,6 +412,39 @@ internal static class TrainerLaunchValidator
         return false;
     }
 
+    private static bool HasReparsePointToDriveRoot(string fullTargetPath)
+    {
+        string normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(fullTargetPath));
+        string? rootAnchor = Path.GetPathRoot(normalized);
+        string? trimmedRoot = string.IsNullOrWhiteSpace(rootAnchor)
+            ? null
+            : Path.TrimEndingDirectorySeparator(rootAnchor);
+
+        string? current = normalized;
+        while (!string.IsNullOrWhiteSpace(current))
+        {
+            if (trimmedRoot is not null && string.Equals(current, trimmedRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                break;
+            }
+
+            if (IsReparsePoint(current))
+            {
+                return true;
+            }
+
+            string? parent = Path.GetDirectoryName(current);
+            if (string.IsNullOrWhiteSpace(parent) || string.Equals(parent, current, StringComparison.OrdinalIgnoreCase))
+            {
+                break;
+            }
+
+            current = Path.TrimEndingDirectorySeparator(parent);
+        }
+
+        return false;
+    }
+
     private static bool IsReparsePoint(string path)
     {
         try
@@ -286,6 +481,31 @@ internal static class TrainerLaunchValidator
         }
 
         return trimmed;
+    }
+
+    private static bool IsValidNonDllPeExecutable(string filePath)
+    {
+        try
+        {
+            var fi = new FileInfo(filePath);
+            if (fi.Length < 64)
+            {
+                return false;
+            }
+
+            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var pe = new PEReader(fs);
+            if (pe.PEHeaders.PEHeader is null)
+            {
+                return false;
+            }
+
+            return (pe.PEHeaders.CoffHeader.Characteristics & Characteristics.Dll) == 0;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static string? TryReadPeMachineLabel(string filePath)

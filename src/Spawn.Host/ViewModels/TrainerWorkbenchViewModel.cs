@@ -60,6 +60,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
     public ObservableCollection<TrainerHotkeyRowViewModel> Hotkeys { get; } = [];
     public ObservableCollection<PreTrainerSnapshotItemViewModel> PreTrainerSnapshots { get; } = [];
     public ObservableCollection<TrainerExecutableChoice> PendingExecutableChoices { get; } = [];
+    public ObservableCollection<TrainerCompanionReadmeDto> CompanionReadmes { get; } = [];
 
     [ObservableProperty]
     private TrainerRuntimeState _runtimeState = TrainerRuntimeState.Unbound;
@@ -126,6 +127,18 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
 
     [ObservableProperty]
     private bool _isSmartAppControlBlocked;
+
+    [ObservableProperty]
+    private bool _showCheatEngineMissingCard;
+
+    [ObservableProperty]
+    private string _cheatEngineMissingMessage = string.Empty;
+
+    [ObservableProperty]
+    private bool _isReadmePreviewExpanded;
+
+    [ObservableProperty]
+    private TrainerCompanionReadmeDto? _selectedCompanionReadme;
 
     [ObservableProperty]
     private bool _showMultiExecutablePicker;
@@ -351,9 +364,32 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             : (IsOfflineBypassConfirmed ? "等待反作弊退出" : "需确认离线模式");
 
     // 3-State Single Primary Button Machine
+    public bool IsActiveTrainerCheatEngineTable => ActiveTrainer?.IsCheatEngineArtifact == true;
+    public bool HasActiveTrainerArtifactBadge => IsActiveTrainerCheatEngineTable;
+    public string ActiveTrainerArtifactBadgeText => ActiveTrainer?.ArtifactKind switch
+    {
+        TrainerArtifactKind.CheatTable => "修改表",
+        TrainerArtifactKind.CheatEngineTrainer => "修改表",
+        _ => string.Empty,
+    };
+
+    public bool HasCompanionReadmes => CompanionReadmes.Count > 0;
+    public bool HasMultipleCompanionReadmes => CompanionReadmes.Count > 1;
+    public string CompanionReadmeHeaderText => CompanionReadmes.Count == 1
+        ? $"随包说明 · {CompanionReadmes[0].RelativePath}"
+        : $"随包说明（{CompanionReadmes.Count} 份文档）";
+    public string CompanionReadmeToggleText => IsReadmePreviewExpanded ? "收起" : "查看";
+    public string ActiveCompanionReadmeContent =>
+        SelectedCompanionReadme?.Content
+        ?? (CompanionReadmes.Count > 0 ? CompanionReadmes[0].Content : string.Empty);
+    public bool IsActiveCompanionReadmeTruncated =>
+        (SelectedCompanionReadme ?? CompanionReadmes.FirstOrDefault())?.IsTruncated == true;
+
     public string PrimaryActionButtonText => IsRunningForCurrentGame
-        ? "运行中 · 停止修改器"
-        : (HasBoundTrainer ? "启动修改器" : "匹配修改器");
+        ? (IsActiveTrainerCheatEngineTable ? "运行中 · 停止 Cheat Engine" : "运行中 · 停止修改器")
+        : (HasBoundTrainer
+            ? (IsActiveTrainerCheatEngineTable ? "使用 Cheat Engine 启动" : "启动修改器")
+            : "匹配修改器");
 
     public bool IsPrimaryButtonRunningStyle => IsRunningForCurrentGame;
     public bool ShowUnboundSecondaryImportButton => ShowTrainerWorkspaceControls && !HasBoundTrainer && !IsRunningForCurrentGame;
@@ -427,7 +463,11 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
 
     public string TrainerDisplayTitle => ActiveTrainer?.DisplayName ?? "未绑定修改器";
     public bool IsActiveTrainerExternalWebSource => ActiveTrainerProvenance?.IsExternalWebsite == true;
-    public string TrainerSourceDomainText => ActiveTrainerProvenance?.BadgeText ?? string.Empty;
+    public string TrainerSourceDomainText => ActiveTrainer is not null
+        && ActiveTrainer.Provider == TrainerProviderKind.LocalImport
+        && ActiveTrainer.IsCheatEngineArtifact
+            ? "本地导入 · Cheat Engine 表格"
+            : (ActiveTrainerProvenance?.BadgeText ?? string.Empty);
     public string TrainerSourceHostText => ActiveTrainerProvenance?.SourceHost ?? string.Empty;
     public bool HasValidExternalSourceUrl => ActiveTrainerProvenance?.HasValidHttpsSourceUrl == true;
     public string TrainerSourcePageUrl => ActiveTrainerProvenance?.ValidatedHttpsSourceUrl ?? string.Empty;
@@ -441,7 +481,9 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         : $"{ActiveTrainer.VersionLabel ?? "本地版本"}{(string.IsNullOrWhiteSpace(ActiveTrainer.SourceUpdatedAt) ? string.Empty : $" · {ActiveTrainer.SourceUpdatedAt}")}";
     public string TrainerFileMetaText => ActiveTrainer is null
         ? string.Empty
-        : $"{UiFormatters.FormatByteSize(ActiveTrainer.FileSize ?? 0)} · {ActiveTrainer.PeMachine ?? "x64"} · {(ActiveTrainer.RequiresAdmin ? "需管理员 (Level 2 UAC)" : "普通权限 (Level 1)")} · {UiFormatters.FormatTrainerAuthenticodeLabel(ActiveTrainer.AuthenticodeStatus)}";
+        : (ActiveTrainer.IsCheatEngineArtifact
+            ? $"{UiFormatters.FormatByteSize(ActiveTrainer.FileSize ?? 0)} · {(ActiveTrainer.ArtifactKind == TrainerArtifactKind.CheatEngineTrainer ? "Cheat Engine 修改表 (.cetrainer)" : "Cheat Engine 修改表 (.ct)")}"
+            : $"{UiFormatters.FormatByteSize(ActiveTrainer.FileSize ?? 0)} · {ActiveTrainer.PeMachine ?? "x64"} · {(ActiveTrainer.RequiresAdmin ? "需管理员 (Level 2 UAC)" : "普通权限 (Level 1)")} · {UiFormatters.FormatTrainerAuthenticodeLabel(ActiveTrainer.AuthenticodeStatus)}");
     public string TrainerPinnedSha256Short => ActiveTrainer is null
         ? string.Empty
         : (ActiveTrainer.FileSha256.Length > 16 ? $"{ActiveTrainer.FileSha256[..16]}…" : ActiveTrainer.FileSha256);
@@ -490,6 +532,18 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
     {
         OnPropertyChanged(nameof(SelectedTrainer));
         OnPropertyChanged(nameof(RemoveConfirmPromptText));
+        OnPropertyChanged(nameof(IsActiveTrainerCheatEngineTable));
+        OnPropertyChanged(nameof(HasActiveTrainerArtifactBadge));
+        OnPropertyChanged(nameof(ActiveTrainerArtifactBadgeText));
+    }
+
+    partial void OnIsReadmePreviewExpandedChanged(bool value) =>
+        OnPropertyChanged(nameof(CompanionReadmeToggleText));
+
+    partial void OnSelectedCompanionReadmeChanged(TrainerCompanionReadmeDto? value)
+    {
+        OnPropertyChanged(nameof(ActiveCompanionReadmeContent));
+        OnPropertyChanged(nameof(IsActiveCompanionReadmeTruncated));
     }
 
     partial void OnPendingRollbackSnapshotChanged(PreTrainerSnapshotItemViewModel? value)
@@ -551,6 +605,8 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         ShowBrowserFallbackCard = false;
         ShowQuarantineCard = false;
         IsSmartAppControlBlocked = false;
+        ShowCheatEngineMissingCard = false;
+        CheatEngineMissingMessage = string.Empty;
         _pendingMultiExeCandidate = null;
         _pendingMultiExeLocalPath = null;
         _pendingMultiExeReplaceTrainerId = null;
@@ -561,6 +617,9 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             ActiveTrainer = null;
             BoundTrainers.Clear();
             Hotkeys.Clear();
+            CompanionReadmes.Clear();
+            SelectedCompanionReadme = null;
+            IsReadmePreviewExpanded = false;
             PreTrainerSnapshots.Clear();
             AllowanceDecision = null;
             OfflineBypassStatus = null;
@@ -600,6 +659,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         IReadOnlyList<TrainerCatalogRecord> loadedTrainers = [];
         TrainerCatalogRecord? selectedTrainer = null;
         IReadOnlyList<TrainerHotkeyBindingRecord> loadedBindings = [];
+        IReadOnlyList<TrainerCompanionReadmeDto> loadedReadmes = [];
         IReadOnlyList<MergedSnapshotEntry> loadedSnapshots = [];
         bool gameRunning = false;
 
@@ -611,6 +671,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             if (selectedTrainer is not null)
             {
                 loadedBindings = await _catalogService.GetHotkeysAsync(selectedTrainer.TrainerId, ct).ConfigureAwait(true);
+                loadedReadmes = await _catalogService.GetCompanionReadmesAsync(selectedTrainer.TrainerId, ct).ConfigureAwait(true);
             }
 
             loadedSnapshots = await LoadMergedSnapshotsAsync(game.GameId, ct).ConfigureAwait(true);
@@ -636,6 +697,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             ReplaceCollection(
                 Hotkeys,
                 loadedBindings.OrderBy(h => h.SortOrder).Select(h => CreateHotkeyRow(h)));
+            ApplyCompanionReadmes(loadedReadmes);
             ReplaceCollection(
                 PreTrainerSnapshots,
                 loadedSnapshots.Select(s => new PreTrainerSnapshotItemViewModel(
@@ -651,6 +713,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             ActiveTrainer = null;
             BoundTrainers.Clear();
             Hotkeys.Clear();
+            ApplyCompanionReadmes([]);
             PreTrainerSnapshots.Clear();
             GameUpdateDriftNotice = string.Empty;
             RuntimeState = TrainerRuntimeState.Unbound;
@@ -676,8 +739,12 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             t => string.Equals(t.TrainerId, trainer.TrainerId, StringComparison.OrdinalIgnoreCase)) ?? trainer;
 
         IReadOnlyList<TrainerHotkeyBindingRecord> bindings = await _catalogService.GetHotkeysAsync(match.TrainerId, ct).ConfigureAwait(true);
+        IReadOnlyList<TrainerCompanionReadmeDto> readmes = await _catalogService.GetCompanionReadmesAsync(match.TrainerId, ct).ConfigureAwait(true);
         ActiveTrainer = match;
         ReplaceCollection(Hotkeys, bindings.OrderBy(h => h.SortOrder).Select(h => CreateHotkeyRow(h)));
+        ApplyCompanionReadmes(readmes);
+        ShowCheatEngineMissingCard = false;
+        CheatEngineMissingMessage = string.Empty;
         GameUpdateDriftNotice = ComputeGameUpdateDriftNotice(match, _currentGame);
         IsRemoveConfirmOpen = false;
         RuntimeState = ResolveRuntimeState(match);
@@ -831,6 +898,12 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
 
     [RelayCommand]
     private void OpenTrainerSettings() => OpenTrainerSettingsRequested?.Invoke();
+
+    [RelayCommand]
+    private void ToggleReadmePreview() => IsReadmePreviewExpanded = !IsReadmePreviewExpanded;
+
+    public void NotifyDropRequiresGameSelection() =>
+        StatusFeedbackRequested?.Invoke("请先在左侧选一个游戏，再把修改器或修改表文件拖进来", false);
 
     [RelayCommand]
     private async Task RefreshLiveAntiCheatProbeAsync()
@@ -1072,8 +1145,8 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
 
         var dialog = new OpenFileDialog
         {
-            Title = HasBoundTrainer ? "选择新的修改器文件替换当前版本" : "选择修改器文件或压缩包",
-            Filter = "修改器文件 (*.exe;*.zip;*.rar;*.7z)|*.exe;*.zip;*.rar;*.7z|所有文件 (*.*)|*.*",
+            Title = HasBoundTrainer ? "选择新的修改器或修改表替换当前版本" : "选择修改器、修改表 (.ct/.cetrainer) 或压缩包",
+            Filter = "修改器与修改表 (*.exe;*.ct;*.cetrainer;*.zip;*.rar;*.7z)|*.exe;*.ct;*.cetrainer;*.zip;*.rar;*.7z|所有文件 (*.*)|*.*",
             CheckFileExists = true,
             Multiselect = false,
         };
@@ -1109,8 +1182,8 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
 
         var dialog = new OpenFileDialog
         {
-            Title = "选择新的本地修改器可执行文件或压缩包以覆盖当前绑定",
-            Filter = "修改器文件 (*.exe;*.zip;*.rar;*.7z)|*.exe;*.zip;*.rar;*.7z|所有文件 (*.*)|*.*",
+            Title = "选择新的本地修改器、修改表 (.ct/.cetrainer) 或压缩包以覆盖当前绑定",
+            Filter = "修改器与修改表 (*.exe;*.ct;*.cetrainer;*.zip;*.rar;*.7z)|*.exe;*.ct;*.cetrainer;*.zip;*.rar;*.7z|所有文件 (*.*)|*.*",
             CheckFileExists = true,
             Multiselect = false,
         };
@@ -1281,8 +1354,12 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         }
 
         IsBusy = true;
-        BusyMessage = "正在检查安全、备份存档并启动修改器…";
+        BusyMessage = IsActiveTrainerCheatEngineTable
+            ? "正在检查安全、备份存档并通过 Cheat Engine 打开修改表…"
+            : "正在检查安全、备份存档并启动修改器…";
         ShowQuarantineCard = false;
+        ShowCheatEngineMissingCard = false;
+        CheatEngineMissingMessage = string.Empty;
         ExternalGameLaunchNotice = string.Empty;
         NotifyAllDerivedStates();
 
@@ -1336,6 +1413,13 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
                     IsSmartAppControlBlocked = outcome.FailureKind == TrainerLaunchFailureKind.SmartAppControlBlocked;
                     QuarantineDiagnosticMessage = outcome.Message ?? "修改器文件已被杀软隔离或受 Smart App Control 策略拦截。";
                 }
+                else if (outcome.FailureKind is TrainerLaunchFailureKind.CheatEngineNotConfigured or TrainerLaunchFailureKind.CheatEngineExecutableInvalid)
+                {
+                    RuntimeState = TrainerRuntimeState.Ready;
+                    ShowCheatEngineMissingCard = true;
+                    CheatEngineMissingMessage = outcome.Message
+                        ?? "未找到本机 Cheat Engine 程序，请先在「设置 → 修改器」中指定已安装路径后再启动。";
+                }
                 else
                 {
                     RuntimeState = TrainerRuntimeState.Ready;
@@ -1346,7 +1430,7 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
                 return;
             }
 
-            IsOriginalWindowVisible = !options.HideOriginalWindow;
+            IsOriginalWindowVisible = ActiveTrainer.IsCheatEngineArtifact || !options.HideOriginalWindow;
             ExternalGameLaunchNotice = outcome.ExternalLaunchNotice ?? string.Empty;
             OtherRunningTrainerGameTitle = string.Empty;
             RuntimeState = TrainerRuntimeState.Running;
@@ -2021,6 +2105,8 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             ShowMultiExecutablePicker = false;
             ShowBrowserFallbackCard = false;
             ShowQuarantineCard = false;
+            ShowCheatEngineMissingCard = false;
+            CheatEngineMissingMessage = string.Empty;
             IsRemoveConfirmOpen = false;
             RuntimeState = TrainerRuntimeState.Ready;
 
@@ -2031,10 +2117,16 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
             ReplaceCollection(
                 Hotkeys,
                 result.Hotkeys.OrderBy(h => h.SortOrder).Select(h => CreateHotkeyRow(h)));
+            IReadOnlyList<TrainerCompanionReadmeDto> importedReadmes = result.CompanionReadmes.Count > 0
+                ? result.CompanionReadmes
+                : await _catalogService.GetCompanionReadmesAsync(result.Trainer.TrainerId).ConfigureAwait(true);
+            ApplyCompanionReadmes(importedReadmes);
 
             await NotifyTrainerCatalogChangedAsync(ActiveTrainer.GameId).ConfigureAwait(true);
             StatusFeedbackRequested?.Invoke(
-                $"已导入修改器「{ActiveTrainer.DisplayName}」（{TrainerSourceDomainText} · {Hotkeys.Count} 个热键）",
+                ActiveTrainer.IsCheatEngineArtifact
+                    ? $"已导入修改表「{ActiveTrainer.DisplayName}」（{TrainerSourceDomainText}）"
+                    : $"已导入修改器「{ActiveTrainer.DisplayName}」（{TrainerSourceDomainText} · {Hotkeys.Count} 个热键）",
                 false);
             return;
         }
@@ -2089,10 +2181,14 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         IReadOnlyList<TrainerHotkeyBindingRecord> bindings = selected is not null
             ? await _catalogService.GetHotkeysAsync(selected.TrainerId, ct).ConfigureAwait(true)
             : [];
+        IReadOnlyList<TrainerCompanionReadmeDto> readmes = selected is not null
+            ? await _catalogService.GetCompanionReadmesAsync(selected.TrainerId, ct).ConfigureAwait(true)
+            : [];
 
         ActiveTrainer = selected;
         ReplaceCollection(BoundTrainers, trainers);
         ReplaceCollection(Hotkeys, bindings.OrderBy(h => h.SortOrder).Select(h => CreateHotkeyRow(h)));
+        ApplyCompanionReadmes(readmes);
         GameUpdateDriftNotice = _currentGame is not null
             ? ComputeGameUpdateDriftNotice(selected, _currentGame)
             : string.Empty;
@@ -2536,6 +2632,23 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         return TryResolveGameTitleSynchronously(gameId);
     }
 
+    private void ApplyCompanionReadmes(IReadOnlyList<TrainerCompanionReadmeDto> readmes)
+    {
+        ReplaceCollection(CompanionReadmes, readmes);
+        SelectedCompanionReadme = CompanionReadmes.FirstOrDefault();
+        if (CompanionReadmes.Count == 0)
+        {
+            IsReadmePreviewExpanded = false;
+        }
+
+        OnPropertyChanged(nameof(HasCompanionReadmes));
+        OnPropertyChanged(nameof(HasMultipleCompanionReadmes));
+        OnPropertyChanged(nameof(CompanionReadmeHeaderText));
+        OnPropertyChanged(nameof(CompanionReadmeToggleText));
+        OnPropertyChanged(nameof(ActiveCompanionReadmeContent));
+        OnPropertyChanged(nameof(IsActiveCompanionReadmeTruncated));
+    }
+
     private static void ReplaceCollection<T>(ObservableCollection<T> target, IEnumerable<T> items)
     {
         target.Clear();
@@ -2644,6 +2757,15 @@ public sealed partial class TrainerWorkbenchViewModel : ObservableObject, IDispo
         OnPropertyChanged(nameof(LiveAntiCheatStatusText));
         OnPropertyChanged(nameof(HybridOfflineStatusBadgeText));
         OnPropertyChanged(nameof(PrimaryActionButtonText));
+        OnPropertyChanged(nameof(IsActiveTrainerCheatEngineTable));
+        OnPropertyChanged(nameof(HasActiveTrainerArtifactBadge));
+        OnPropertyChanged(nameof(ActiveTrainerArtifactBadgeText));
+        OnPropertyChanged(nameof(HasCompanionReadmes));
+        OnPropertyChanged(nameof(HasMultipleCompanionReadmes));
+        OnPropertyChanged(nameof(CompanionReadmeHeaderText));
+        OnPropertyChanged(nameof(CompanionReadmeToggleText));
+        OnPropertyChanged(nameof(ActiveCompanionReadmeContent));
+        OnPropertyChanged(nameof(IsActiveCompanionReadmeTruncated));
         OnPropertyChanged(nameof(IsPrimaryButtonRunningStyle));
         OnPropertyChanged(nameof(ShowUnboundSecondaryImportButton));
         OnPropertyChanged(nameof(ShowReadyMoreMenuButton));

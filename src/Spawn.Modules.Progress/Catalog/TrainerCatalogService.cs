@@ -226,6 +226,7 @@ public sealed class TrainerCatalogService : ITrainerCatalogService
                 sourceUpdatedAt: attachment.UpdatedDateText ?? workingCandidate.UpdatedDateText,
                 parsedHotkeys: workingCandidate.PreviewHotkeys,
                 selectedExecutableRelPath: selectedExecutableRelPath,
+                allowCheatEngineArtifacts: false,
                 ct: ct).ConfigureAwait(false);
         }
         finally
@@ -418,14 +419,17 @@ public sealed class TrainerCatalogService : ITrainerCatalogService
             }
 
             string displayName = Path.GetFileNameWithoutExtension(sourceFileName);
+            string preferredArtifactName = sourceFileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                || CheatEngineArtifactInspector.IsCheatEngineArtifactExtension(sourceFileName)
+                ? sourceFileName
+                : displayName + ".exe";
+
             return await CompleteStagedVerificationAndInstallAsync(
                 game: game,
                 sandboxRoot: sandboxRoot,
                 stagingDir: stagingDir,
                 stagedPayloadPath: stagedPayloadPath,
-                preferredExeFileName: sourceFileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
-                    ? sourceFileName
-                    : displayName + ".exe",
+                preferredExeFileName: preferredArtifactName,
                 provider: TrainerProviderKind.LocalImport,
                 displayName: displayName,
                 versionLabel: null,
@@ -433,6 +437,7 @@ public sealed class TrainerCatalogService : ITrainerCatalogService
                 sourceUpdatedAt: null,
                 parsedHotkeys: [],
                 selectedExecutableRelPath: selectedExecutableRelPath,
+                allowCheatEngineArtifacts: true,
                 ct: ct).ConfigureAwait(false);
         }
         finally
@@ -627,6 +632,62 @@ public sealed class TrainerCatalogService : ITrainerCatalogService
         CancellationToken ct = default) =>
         _database.ReplaceTrainerHotkeyBindingsAsync(trainerId, bindings, ct);
 
+    public async Task<IReadOnlyList<TrainerCompanionReadmeDto>> GetCompanionReadmesAsync(
+        string trainerId,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(trainerId))
+        {
+            return [];
+        }
+
+        TrainerCatalogRecord? trainer = await _database.GetTrainerByIdAsync(trainerId, ct).ConfigureAwait(false);
+        if (trainer is null)
+        {
+            return [];
+        }
+
+        string sandboxRoot = await ResolveActiveSandboxRootAsync(ct).ConfigureAwait(false);
+        string normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sandboxRoot));
+        string rootPrefix = normalizedRoot + Path.DirectorySeparatorChar;
+
+        string fullArtifactPath;
+        try
+        {
+            fullArtifactPath = Path.GetFullPath(Path.Combine(normalizedRoot, trainer.SandboxRelativePath));
+        }
+        catch
+        {
+            return [];
+        }
+
+        if (!fullArtifactPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)
+            || HasReparsePointOnPath(normalizedRoot, fullArtifactPath))
+        {
+            return [];
+        }
+
+        string? trainerDir = Path.GetDirectoryName(fullArtifactPath);
+        if (string.IsNullOrWhiteSpace(trainerDir)
+            || !trainerDir.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)
+            || !Directory.Exists(trainerDir))
+        {
+            return [];
+        }
+
+        return TrainerCompanionReadmeReader.ReadFromDirectory(trainerDir, fullArtifactPath);
+    }
+
+    private sealed record StagedArtifactCandidate(
+        string RelativePath,
+        string FullPath,
+        TrainerArtifactKind ArtifactKind,
+        long FileSize,
+        string? PeMachine,
+        bool RequiresAdmin,
+        TrainerAuthenticodeStatus AuthenticodeStatus,
+        string? TableVersionLabel = null);
+
     private async Task<TrainerImportResult> CompleteStagedVerificationAndInstallAsync(
         GameRecord game,
         string sandboxRoot,
@@ -640,34 +701,51 @@ public sealed class TrainerCatalogService : ITrainerCatalogService
         string? sourceUpdatedAt,
         IReadOnlyList<TrainerHotkeyBindingRecord> parsedHotkeys,
         string? selectedExecutableRelPath,
+        bool allowCheatEngineArtifacts,
         CancellationToken ct)
     {
-        TrainerPayloadFormat format;
-        try
-        {
-            format = PeBinaryInspector.SniffMagicFormat(stagedPayloadPath);
-        }
-        catch (Exception ex)
-        {
-            int? win32 = PeBinaryInspector.TryExtractWin32ErrorCode(ex);
-            var kind = PeBinaryInspector.ClassifyOsSecurityError(win32);
-            return Fail(
-                kind != TrainerImportFailureKind.None ? kind : TrainerImportFailureKind.InvalidMagicOrFormat,
-                $"嗅探文件魔数失败：{ex.Message}",
-                win32ErrorCode: win32);
-        }
+        bool isStandaloneCheatEngineFile = allowCheatEngineArtifacts
+            && CheatEngineArtifactInspector.IsCheatEngineArtifactExtension(stagedPayloadPath);
 
-        if (format == TrainerPayloadFormat.Unknown)
+        TrainerPayloadFormat format = TrainerPayloadFormat.Unknown;
+        if (!isStandaloneCheatEngineFile)
         {
-            return Fail(
-                TrainerImportFailureKind.InvalidMagicOrFormat,
-                "文件魔数校验失败：仅接受标准 PE (.exe) 或 .zip / .rar / .7z 压缩包。");
+            try
+            {
+                format = PeBinaryInspector.SniffMagicFormat(stagedPayloadPath);
+            }
+            catch (Exception ex)
+            {
+                int? win32 = PeBinaryInspector.TryExtractWin32ErrorCode(ex);
+                var kind = PeBinaryInspector.ClassifyOsSecurityError(win32);
+                return Fail(
+                    kind != TrainerImportFailureKind.None ? kind : TrainerImportFailureKind.InvalidMagicOrFormat,
+                    $"嗅探文件魔数失败：{ex.Message}",
+                    win32ErrorCode: win32);
+            }
+
+            if (format == TrainerPayloadFormat.Unknown)
+            {
+                return Fail(
+                    TrainerImportFailureKind.InvalidMagicOrFormat,
+                    allowCheatEngineArtifacts
+                        ? "文件魔数校验失败：仅接受标准 PE (.exe)、Cheat Engine 修改表 (.ct / .cetrainer) 或 .zip / .rar / .7z 压缩包。"
+                        : "文件魔数校验失败：仅接受标准 PE (.exe) 或 .zip / .rar / .7z 压缩包。");
+            }
         }
 
         string stagedContentDir = Path.Combine(stagingDir, "content");
         Directory.CreateDirectory(stagedContentDir);
 
-        if (format == TrainerPayloadFormat.RawPeExecutable)
+        if (isStandaloneCheatEngineFile)
+        {
+            string requiredExt = Path.GetExtension(stagedPayloadPath).ToLowerInvariant();
+            string safeTableName = SanitizeArtifactFileName(preferredExeFileName, requiredExt);
+            string targetStagedTable = Path.Combine(stagedContentDir, safeTableName);
+            // Same-volume File.Move preserves :Zone.Identifier ADS intact.
+            File.Move(stagedPayloadPath, targetStagedTable, overwrite: true);
+        }
+        else if (format == TrainerPayloadFormat.RawPeExecutable)
         {
             string safeExeName = SanitizeExeFileName(preferredExeFileName);
             string targetStagedExe = Path.Combine(stagedContentDir, safeExeName);
@@ -692,8 +770,11 @@ public sealed class TrainerCatalogService : ITrainerCatalogService
             }
         }
 
-        // Discover and structurally validate every .exe inside stagedContentDir via PEReader.
-        var validExes = new List<(string RelativePath, string FullPath, PeInspectionSummary Summary)>();
+        // Discover and structurally validate every .exe (and for local import, every .ct / .cetrainer) inside stagedContentDir.
+        var validArtifacts = new List<StagedArtifactCandidate>();
+        string? firstCheatEngineValidationError = null;
+        bool cheatEngineSizeExceeded = false;
+
         try
         {
             var opts = new EnumerationOptions
@@ -714,7 +795,55 @@ public sealed class TrainerCatalogService : ITrainerCatalogService
                 if (summary.IsValidPe)
                 {
                     string rel = Path.GetRelativePath(stagedContentDir, exePath);
-                    validExes.Add((rel, exePath, summary));
+                    validArtifacts.Add(new StagedArtifactCandidate(
+                        RelativePath: rel,
+                        FullPath: exePath,
+                        ArtifactKind: TrainerArtifactKind.Executable,
+                        FileSize: summary.FileSize,
+                        PeMachine: summary.Machine,
+                        RequiresAdmin: summary.RequiresAdmin,
+                        AuthenticodeStatus: summary.AuthenticodeStatus));
+                }
+            }
+
+            if (allowCheatEngineArtifacts)
+            {
+                foreach (string pattern in new[] { "*.ct", "*.cetrainer" })
+                {
+                    foreach (string cePath in Directory.EnumerateFiles(stagedContentDir, pattern, opts))
+                    {
+                        if ((File.GetAttributes(cePath) & FileAttributes.ReparsePoint) != 0)
+                        {
+                            return Fail(TrainerImportFailureKind.ZipSlipRejected, "解压产物中包含重解析点修改表文件，已拒绝。");
+                        }
+
+                        CheatEngineArtifactInspectionSummary ceSummary = CheatEngineArtifactInspector.Inspect(cePath);
+                        if (ceSummary.IsDtdOrXxeRejected)
+                        {
+                            return Fail(
+                                TrainerImportFailureKind.InvalidMagicOrFormat,
+                                ceSummary.ErrorMessage ?? "检测到被禁止的 XML DTD / 外部实体（XXE）声明，已拒绝导入。");
+                        }
+
+                        if (ceSummary.IsValid)
+                        {
+                            string rel = Path.GetRelativePath(stagedContentDir, cePath);
+                            validArtifacts.Add(new StagedArtifactCandidate(
+                                RelativePath: rel,
+                                FullPath: cePath,
+                                ArtifactKind: ceSummary.ArtifactKind,
+                                FileSize: ceSummary.FileSize,
+                                PeMachine: null,
+                                RequiresAdmin: false,
+                                AuthenticodeStatus: TrainerAuthenticodeStatus.Unknown,
+                                TableVersionLabel: ceSummary.TableVersion));
+                        }
+                        else
+                        {
+                            firstCheatEngineValidationError ??= ceSummary.ErrorMessage;
+                            cheatEngineSizeExceeded |= ceSummary.IsSizeLimitExceeded;
+                        }
+                    }
                 }
             }
         }
@@ -725,24 +854,38 @@ public sealed class TrainerCatalogService : ITrainerCatalogService
             return Fail(
                 kind != TrainerImportFailureKind.None ? kind : TrainerImportFailureKind.InvalidMagicOrFormat,
                 kind == TrainerImportFailureKind.AntivirusQuarantined
-                    ? $"校验 PE 文件头时触发杀毒软件拦截/隔离（Win32 {win32}）。"
-                    : $"校验可执行文件失败：{ex.Message}",
+                    ? $"校验文件结构时触发杀毒软件拦截/隔离（Win32 {win32}）。"
+                    : $"校验修改器或修改表文件失败：{ex.Message}",
                 win32ErrorCode: win32);
         }
 
-        if (validExes.Count == 0)
+        if (validArtifacts.Count == 0)
         {
+            if (cheatEngineSizeExceeded)
+            {
+                return Fail(
+                    TrainerImportFailureKind.SizeLimitExceeded,
+                    firstCheatEngineValidationError ?? "修改表文件体积超过安全上限。");
+            }
+
+            if (!string.IsNullOrWhiteSpace(firstCheatEngineValidationError))
+            {
+                return Fail(TrainerImportFailureKind.InvalidMagicOrFormat, firstCheatEngineValidationError);
+            }
+
             return Fail(
                 TrainerImportFailureKind.InvalidMagicOrFormat,
-                "未检测到结构有效的 Windows PE (.exe) 可执行文件。");
+                allowCheatEngineArtifacts
+                    ? "未检测到有效的 Windows PE (.exe) 修改器或 Cheat Engine 修改表 (.ct / .cetrainer)。"
+                    : "未检测到结构有效的 Windows PE (.exe) 可执行文件。");
         }
 
-        validExes.Sort((a, b) => string.Compare(a.RelativePath, b.RelativePath, StringComparison.OrdinalIgnoreCase));
+        validArtifacts.Sort((a, b) => string.Compare(a.RelativePath, b.RelativePath, StringComparison.OrdinalIgnoreCase));
 
-        (string RelativePath, string FullPath, PeInspectionSummary Summary) chosen;
-        if (validExes.Count == 1)
+        StagedArtifactCandidate chosen;
+        if (validArtifacts.Count == 1)
         {
-            chosen = validExes[0];
+            chosen = validArtifacts[0];
         }
         else
         {
@@ -751,7 +894,7 @@ public sealed class TrainerCatalogService : ITrainerCatalogService
                 : selectedExecutableRelPath.Trim().Replace('/', Path.DirectorySeparatorChar);
 
             int idx = normalizedSelection is not null
-                ? validExes.FindIndex(e => string.Equals(
+                ? validArtifacts.FindIndex(e => string.Equals(
                     e.RelativePath.Replace('/', Path.DirectorySeparatorChar),
                     normalizedSelection,
                     StringComparison.OrdinalIgnoreCase))
@@ -759,13 +902,14 @@ public sealed class TrainerCatalogService : ITrainerCatalogService
 
             if (idx < 0)
             {
-                var choices = validExes
+                var choices = validArtifacts
                     .Select(e => new TrainerExecutableChoice
                     {
                         RelativePath = e.RelativePath,
-                        FileSize = e.Summary.FileSize,
-                        PeMachine = e.Summary.Machine,
-                        RequiresAdmin = e.Summary.RequiresAdmin,
+                        FileSize = e.FileSize,
+                        PeMachine = e.PeMachine,
+                        RequiresAdmin = e.RequiresAdmin,
+                        ArtifactKind = e.ArtifactKind,
                     })
                     .ToList();
 
@@ -773,13 +917,13 @@ public sealed class TrainerCatalogService : ITrainerCatalogService
                 {
                     Succeeded = false,
                     FailureKind = TrainerImportFailureKind.MultipleExecutablesSelectionRequired,
-                    Message = $"检测到 {choices.Count} 个可执行文件，请手动选择主修改器程序（辅助 EXE 绝不自动执行）。",
+                    Message = $"检测到 {choices.Count} 个可选条目，请手动选择要使用的主修改器或修改表（其他文件绝不自动执行）。",
                     FallbackBrowserUrl = sourcePageUrl,
                     CandidateExecutables = choices,
                 };
             }
 
-            chosen = validExes[idx];
+            chosen = validArtifacts[idx];
         }
 
         // Atomically commit stagedContentDir -> <SandboxRoot>\<GameId>\<TrainerId>\ (same volume atomic rename).
@@ -803,11 +947,11 @@ public sealed class TrainerCatalogService : ITrainerCatalogService
                 win32ErrorCode: win32);
         }
 
-        string finalExePath = Path.GetFullPath(Path.Combine(finalTrainerDir, chosen.RelativePath));
+        string finalArtifactPath = Path.GetFullPath(Path.Combine(finalTrainerDir, chosen.RelativePath));
         string pinnedSha256;
         try
         {
-            pinnedSha256 = await PeBinaryInspector.ComputeSha256HexAsync(finalExePath, ct).ConfigureAwait(false);
+            pinnedSha256 = await PeBinaryInspector.ComputeSha256HexAsync(finalArtifactPath, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -820,27 +964,38 @@ public sealed class TrainerCatalogService : ITrainerCatalogService
                 win32ErrorCode: win32);
         }
 
-        string sandboxRelativePath = Path.GetRelativePath(sandboxRoot, finalExePath);
+        string sandboxRelativePath = Path.GetRelativePath(sandboxRoot, finalArtifactPath);
         GameVersionFingerprint fingerprint = GameVersionFingerprintService.CaptureFingerprint(game);
-        TrainerParseMode parseMode = parsedHotkeys.Count > 0
+        bool isCheatEngineArtifact = chosen.ArtifactKind is TrainerArtifactKind.CheatTable or TrainerArtifactKind.CheatEngineTrainer;
+        TrainerParseMode parseMode = !isCheatEngineArtifact && parsedHotkeys.Count > 0
             ? TrainerParseMode.Structured
             : TrainerParseMode.FreeHosted;
+
+        string? effectiveVersionLabel = versionLabel;
+        if (string.IsNullOrWhiteSpace(effectiveVersionLabel)
+            && isCheatEngineArtifact
+            && !string.IsNullOrWhiteSpace(chosen.TableVersionLabel))
+        {
+            effectiveVersionLabel = chosen.ArtifactKind == TrainerArtifactKind.CheatTable
+                ? $"CE Table v{chosen.TableVersionLabel}"
+                : $"CETRAINER ({chosen.TableVersionLabel})";
+        }
 
         var record = new TrainerCatalogRecord
         {
             TrainerId = trainerId,
             GameId = game.GameId,
             Provider = provider,
-            DisplayName = string.IsNullOrWhiteSpace(displayName) ? Path.GetFileNameWithoutExtension(finalExePath) : displayName.Trim(),
-            VersionLabel = versionLabel,
+            DisplayName = string.IsNullOrWhiteSpace(displayName) ? Path.GetFileNameWithoutExtension(finalArtifactPath) : displayName.Trim(),
+            VersionLabel = effectiveVersionLabel,
             SourcePageUrl = sourcePageUrl,
             SourceUpdatedAt = sourceUpdatedAt,
             SandboxRelativePath = sandboxRelativePath,
             FileSha256 = pinnedSha256,
-            FileSize = chosen.Summary.FileSize,
-            PeMachine = chosen.Summary.Machine,
-            RequiresAdmin = chosen.Summary.RequiresAdmin,
-            AuthenticodeStatus = chosen.Summary.AuthenticodeStatus,
+            FileSize = chosen.FileSize,
+            PeMachine = chosen.PeMachine,
+            RequiresAdmin = chosen.RequiresAdmin,
+            AuthenticodeStatus = chosen.AuthenticodeStatus,
             ParseMode = parseMode,
             BoundBuildId = fingerprint.SteamBuildId,
             BoundExeSize = fingerprint.ExeSize,
@@ -851,7 +1006,7 @@ public sealed class TrainerCatalogService : ITrainerCatalogService
         await _database.UpsertTrainerAsync(record, ct).ConfigureAwait(false);
 
         List<TrainerHotkeyBindingRecord> persistedHotkeys = [];
-        if (parsedHotkeys.Count > 0)
+        if (!isCheatEngineArtifact && parsedHotkeys.Count > 0)
         {
             persistedHotkeys = parsedHotkeys
                 .Select((hk, i) => hk with
@@ -863,15 +1018,25 @@ public sealed class TrainerCatalogService : ITrainerCatalogService
             await _database.ReplaceTrainerHotkeyBindingsAsync(trainerId, persistedHotkeys, ct).ConfigureAwait(false);
         }
 
+        IReadOnlyList<TrainerCompanionReadmeDto> companionReadmes =
+            TrainerCompanionReadmeReader.ReadFromDirectory(finalTrainerDir, finalArtifactPath);
+
+        string successMessage = isCheatEngineArtifact
+            ? (companionReadmes.Count > 0
+                ? $"Cheat Engine 修改表已安全导入（保留 {companionReadmes.Count} 份随包说明），SHA-256 已钉扎。"
+                : "Cheat Engine 修改表已安全导入，SHA-256 已钉扎。")
+            : (parseMode == TrainerParseMode.Structured
+                ? $"修改器已安全导入并解析 {persistedHotkeys.Count} 项热键，SHA-256 已钉扎。"
+                : "修改器已安全导入（自由托管模式），SHA-256 已钉扎。");
+
         return new TrainerImportResult
         {
             Succeeded = true,
             FailureKind = TrainerImportFailureKind.None,
-            Message = parseMode == TrainerParseMode.Structured
-                ? $"修改器已安全导入并解析 {persistedHotkeys.Count} 项热键，SHA-256 已钉扎。"
-                : "修改器已安全导入（自由托管模式），SHA-256 已钉扎。",
+            Message = successMessage,
             Trainer = record,
             Hotkeys = persistedHotkeys,
+            CompanionReadmes = companionReadmes,
         };
     }
 
@@ -910,8 +1075,12 @@ public sealed class TrainerCatalogService : ITrainerCatalogService
         return "trainer.exe";
     }
 
-    private static string SanitizeExeFileName(string rawName)
+    private static string SanitizeExeFileName(string rawName) =>
+        SanitizeArtifactFileName(rawName, ".exe");
+
+    private static string SanitizeArtifactFileName(string rawName, string requiredExtension)
     {
+        string ext = requiredExtension.StartsWith('.') ? requiredExtension : "." + requiredExtension;
         string name = Path.GetFileName(rawName.Trim());
         char[] invalid = Path.GetInvalidFileNameChars();
         char[] chars = name.Select(c => Array.IndexOf(invalid, c) >= 0 || c == ':' ? '_' : c).ToArray();
@@ -921,10 +1090,10 @@ public sealed class TrainerCatalogService : ITrainerCatalogService
             cleaned = "trainer";
         }
 
-        if (!cleaned.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        if (!cleaned.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
         {
             string stem = Path.GetFileNameWithoutExtension(cleaned);
-            cleaned = (string.IsNullOrWhiteSpace(stem) ? "trainer" : stem) + ".exe";
+            cleaned = (string.IsNullOrWhiteSpace(stem) ? "trainer" : stem) + ext;
         }
 
         return cleaned;

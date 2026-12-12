@@ -1093,6 +1093,15 @@ public sealed partial class SpawnDatabase
         bool scanCodeMode = map.TryGetValue(AppSettingKeys.TrainerDefaultScanCodeMode, out string? rawScan)
                             && bool.TryParse(rawScan, out bool parsedScan) && parsedScan;
 
+        string? cheatEngineExePath = map.TryGetValue(TrainerSettingsDto.SettingKeyCheatEngineExecutablePath, out string? rawCePath)
+                                     && !string.IsNullOrWhiteSpace(rawCePath)
+            ? rawCePath.Trim()
+            : null;
+
+        bool cheatEnginePreferElevated = !map.TryGetValue(TrainerSettingsDto.SettingKeyCheatEnginePreferElevated, out string? rawCeElev)
+                                         || !bool.TryParse(rawCeElev, out bool parsedCeElev)
+                                         || parsedCeElev;
+
         return new TrainerSettingsDto
         {
             CustomSandboxRoot = customSandboxRoot,
@@ -1108,6 +1117,8 @@ public sealed partial class SpawnDatabase
             StrictVanguardMode = strictVanguard,
             IncludeFlingArchiveInSearch = includeArchive,
             DefaultScanCodeMode = scanCodeMode,
+            CheatEngineExecutablePath = cheatEngineExePath,
+            CheatEnginePreferElevated = cheatEnginePreferElevated,
         };
     }
 
@@ -1139,6 +1150,8 @@ public sealed partial class SpawnDatabase
             (AppSettingKeys.TrainerStrictVanguardMode, settings.StrictVanguardMode ? "true" : "false"),
             (AppSettingKeys.TrainerIncludeFlingArchive, settings.IncludeFlingArchiveInSearch ? "true" : "false"),
             (AppSettingKeys.TrainerDefaultScanCodeMode, settings.DefaultScanCodeMode ? "true" : "false"),
+            (TrainerSettingsDto.SettingKeyCheatEngineExecutablePath, string.IsNullOrWhiteSpace(settings.CheatEngineExecutablePath) ? null : settings.CheatEngineExecutablePath.Trim()),
+            (TrainerSettingsDto.SettingKeyCheatEnginePreferElevated, settings.CheatEnginePreferElevated ? "true" : "false"),
         ];
 
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);

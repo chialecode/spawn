@@ -11,7 +11,7 @@ SPAWN 面向 **Windows 10 (21H1, Build 19043+) / Windows 11 x64** 开发与运�
 | 组件类别 | 版本要求 | 用途说明 | 快速安装命令（`winget`） |
 | :--- | :--- | :--- | :--- |
 | **Python 3** | `3.12+`（仅标准库） | 运行 `scripts/check_docs.py`、`scripts/quick_gate.py` 等自动化工程门禁脚本 | `winget install --id Python.Python.3.12 --source winget` |
-| **.NET 11 SDK** | `11.0.100+`（`global.json` 启用 `latestMajor` 向前滚动，内置 Windows Desktop Runtime） | 编译 `Spawn.sln`（`net11.0-windows`、WPF、`NamedPipeJsonRpc`、CsWin32 Source Generator、xUnit 门禁） | `winget install --id Microsoft.DotNet.SDK.11 --exact --source winget` |
+| **.NET 11 SDK** | `11.0.100+`（`global.json` 启用 `latestMajor` 向前滚动，内置 Windows Desktop Runtime） | 编译 `Spawn.sln`（`net11.0` / `net11.0-windows`、WPF、`NamedPipeJsonRpc`、CsWin32 Source Generator、xUnit 门禁） | `winget install --id Microsoft.DotNet.SDK.11 --exact --source winget` |
 | **Windows SDK & IDE / Build Tools** | `10.0.26100.0+` / VS Code + C# Dev Kit（或 VS 2026 `18.12+` / Build Tools `18`） | Win32 / DirectComposition / WASAPI 元数据、原生互操作调试与打包支持（Visual Studio 2022 不支持 `.NET 11`） | 通过 Visual Studio Installer 勾选“.NET 桌面开发”或使用 VS Code + C# Dev Kit |
 | **Git & GitHub CLI** | Git `2.45+` / `gh 2.60+` | 提交与 DCO 签名、push、PR 与 issue 管理 | `winget install --id Git.Git` / `winget install --id GitHub.cli` |
 
@@ -46,8 +46,8 @@ SPAWN 面向 **Windows 10 (21H1, Build 19043+) / Windows 11 x64** 开发与运�
 | 适用时机 | 执行命令 | 门禁职责说明 |
 | :--- | :--- | :--- |
 | **文档与卫生门禁（每次必跑）** | `python scripts/check_docs.py`<br/>`git diff --check` | 校验必需治理文件、`document-registry.json` 全覆盖、相对链接与锚点有效性、拦截本机绝对路径与外部兄弟项目名泄露、校验空白与行尾规范 |
-| **日常快速门禁（每个 PR）** | `python -B scripts/quick_gate.py`（执行一次 `git config --local core.hooksPath .githooks` 后，`git push` 前自动运行） | 5 分钟内静默低优先级串联文档治理检查、Release 全量编译、`Spawn.sln` 全量测试（含 `PEReader` IAT 审计、离线网络绊线与 `spawn-dev-test` 打包隔离演练）与 `git diff --check` |
-| **整套交付门禁（发布前，或改到打包、安装、更新、签名与发布链路时）** | `dotnet build Spawn.sln -c Release`<br/>`dotnet test Spawn.sln -c Release --no-build`<br/>`dotnet list Spawn.sln package --vulnerable --include-transitive` | 全量构建零警告、`Spawn.Architecture.GateTests` Clean Host / Worker `PEReader` 静态审计、全量单元与集成测试及零已知漏洞 / 零 Copyleft 传递依赖核查 |
+| **日常快速门禁（Tier 1 / pre-push）** | `python -B scripts/quick_gate.py`（执行一次 `git config --local core.hooksPath .githooks` 后，`git push` 前自动运行；另提供 `--fast`、`--inner` 与 `--full`） | 静默低优先级串联文档治理检查、Python 打包/发布单测、Release 编译、离线网络绊线 `dotnet test`（必跑 P0 `PEReader` IAT 与 `MainWindow` STA 初始化；常规改动默认跳过 `Category=Installer` 与重型脚本 E2E，改动触及打包/资源/宿主 `.csproj`/发布签名路径时相对 `merge-base origin/main HEAD` 自动升级为全量）与 `git diff --check` |
+| **整套交付门禁（Tier 2/3，发布前或改到打包、安装、更新、签名与发布链路时）** | `python -B scripts/quick_gate.py --full`<br/>`dotnet list Spawn.sln package --vulnerable --include-transitive` | 全量构建零警告、全量 Python 测试（含 NSIS 编译与隔离重装）、全量 `Spawn.sln` 测试（含 `Category=Installer` `spawn-dev-test` 打包隔离演练与 `Category=SlowIntegration`）、`PEReader` IAT 审计及零已知漏洞 / 零 Copyleft 传递依赖核查 |
 
 ---
 

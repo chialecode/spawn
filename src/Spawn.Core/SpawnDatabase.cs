@@ -1389,6 +1389,138 @@ public sealed partial class SpawnDatabase : IDisposable, IAsyncDisposable
     }
 
     // -------------------------------------------------------------------------
+    // Online Backup & Exclusive Database Swap Helpers (User Data Backup)
+    // -------------------------------------------------------------------------
+
+    /// <summary>
+    /// Takes an online-consistent standalone SQLite snapshot of <c>spawn.db</c> into
+    /// <paramref name="destinationDbPath"/> using SQLite Online Backup API without mutating the live database.
+    /// </summary>
+    public async Task BackupOnlineToFileAsync(
+        string destinationDbPath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(destinationDbPath);
+        await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await BackupOnlineToFileLockedAsync(destinationDbPath, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    internal async Task BackupOnlineToFileLockedAsync(
+        string destinationDbPath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(destinationDbPath);
+        string fullDestPath = Path.GetFullPath(destinationDbPath);
+        string? parentDir = Path.GetDirectoryName(fullDestPath);
+        if (!string.IsNullOrWhiteSpace(parentDir))
+        {
+            Directory.CreateDirectory(parentDir);
+        }
+
+        DeleteSqliteSidecarFilesSilent(fullDestPath);
+        if (File.Exists(fullDestPath))
+        {
+            File.Delete(fullDestPath);
+        }
+
+        string destConnectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = fullDestPath,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Cache = SqliteCacheMode.Private,
+            Pooling = false,
+            DefaultTimeout = 5,
+        }.ToString();
+
+        // Use a dedicated non-pooled private-cache reader connection against the live WAL database so
+        // sqlite3_backup reads a consistent point-in-time snapshot without interfering with pooled handles.
+        string sourceConnectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = _paths.DatabaseFilePath,
+            Mode = SqliteOpenMode.ReadWrite,
+            Cache = SqliteCacheMode.Private,
+            Pooling = false,
+            DefaultTimeout = 5,
+        }.ToString();
+
+        await using var sourceConn = new SqliteConnection(sourceConnectionString);
+        await sourceConn.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using (var busyCmd = sourceConn.CreateCommand())
+        {
+            busyCmd.CommandText = "PRAGMA busy_timeout = 5000;";
+            await busyCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        await using (var destConn = new SqliteConnection(destConnectionString))
+        {
+            await destConn.OpenAsync(cancellationToken).ConfigureAwait(false);
+            sourceConn.BackupDatabase(destConn);
+
+            await using var journalCmd = destConn.CreateCommand();
+            journalCmd.CommandText = "PRAGMA journal_mode = DELETE;";
+            await journalCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await destConn.CloseAsync().ConfigureAwait(false);
+        }
+
+        await sourceConn.CloseAsync().ConfigureAwait(false);
+        DeleteSqliteSidecarFilesSilent(fullDestPath);
+    }
+
+    internal async Task ExecuteWithExclusiveDatabaseLockAsync(
+        Func<CancellationToken, Task> operation,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await operation(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    internal void MarkUninitializedForReload()
+    {
+        _initialized = false;
+    }
+
+    internal static Task ApplyMigrationsToConnectionAsync(
+        SqliteConnection conn,
+        CancellationToken cancellationToken = default) =>
+        ApplyMigrationsCoreAsync(conn, cancellationToken);
+
+    private static void DeleteSqliteSidecarFilesSilent(string dbPath)
+    {
+        foreach (string suffix in new[] { "-wal", "-shm", "-journal" })
+        {
+            string sidecar = dbPath + suffix;
+            try
+            {
+                if (File.Exists(sidecar))
+                {
+                    File.Delete(sidecar);
+                }
+            }
+            catch
+            {
+                // Best-effort sidecar cleanup.
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // Schema Migrations & Internal Helpers
     // -------------------------------------------------------------------------
 

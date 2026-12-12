@@ -326,6 +326,14 @@ def resolve_signing_key_path(
     return resolved_candidate
 
 
+def _build_sign_update_command(repo_root: Path, *subargs: str) -> list[str]:
+    """Build the command line for scripts/sign_update.cs (mockable in tests to reuse a single build)."""
+    sign_script = repo_root / "scripts" / "sign_update.cs"
+    if not sign_script.is_file():
+        raise FileNotFoundError(f"Signing tool missing: {sign_script}")
+    return ["dotnet", "run", str(sign_script), "--", *subargs]
+
+
 def sign_manifest_file(
     repo_root: Path,
     manifest_path: Path,
@@ -340,12 +348,8 @@ def sign_manifest_file(
     key_path_str = str(resolved_key)
     child_env[SIGNING_KEY_ENV_VAR] = key_path_str
 
-    sign_script = repo_root / "scripts" / "sign_update.cs"
-    if not sign_script.is_file():
-        raise FileNotFoundError(f"Signing tool missing: {sign_script}")
-
     proc = _run_quiet(
-        ["dotnet", "run", str(sign_script), "--", "sign", str(manifest_path), str(sig_path)],
+        _build_sign_update_command(repo_root, "sign", str(manifest_path), str(sig_path)),
         cwd=repo_root,
         env=child_env,
         timeout=120.0,
@@ -367,23 +371,17 @@ def verify_manifest_signature(
     public_key_path: Path,
 ) -> None:
     """Verify DER ECDSA P-256 / SHA-256 signature via scripts/sign_update.cs."""
-    sign_script = repo_root / "scripts" / "sign_update.cs"
-    if not sign_script.is_file():
-        raise FileNotFoundError(f"Signing tool missing: {sign_script}")
     if not public_key_path.is_file():
         raise FileNotFoundError(f"Public signing key missing: {public_key_path}")
 
     proc = _run_quiet(
-        [
-            "dotnet",
-            "run",
-            str(sign_script),
-            "--",
+        _build_sign_update_command(
+            repo_root,
             "verify",
             str(manifest_path),
             str(sig_path),
             str(public_key_path),
-        ],
+        ),
         cwd=repo_root,
         timeout=120.0,
     )

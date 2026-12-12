@@ -64,6 +64,34 @@ public interface IGameLibraryService
         Task.FromResult(GameRelocationMergeResult.Fail("当前运行环境不支持合并游戏记录。"));
 
     IReadOnlyList<DiscoveredLibraryDirectory> DiscoverLocalPlatformLibraries() => [];
+
+    /// <summary>
+    /// Performs read-only manifest-driven discovery of local Steam library folders (<c>libraryfolders.vdf</c>)
+    /// and installed playable games (<c>steamapps\appmanifest_*.acf</c>), deduplicated against existing SPAWN entries
+    /// by both normalized install path and real Steam AppId.
+    /// </summary>
+    Task<SteamLibraryDiscoveryResult> DiscoverSteamLibraryAsync(
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new SteamLibraryDiscoveryResult());
+
+    /// <summary>
+    /// Incrementally imports discovered Steam library games into SPAWN without overwriting existing records or
+    /// user-customized titles/executables/settings. When <paramref name="selectedAppIds"/> is <see langword="null"/>,
+    /// imports all newly detected non-ignored games; when specified, also allows manually re-importing previously removed AppIds.
+    /// </summary>
+    Task<SteamLibraryImportResult> ImportSteamGamesAsync(
+        IReadOnlyCollection<int>? selectedAppIds = null,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new SteamLibraryImportResult());
+
+    /// <summary>
+    /// Non-destructively repairs missing or icon-fallback cover/hero/icon artwork (and unpinned auxiliary/console
+    /// executables) for already-imported Steam games using read-only local Steam cache and optional online fallback.
+    /// Never overwrites user-customized artwork paths, user-pinned executables/titles, or play/save history.
+    /// </summary>
+    Task<IReadOnlyList<GameRecord>> RepairIncompleteArtworkAsync(
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<GameRecord>>([]);
 }
 
 /// <summary>

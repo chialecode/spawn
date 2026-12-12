@@ -103,13 +103,85 @@ public sealed record GbeForkActivationResult
     public string? BackupDllPath { get; init; }
     public string? OriginalDllSha256 { get; init; }
 
-    public static GbeForkActivationResult Ok(string message, string? backupDllPath = null, string? originalSha256 = null) =>
+    /// <summary>
+    /// Normalized Steamworks language code read from a pre-existing <c>configs.user.ini</c>
+    /// that was intentionally preserved untouched during activation; <see langword="null"/> when
+    /// no pre-existing config was preserved or it had no active <c>language=</c> entry.
+    /// </summary>
+    public string? PreservedConfigLanguageCode { get; init; }
+
+    /// <summary>
+    /// <see langword="true"/> iff an existing <c>configs.user.ini</c> was preserved with an active
+    /// non-empty language other than Simplified or Traditional Chinese (<c>schinese</c> / <c>tchinese</c>).
+    /// </summary>
+    [JsonIgnore]
+    public bool HasPreservedNonChineseConfig => IsNonChineseLanguageCode(PreservedConfigLanguageCode);
+
+    /// <summary>
+    /// Player-friendly Chinese display name for <see cref="PreservedConfigLanguageCode"/>,
+    /// or <see langword="null"/> when no valid preserved language code was detected.
+    /// </summary>
+    [JsonIgnore]
+    public string? PreservedConfigLanguageDisplayName =>
+        GameLanguageCatalog.NormalizeSteamLanguageCode(PreservedConfigLanguageCode) is { Length: > 0 } normalized
+            ? GameLanguageCatalog.GetDisplayName(normalized)
+            : null;
+
+    public static bool IsNonChineseLanguageCode(string? languageCode)
+    {
+        string? normalized = GameLanguageCatalog.NormalizeSteamLanguageCode(languageCode);
+        return !string.IsNullOrWhiteSpace(normalized)
+            && !string.Equals(normalized, "schinese", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(normalized, "tchinese", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Formats a player-facing (<c>D-37</c> compliant) status banner message after offline achievement
+    /// patch activation, including a non-intrusive switch-language hint when a pre-existing non-Chinese
+    /// language configuration was preserved untouched.
+    /// </summary>
+    public string FormatActivationStatusMessage(bool showTechnicalDetails = false)
+    {
+        if (!Succeeded)
+        {
+            return !string.IsNullOrWhiteSpace(Message)
+                ? Message
+                : "安装离线成就补丁失败。";
+        }
+
+        if (!HasPreservedNonChineseConfig)
+        {
+            if (showTechnicalDetails && !string.IsNullOrWhiteSpace(Message))
+            {
+                return Message;
+            }
+
+            return "已安装离线成就补丁。";
+        }
+
+        string languageLabel = GameLanguageCatalog.GetDisplayName(PreservedConfigLanguageCode);
+        if (showTechnicalDetails && !string.IsNullOrWhiteSpace(Message))
+        {
+            string normalizedCode = GameLanguageCatalog.NormalizeSteamLanguageCode(PreservedConfigLanguageCode)
+                ?? PreservedConfigLanguageCode!;
+            return $"{Message} 已保留既有 configs.user.ini 语言设置（{languageLabel} / {normalizedCode}）；如需改为简体中文，可点击右侧「切换语言」打开「游戏属性与启动设置…」一键切换。";
+        }
+
+        return $"已安装离线成就补丁。游戏原有语言为{languageLabel}，已按原样保留；如需改为简体中文，可点击右侧「切换语言」一键切换。";
+    }
+
+    public static GbeForkActivationResult Ok(
+        string message,
+        string? backupDllPath = null,
+        string? originalSha256 = null,
+        string? preservedConfigLanguageCode = null) =>
         new()
         {
             Succeeded = true,
             Message = message,
             BackupDllPath = backupDllPath,
             OriginalDllSha256 = originalSha256,
+            PreservedConfigLanguageCode = GameLanguageCatalog.NormalizeSteamLanguageCode(preservedConfigLanguageCode),
         };
 
     public static GbeForkActivationResult Fail(string message) =>
@@ -262,6 +334,8 @@ public static class AppSettingKeys
     public const string SteamInstallDirectoryOverride = "launcher.steam_install_dir_override";
     public const string SteamTargetAccountId = "launcher.steam_target_account_id";
     public const string SteamSuppressDuplicateAchievementToast = "launcher.steam_suppress_duplicate_toast";
+    public const string SteamAutoImportOnStartup = "launcher.steam_auto_import_on_startup";
+    public const string SteamIgnoredAppIds = "launcher.steam_ignored_app_ids";
     public const string LauncherLaunchModePrefix = "launcher.launch_mode.";
     public const string LauncherSteamUseAppIdNamePrefix = "launcher.steam_use_appid_name.";
     public const string LauncherSteamShortcutAppIdPrefix = "launcher.steam_shortcut_appid.";

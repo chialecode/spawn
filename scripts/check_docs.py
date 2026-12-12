@@ -483,6 +483,19 @@ def check_repository(root: Path) -> tuple[list[str], dict[str, int]]:
                 if not uses_ref.startswith("./") and not re.search(r"@[0-9a-f]{40}$", uses_ref):
                     errors.append(f"{wf_rel}: third-party action must pin full 40-hex commit SHA ({uses_ref})")
 
+    pr_template = root / ".github" / "PULL_REQUEST_TEMPLATE.md"
+    if pr_template.is_file():
+        pr_bytes = pr_template.read_bytes()
+        if pr_bytes.startswith(b"\xef\xbb\xbf"):
+            errors.append(".github/PULL_REQUEST_TEMPLATE.md: must not contain UTF-8 BOM")
+        if b"\r\n" in pr_bytes:
+            errors.append(".github/PULL_REQUEST_TEMPLATE.md: must use LF line endings")
+        pr_text = pr_bytes.decode("utf-8", errors="replace")
+        if re.search(r"^\s*-\s*\[[ xX]\]", pr_text, re.M):
+            errors.append(
+                ".github/PULL_REQUEST_TEMPLATE.md: must use plain '-' bullets without '- [ ]' / '- [x]' tasklist checkboxes"
+            )
+
     # 5. Repository file & text hygiene scan.
     scanned_text_count = 0
     for rel, fpath in all_files:

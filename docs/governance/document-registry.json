@@ -8,8 +8,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "Pull Request 阶段变更、门禁证据、未测边界与 DCO 签名模板",
-      "reviewed": "2026-11-27",
-      "basis": "#73：优化 PR 模板验证与风险项格式，移除互斥风险复选框并明确 not-run 使用普通列表"
+      "reviewed": "2026-12-06",
+      "basis": "移除验证区 - [ ] 任务列表复选框，统一改为普通列表 - 记录验证命令、结果与 not-run"
     },
     {
       "path": ".github/actions-policy.json",
@@ -45,7 +45,7 @@
       "owner": "维护者",
       "scope": "SPAWN 开发者与 AI Agent 工作入口：开始工作、issue 与小 PR 流程要点、按变更触发阅读与工程安全红线",
       "reviewed": "2026-12-06",
-      "basis": "#109 / D-01：升级技术栈红线至 .NET 11（net11.0-windows）并随受支持的 .NET 稳定版本演进"
+      "basis": "#109 / D-01 & #111：升级 .NET 11（随稳定版演进），同步分级快速门禁（quick_gate.py 自动提档与 --full）与 PR 普通列表验证规范"
     },
     {
       "path": "CLAUDE.md",
@@ -63,7 +63,7 @@
       "owner": "维护者",
       "scope": "SPAWN 开发环境要求、最小交付闭环、DCO 分支规范与验证门禁指南",
       "reviewed": "2026-12-06",
-      "basis": "#109：开发环境要求升级至 .NET 11 SDK（11.0.100+，latestMajor）"
+      "basis": "#109 & #111：开发环境要求升级至 .NET 11 SDK（11.0.100+，latestMajor），并同步分级 quick_gate.py（auto / --fast / --inner / --full）门禁口径"
     },
     {
       "path": "DESIGN.md",
@@ -81,7 +81,7 @@
       "owner": "维护者",
       "scope": "SPAWN 项目门面：五大核心域、三栏无边框原生 WPF 架构、Spawn.sln 目录地图与 quick_gate.py 入口",
       "reviewed": "2026-12-06",
-      "basis": "#109：同步 .NET 11 / C# 15 / global.json 11.0.100 基线与仓库地图说明"
+      "basis": "#109 & #111：同步 .NET 11 / C# 15 / global.json 11.0.100 基线与 quick_gate.py 分级门禁说明"
     },
     {
       "path": "REVIEW.md",
@@ -179,8 +179,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "ADR-0007：正式版只读每周构建校验流水线（Release Build Check）、BCL ECDSA P-256 签名应用内更新、自包含打包与开发版自动重装",
-      "reviewed": "2026-11-29",
-      "basis": "#77 / D-36：每周工作流调整为只读 Release Build Check，保留 7 天产物留存并移除 publish 作业与自动发布"
+      "reviewed": "2026-12-06",
+      "basis": "D-36 修订：每周 Release Build Check 增补 Option A HEAD 变更门控与空闲周 Linux 漏洞/文档审计"
     },
     {
       "path": "docs/decisions/README.md",
@@ -198,7 +198,7 @@
       "owner": "维护者",
       "scope": "已确认决策总表 D-01～D-38 与可逆工程默认值 A-01～A-06",
       "reviewed": "2026-12-06",
-      "basis": "#109：修订 D-01/D-29/D-31 为 .NET 11（net11.0-windows）并解除固定依赖版本锁定"
+      "basis": "#109 & #111：修订 D-01/D-29/D-31 为 .NET 11 并解除固定依赖版本锁定；同步 D-36 每周 Release Build Check Option A HEAD 变更门控"
     },
     {
       "path": "docs/decisions/open-questions.md",
@@ -260,9 +260,9 @@
       "kind": "design",
       "status": "active",
       "owner": "维护者",
-      "scope": "spawn.db SQLite WAL Schema、ER 图、SPAWN_Vault 布局、FastCDC 块存储与 32MB SPPK 格式契约",
-      "reviewed": "2026-11-21",
-      "basis": "M3-W02：同步 SQLite Schema v4 修改器/快照四表、games 扩展列与 vault\\Sandbox\\Trainers / Snapshots\\PreTrainer 布局"
+      "scope": "spawn.db SQLite WAL Schema、ER 图、SPAWN_Vault 布局、FastCDC 块存储、32MB SPPK 云同步与整库在线备份包格式契约",
+      "reviewed": "2026-12-06",
+      "basis": "#108：增补 §7 整库用户数据在线导出与安全导入备份包（formatVersion 1、<SPAWN_DATA_ROOT> 令牌、白名单与预备份回滚）契约"
     },
     {
       "path": "docs/design/interaction-and-workflows.md",
@@ -314,9 +314,9 @@
       "kind": "rule",
       "status": "active",
       "owner": "维护者",
-      "scope": "spawn vs spawn-dev 通道隔离、SQLite WAL 禁放网盘、非递归卸载 Junction 与 DPAPI 凭据规则",
-      "reviewed": "2026-11-25",
-      "basis": "#39：同步游戏数据清理围栏的系列缩写词元等价匹配、续作/重制标记严格隔离与跨游戏共享容器禁删规则"
+      "scope": "spawn vs spawn-dev 通道隔离、SQLite WAL 禁放网盘、整库在线备份包安全红线、非递归卸载 Junction 与 DPAPI 凭据规则",
+      "reviewed": "2026-12-06",
+      "basis": "#108：增补整库用户数据在线导出与安全导入备份包（Online Backup API、强制剥离与保留本地 secrets/*.sec、SHA-256/BLAKE3 校验与预备份回滚）安全红线"
     },
     {
       "path": "docs/dev-rules/development-workflow.md",
@@ -325,7 +325,7 @@
       "owner": "维护者",
       "scope": "开发流程：Issues 需求队列、什么时候找用户、每次改动的流程、高风险清单、开发版自动安装、多 Agent 并行、MVP、教训循环与每周维护",
       "reviewed": "2026-12-06",
-      "basis": "#109：§6 同步 Dependabot dotnet 分组与解除固定依赖版本锁定后的每周依赖升级口径"
+      "basis": "#109 & #111：同步 Dependabot dotnet 分组与解除版本锁定后的每周升级口径，并补充分级快速门禁与 PR 纯列表验证规则"
     },
     {
       "path": "docs/dev-rules/git-workflow.md",
@@ -333,8 +333,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "Git 与远端：分支与提交、PR 与合并、规则集与仓库设置镜像、正式版每周构建校验流水线",
-      "reviewed": "2026-11-29",
-      "basis": "#77 / D-36：同步 release.yml 为只读 Release Build Check（三任务无条件运行、7 天产物留存、无 publish 作业）"
+      "reviewed": "2026-12-06",
+      "basis": "同步 ci.yml 纯文档快路径/NuGet 缓存/.NET 11 与 release.yml Option A 四任务 HEAD 变更门控"
     },
     {
       "path": "docs/dev-rules/local-files-and-references.md",
@@ -350,9 +350,9 @@
       "kind": "rule",
       "status": "active",
       "owner": "维护者",
-      "scope": "两级质量门禁设计（check_docs.py / quick_gate.py / Stage Gate + IAT 与每周构建校验工作流审计）与测试前台静音规范",
-      "reviewed": "2026-12-05",
-      "basis": "#82：登记界面字阶与文字对比度门禁"
+      "scope": "三级质量门禁设计（check_docs.py / 分级 quick_gate.py / PR CI / 每周 Option A 构建校验与 IAT 审计）与测试前台静音规范",
+      "reviewed": "2026-12-06",
+      "basis": "同步 .NET 11、三级测试门禁（Category=Installer / SlowIntegration 与快速模式）及 ReleaseWorkflowGateTests Option A 断言"
     },
     {
       "path": "docs/dev-rules/repo-map.md",
@@ -388,7 +388,7 @@
       "owner": "维护者",
       "scope": "SPAWN 全仓自有 Markdown 与受管 JSON 文档唯一权威注册表",
       "reviewed": "2026-12-06",
-      "basis": "#109：同步升级至 .NET 11 与解除固定依赖版本锁定后的受管文档范围与评审记录"
+      "basis": "#108：同步整库用户数据在线导出与安全导入备份包相关存储与安全文档评审记录"
     },
     {
       "path": "docs/governance/documentation-policy.md",

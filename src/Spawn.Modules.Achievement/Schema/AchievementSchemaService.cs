@@ -38,6 +38,8 @@ public sealed partial class AchievementSchemaService : IDisposable
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
 
+    internal bool HasInjectedHttpClient => !_ownsHttpClient;
+
     public AchievementSchemaService(
         ISteamApiKeyProvider steamApiKeyProvider,
         NativeSaveAchievementProvider nativeSaveProvider,
@@ -352,8 +354,8 @@ public sealed partial class AchievementSchemaService : IDisposable
                 string displayName = TryGetStr(elem, "displayName") ?? name;
                 string desc = TryGetStr(elem, "description") ?? string.Empty;
                 bool hidden = TryGetInt(elem, "hidden") != 0;
-                string? icon = TryGetStr(elem, "icon");
-                string? iconGray = TryGetStr(elem, "icongray");
+                string? icon = AchievementIconProcessor.BuildCanonicalSteamAchievementIconUrl(appId, TryGetStr(elem, "icon"));
+                string? iconGray = AchievementIconProcessor.BuildCanonicalSteamAchievementIconUrl(appId, TryGetStr(elem, "icongray"));
 
                 defs.Add(new AchievementDefinitionDto
                 {
@@ -559,8 +561,8 @@ public sealed partial class AchievementSchemaService : IDisposable
                     Description = desc.Trim(),
                     HiddenSpoilerDescription = hidden && !string.IsNullOrWhiteSpace(desc) ? desc.Trim() : null,
                     IsHidden = hidden,
-                    IconPath = TryGetStr(elem, "icon"),
-                    IconGrayPath = TryGetStr(elem, "iconGray"),
+                    IconPath = AchievementIconProcessor.BuildCanonicalSteamAchievementIconUrl(appId, TryGetStr(elem, "icon")),
+                    IconGrayPath = AchievementIconProcessor.BuildCanonicalSteamAchievementIconUrl(appId, TryGetStr(elem, "iconGray")),
                     GlobalPercent = pct,
                     SortOrder = sort++,
                 });
@@ -895,7 +897,8 @@ public sealed partial class AchievementSchemaService : IDisposable
         string? steamRoot = SteamLocalCacheAchievementProvider.ResolveSteamInstallPath(
             _options.EnvironmentOverrides,
             globalSteamOverride,
-            _steamLocator);
+            _steamLocator,
+            allowHostSteamProbe: !_iconProcessor.IsIsolatedOverride);
         if (string.IsNullOrWhiteSpace(steamRoot))
         {
             return [];

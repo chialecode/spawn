@@ -22,6 +22,8 @@ public sealed record TrainerSettingsDto
     public const int DefaultHotkeyHoldMs = 75;
     public const int DefaultPreSnapshotRetentionCount = 5;
     public const int DefaultPreSnapshotMaxSizeMb = 256;
+    public const string SettingKeyCheatEngineExecutablePath = "trainer.cheat_engine_exe_path";
+    public const string SettingKeyCheatEnginePreferElevated = "trainer.cheat_engine_prefer_elevated";
 
     public string? CustomSandboxRoot { get; init; }
     public TrainerAudioMode AudioMode { get; init; } = TrainerAudioMode.FullMute;
@@ -36,6 +38,8 @@ public sealed record TrainerSettingsDto
     public bool StrictVanguardMode { get; init; }
     public bool IncludeFlingArchiveInSearch { get; init; }
     public bool DefaultScanCodeMode { get; init; }
+    public string? CheatEngineExecutablePath { get; init; }
+    public bool CheatEnginePreferElevated { get; init; } = true;
 
     public TrainerAudioPolicy ToAudioPolicy() =>
         new()
@@ -70,6 +74,61 @@ public sealed record TrainerCatalogRecord
     public DateTimeOffset? BoundExeLastWriteUtc { get; init; }
     public DateTimeOffset ImportedAtUtc { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? LastLaunchedAtUtc { get; init; }
+
+    [JsonIgnore]
+    public TrainerArtifactKind ArtifactKind => ResolveArtifactKindFromPath(SandboxRelativePath);
+
+    [JsonIgnore]
+    public bool IsCheatEngineArtifact =>
+        ArtifactKind is TrainerArtifactKind.CheatTable or TrainerArtifactKind.CheatEngineTrainer;
+
+    public static TrainerArtifactKind ResolveArtifactKindFromPath(string? relativeOrFullPath)
+    {
+        if (string.IsNullOrWhiteSpace(relativeOrFullPath))
+        {
+            return TrainerArtifactKind.Executable;
+        }
+
+        string ext = Path.GetExtension(relativeOrFullPath.Trim());
+        if (string.Equals(ext, ".ct", StringComparison.OrdinalIgnoreCase))
+        {
+            return TrainerArtifactKind.CheatTable;
+        }
+
+        if (string.Equals(ext, ".cetrainer", StringComparison.OrdinalIgnoreCase))
+        {
+            return TrainerArtifactKind.CheatEngineTrainer;
+        }
+
+        return TrainerArtifactKind.Executable;
+    }
+}
+
+/// <summary>
+/// Read-only detection and validation status for the user's locally installed Cheat Engine executable (Mode C).
+/// Strictly zero bundling, mirroring, downloading, or external download links/guidance.
+/// </summary>
+public sealed record CheatEngineDetectionResult
+{
+    public required bool IsAvailable { get; init; }
+    public CheatEngineResolutionSource Source { get; init; } = CheatEngineResolutionSource.NotFound;
+    public string? ExecutablePath { get; init; }
+    public string? PeMachine { get; init; }
+    public string? DetectedVersion { get; init; }
+    public bool RequiresAdminManifest { get; init; }
+    public string? StatusMessage { get; init; }
+    public string? ValidationError { get; init; }
+}
+
+/// <summary>
+/// Read-only companion instruction/readme document preserved alongside an imported trainer or Cheat Engine table.
+/// </summary>
+public sealed record TrainerCompanionReadmeDto
+{
+    public required string RelativePath { get; init; }
+    public required string Content { get; init; }
+    public long OriginalByteSize { get; init; }
+    public bool IsTruncated { get; init; }
 }
 
 /// <summary>
@@ -302,6 +361,7 @@ public sealed record TrainerExecutableChoice
     public long FileSize { get; init; }
     public string? PeMachine { get; init; }
     public bool RequiresAdmin { get; init; }
+    public TrainerArtifactKind ArtifactKind { get; init; } = TrainerArtifactKind.Executable;
 
     [JsonIgnore]
     public string ArchitectureLabel => string.IsNullOrWhiteSpace(PeMachine) ? "未知架构" : PeMachine!;
@@ -313,7 +373,12 @@ public sealed record TrainerExecutableChoice
     public string FormattedFileSizeText => FormatChoiceByteSize(FileSize);
 
     [JsonIgnore]
-    public string DisplaySummary => $"{RelativePath}（{FormattedFileSizeText} · {ArchitectureLabel} · {ElevationBadgeText}）";
+    public string DisplaySummary => ArtifactKind switch
+    {
+        TrainerArtifactKind.CheatTable => $"{RelativePath}（{FormattedFileSizeText} · Cheat Engine 修改表 .ct）",
+        TrainerArtifactKind.CheatEngineTrainer => $"{RelativePath}（{FormattedFileSizeText} · Cheat Engine 修改表 .cetrainer）",
+        _ => $"{RelativePath}（{FormattedFileSizeText} · {ArchitectureLabel} · {ElevationBadgeText}）",
+    };
 
     private static string FormatChoiceByteSize(long bytes)
     {
@@ -362,6 +427,7 @@ public sealed record TrainerImportResult
     public TrainerCatalogRecord? Trainer { get; init; }
     public IReadOnlyList<TrainerHotkeyBindingRecord> Hotkeys { get; init; } = [];
     public IReadOnlyList<TrainerExecutableChoice> CandidateExecutables { get; init; } = [];
+    public IReadOnlyList<TrainerCompanionReadmeDto> CompanionReadmes { get; init; } = [];
     public int? Win32ErrorCode { get; init; }
 }
 
@@ -396,6 +462,7 @@ public sealed record TrainerLaunchOptions
     public bool ScanCodeMode { get; init; }
     public TrainerAudioPolicy? AudioPolicyOverride { get; init; }
     public bool StrictVanguardMode { get; init; }
+    public bool? CheatEnginePreferElevatedOverride { get; init; }
 }
 
 /// <summary>
@@ -412,6 +479,9 @@ public sealed record TrainerLaunchSpec
     public string? ExpectedArchitecture { get; init; }
     public bool RequiresAdmin { get; init; }
     public bool TargetGameIsElevated { get; init; }
+    public TrainerArtifactKind ArtifactKind { get; init; } = TrainerArtifactKind.Executable;
+    public string? CheatEngineExecutablePath { get; init; }
+    public bool CheatEnginePreferElevated { get; init; } = true;
     public required TrainerLaunchOptions Options { get; init; }
 }
 

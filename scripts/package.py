@@ -754,11 +754,14 @@ def build_package(
         stage_trainer_worker = stage_app / "Workers" / "Trainer"
         stage_trainer_worker.mkdir(parents=True, exist_ok=True)
         print("[package] publishing Spawn.TrainerWorker -> Workers\\Trainer\\Spawn.TrainerWorker.exe...")
+        # Spawn.OverlayHost already built Spawn.Contracts and Spawn.Core with identical common_props
+        # (ADR-0007 §3.4); --no-dependencies avoids traversing/rebuilding them a third time.
         pub_trainer = _run_quiet(
             [
                 "dotnet",
                 "publish",
                 "src/Spawn.TrainerWorker/Spawn.TrainerWorker.csproj",
+                "--no-dependencies",
                 *common_props,
                 "-o",
                 str(stage_trainer_worker),

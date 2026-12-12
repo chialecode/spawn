@@ -83,6 +83,10 @@ public partial class MainWindow : Window
         _viewModel.EditGamePropertiesHandler = ShowGamePropertiesDialog;
         _viewModel.SteamBlockedPromptHandler = ShowSteamBlockedDialog;
         _viewModel.FolderPickerHandler = ShowFolderPicker;
+        _viewModel.Settings.SaveBackupArchiveFilePickerHandler = ShowSaveBackupArchivePicker;
+        _viewModel.Settings.OpenBackupArchiveFilePickerHandler = ShowOpenBackupArchivePicker;
+        _viewModel.Settings.ConfirmPromptHandler = ShowNativeConfirmDialog;
+        _viewModel.Settings.ImportCompletedNoticeHandler = ShowBackupImportCompletedDialog;
 
         // Coming back to the window after plugging a drive in or moving a folder in Explorer refreshes the
         // "找不到文件" state without a restart (#96).
@@ -1022,9 +1026,39 @@ public partial class MainWindow : Window
         DragDropOverlay.Visibility = Visibility.Collapsed;
         if (e.Data.GetData(DataFormats.FileDrop) is string[] dropped && dropped.Length > 0)
         {
+            if (dropped.Length == 1
+                && File.Exists(dropped[0])
+                && IsCheatEngineTableDropExtension(Path.GetExtension(dropped[0])))
+            {
+                bool isLibraryTrainerSubTab = _viewModel.ActiveSection == PrimaryNavSection.Library
+                    && _viewModel.SelectedGame is not null
+                    && _viewModel.SelectedGameSubTab == GameDetailSubTab.Trainers;
+                bool isDedicatedTrainerGameView = _viewModel.ActiveSection == PrimaryNavSection.Trainers
+                    && !_viewModel.IsTrainerOverviewSelected
+                    && _viewModel.SelectedTrainerGame is not null;
+
+                if ((isLibraryTrainerSubTab || isDedicatedTrainerGameView) && !_viewModel.Trainer.IsProtectedOnlineGameBlocked)
+                {
+                    await _viewModel.Trainer.ImportLocalTrainerPathAsync(dropped[0]).ConfigureAwait(true);
+                    return;
+                }
+
+                if (_viewModel.ActiveSection == PrimaryNavSection.Trainers
+                    && (_viewModel.IsTrainerOverviewSelected || _viewModel.SelectedTrainerGame is null))
+                {
+                    _viewModel.Trainer.NotifyDropRequiresGameSelection();
+                    return;
+                }
+            }
+
             await _viewModel.ImportDroppedPathsAsync(dropped).ConfigureAwait(true);
         }
     }
+
+    private static bool IsCheatEngineTableDropExtension(string? ext) =>
+        !string.IsNullOrWhiteSpace(ext)
+        && (ext.Equals(".ct", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".cetrainer", StringComparison.OrdinalIgnoreCase));
 
     // -------------------------------------------------------------------------
     // Pure-WPF Native Modal Dialogs (Theme-Aware Confirm & Game Properties)
@@ -1082,6 +1116,65 @@ public partial class MainWindow : Window
         };
 
         return dialog;
+    }
+
+    private string? ShowSaveBackupArchivePicker(string suggestedFileName)
+    {
+        var dialog = new SaveFileDialog
+        {
+            Title = "导出 SPAWN 数据备份包",
+            Filter = "SPAWN 备份包 (*.zip)|*.zip|所有文件 (*.*)|*.*",
+            DefaultExt = ".zip",
+            AddExtension = true,
+            OverwritePrompt = true,
+            FileName = string.IsNullOrWhiteSpace(suggestedFileName)
+                ? SettingsViewModel.BuildDefaultBackupFileName(DateTimeOffset.Now)
+                : suggestedFileName,
+        };
+
+        return dialog.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dialog.FileName)
+            ? dialog.FileName
+            : null;
+    }
+
+    private string? ShowOpenBackupArchivePicker()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "选择要导入的 SPAWN 备份包",
+            Filter = "SPAWN 备份包 (*.zip)|*.zip|所有文件 (*.*)|*.*",
+            CheckFileExists = true,
+            Multiselect = false,
+        };
+
+        return dialog.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dialog.FileName)
+            ? dialog.FileName
+            : null;
+    }
+
+    private void ShowBackupImportCompletedDialog(UserDataImportResult result)
+    {
+        string credentialNote = result.HasLocalSecrets
+            ? "本机已保存的密钥已完整保留；如果换到新电脑，请在设置中重新填写 API 密钥与云同步密码。"
+            : "备份包不包含 API 密钥与云同步密码；如需使用相关功能，请在重启后前往设置页面重新填写。";
+
+        string message = string.Join(
+            Environment.NewLine + Environment.NewLine,
+            "备份包已成功导入，原有数据已在导入前自动备份。",
+            credentialNote,
+            "建议现在关闭并重新打开 SPAWN，以让所有页面与后台记录完整加载新数据。");
+
+        bool exitNow = ShowNativeConfirmDialog(new ShellConfirmPrompt(
+            Title: "数据导入完成，建议重启 SPAWN",
+            Message: message,
+            ConfirmLabel: "立即退出 SPAWN",
+            CancelLabel: "稍后手动重启",
+            IsDanger: false));
+
+        if (exitNow)
+        {
+            _requestApplicationShutdown();
+        }
     }
 
     private string? ShowFolderPicker(ShellFolderPickerRequest request)
@@ -1724,6 +1817,7 @@ public partial class MainWindow : Window
         root.Children.Add(languageCard);
 
         CancellationTokenSource? languageActionCts = null;
+        bool pendingFocusLanguageScroll = req.FocusLanguageSection;
         bool isLanguageBusy = false;
         GameLanguageInspectionResult? latestLanguageInspection = null;
 
@@ -1900,6 +1994,19 @@ public partial class MainWindow : Window
                     if (!ct.IsCancellationRequested && dialog.IsVisible)
                     {
                         ApplyLanguageInspectionToUi(snap);
+                        if (pendingFocusLanguageScroll)
+                        {
+                            pendingFocusLanguageScroll = false;
+                            _ = dialog.Dispatcher.InvokeAsync(
+                                () =>
+                                {
+                                    if (dialog.IsVisible)
+                                    {
+                                        languageCard.BringIntoView();
+                                    }
+                                },
+                                DispatcherPriority.Loaded);
+                        }
                     }
                 });
             }
@@ -2112,14 +2219,22 @@ public partial class MainWindow : Window
         root.Children.Add(idsGrid);
 
         // 4b. Per-Game Launch Mode (Direct vs Launch via Steam / Steam Input)
-        GameSteamLaunchSettings initialSteamSettings = req.SteamLaunchSettings ?? new GameSteamLaunchSettings();
+        bool isOfficialSteamInitial = GameSteamLaunchSettings.IsOfficialSteamLaunchTarget(req.PlatformSource, req.SteamAppId);
+        GameSteamLaunchSettings initialSteamSettings = req.SteamLaunchSettings
+            ?? GameSteamLaunchSettings.CreateDefaultFor(req.PlatformSource, req.SteamAppId);
         root.Children.Add(CreateLabel("启动方式"));
 
-        var launchModeOptions = new[]
-        {
-            new NamedOption<GameLaunchMode>(GameLaunchMode.Direct, "直接启动（默认）"),
-            new NamedOption<GameLaunchMode>(GameLaunchMode.Steam, "通过 Steam 启动（Steam Input 手柄映射）"),
-        };
+        NamedOption<GameLaunchMode>[] launchModeOptions = isOfficialSteamInitial
+            ?
+            [
+                new NamedOption<GameLaunchMode>(GameLaunchMode.Steam, "通过 Steam 启动（默认）"),
+                new NamedOption<GameLaunchMode>(GameLaunchMode.Direct, "直接启动"),
+            ]
+            :
+            [
+                new NamedOption<GameLaunchMode>(GameLaunchMode.Direct, "直接启动（默认）"),
+                new NamedOption<GameLaunchMode>(GameLaunchMode.Steam, "通过 Steam 启动（Steam Input 手柄映射）"),
+            ];
 
         var launchModeCombo = new ComboBox
         {
@@ -2243,7 +2358,9 @@ public partial class MainWindow : Window
         }
 
         GameLaunchMode GetSelectedLaunchMode() =>
-            launchModeCombo.SelectedValue is GameLaunchMode m ? m : GameLaunchMode.Direct;
+            launchModeCombo.SelectedValue is GameLaunchMode m
+                ? m
+                : GameSteamLaunchSettings.GetDefaultLaunchMode(req.PlatformSource, TryParseCurrentSteamAppId());
 
         void RefreshSteamLaunchSection(bool debounce = false)
         {
@@ -2252,7 +2369,7 @@ public partial class MainWindow : Window
             steamPreviewCts = null;
 
             int? parsedAppId = TryParseCurrentSteamAppId();
-            bool isOfficialSteam = req.PlatformSource == PlatformSource.SteamLocal && parsedAppId is > 0;
+            bool isOfficialSteam = GameSteamLaunchSettings.IsOfficialSteamLaunchTarget(req.PlatformSource, parsedAppId);
             bool isNonSteamTier23 = !isOfficialSteam && req.AntiCheatTier >= AntiCheatTier.Tier2;
             GameLaunchMode selectedMode = GetSelectedLaunchMode();
 
@@ -2292,12 +2409,15 @@ public partial class MainWindow : Window
 
             if (isOfficialSteam)
             {
+                string customArgsNote = !string.IsNullOrWhiteSpace(argsBox.Text)
+                    ? "\n提示：通过 Steam 启动时将使用 Steam 客户端内设置的启动选项；上方填写的启动参数仅在「直接启动」时生效。"
+                    : string.Empty;
                 string tierNote = req.AntiCheatTier >= AntiCheatTier.Tier2
-                    ? $"\n反作弊保护：当前为 {req.AntiCheatTier}，经由 Steam 启动将强制执行高敏组件清场、Explorer 脱钩与退出后 15 秒安全冷却（忽略单机离线放行）。"
+                    ? "\n安全保护：该游戏带有反作弊，通过 Steam 启动会自动清理修改器并在退出后等待 15 秒再解锁修改器功能。"
                     : string.Empty;
                 officialSteamText.Text =
-                    $"将通过官方协议 steam://rungameid/{parsedAppId!.Value.ToString(CultureInfo.InvariantCulture)} 启动本机 Steam 客户端以启用 Steam Input 手柄映射。\n"
-                    + "无需修改 shortcuts.vdf，也不会重启 Steam 客户端。"
+                    "Steam 游戏默认通过本机 Steam 客户端启动，完整支持手柄映射、云存档、Steam 覆盖层与 Steam 成就，不会修改非 Steam 快捷方式或重启 Steam。"
+                    + customArgsNote
                     + tierNote;
                 officialSteamBanner.Visibility = Visibility.Visible;
                 nonSteamOptionsPanel.Visibility = Visibility.Collapsed;
@@ -2399,7 +2519,7 @@ public partial class MainWindow : Window
                         {
                             case SteamLaunchPreparationStatus.ReadyOfficialSteam:
                                 steamLiveStatusText.Foreground = runningGreenBrush;
-                                steamLiveStatusText.Text = $"Steam 客户端已就绪 · 将直接通过 {prep.LaunchUri} 启动";
+                                steamLiveStatusText.Text = "Steam 客户端已就绪 · 点击启动将直接通过 Steam 打开游戏";
                                 break;
                             case SteamLaunchPreparationStatus.ReadyNonSteamShortcut:
                                 steamLiveStatusText.Foreground = runningGreenBrush;
@@ -2508,6 +2628,19 @@ public partial class MainWindow : Window
         {
             RefreshSteamLaunchSection();
             _ = RefreshGameLanguageAsync();
+            if (req.FocusLanguageSection)
+            {
+                languageCard.BorderBrush = accentBrush;
+                _ = dialog.Dispatcher.InvokeAsync(
+                    () =>
+                    {
+                        if (dialog.IsVisible)
+                        {
+                            languageCard.BringIntoView();
+                        }
+                    },
+                    DispatcherPriority.Loaded);
+            }
         };
         dialog.Closed += (_, _) =>
         {
@@ -2699,10 +2832,10 @@ public partial class MainWindow : Window
             }
 
             GameLaunchMode chosenMode = GetSelectedLaunchMode();
-            bool isOfficialSteam = req.PlatformSource == PlatformSource.SteamLocal && parsedSteamId is > 0;
+            bool isOfficialSteam = GameSteamLaunchSettings.IsOfficialSteamLaunchTarget(req.PlatformSource, parsedSteamId);
             if (chosenMode == GameLaunchMode.Steam && !isOfficialSteam && req.AntiCheatTier >= AntiCheatTier.Tier2)
             {
-                validationText.Text = $"非 Steam 来源的 {req.AntiCheatTier} 游戏禁止启用「通过 Steam 启动」，请改回「直接启动（默认）」。";
+                validationText.Text = "非 Steam 来源的反作弊游戏不能启用「通过 Steam 启动」，请改回「直接启动」。";
                 validationText.Visibility = Visibility.Visible;
                 return;
             }

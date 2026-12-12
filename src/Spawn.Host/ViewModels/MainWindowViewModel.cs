@@ -13,6 +13,7 @@ using Spawn.Host.Helpers;
 using Spawn.Host.Services;
 using Spawn.Host.ViewModels.Saves;
 using Spawn.Modules.Launcher;
+using Spawn.Modules.Progress.Catalog;
 
 namespace Spawn.Host.ViewModels;
 
@@ -54,7 +55,8 @@ public sealed record GamePropertiesEditRequest(
     Func<CancellationToken, Task<GameLanguageInspectionResult>>? InspectGameLanguageAsync = null,
     Func<string, bool, CancellationToken, Task<GameLanguageSwitchResult>>? SwitchGameLanguageAsync = null,
     Func<bool, CancellationToken, Task<GameLanguageRestoreResult>>? RestoreGameLanguageAsync = null,
-    Func<CancellationToken, Task<GameLanguageSwitchResult>>? LaunchGogLanguageSetupAsync = null);
+    Func<CancellationToken, Task<GameLanguageSwitchResult>>? LaunchGogLanguageSetupAsync = null,
+    bool FocusLanguageSection = false);
 
 public sealed record GamePropertiesEditResult(
     string Title,
@@ -80,6 +82,7 @@ public enum LibrarySourceFilter
     GogOffline = 1,
     Steamrip = 2,
     Other = 3,
+    SteamLocal = 4,
 }
 
 public enum AchievementSidebarSortMode
@@ -201,6 +204,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private IReadOnlyList<TrainerCatalogRecord> _allTrainerCatalogRecords = [];
     private readonly List<TrainerSidebarGameItemViewModel> _allTrainerSidebarGames = [];
     private readonly Dictionary<string, (bool IsSafetyLocked, bool IsHybridSinglePlayer)> _trainerSidebarSafetyCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (string? EnglishTitle, string? UserSearchOverride)> _trainerSidebarTitleMapCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (string Fingerprint, TrainerQueryMatcher.IndexedDocument Document)> _trainerSidebarSearchIndexCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<SaveSidebarGameItemViewModel> _allSaveSidebarGames = [];
     private int _saveHubRefreshGeneration;
     private bool _isReloadLoopActive;
@@ -268,13 +273,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private readonly GameSourceGroupViewModel _allGroup = new("all", "全部游戏", initiallyExpanded: true);
     private readonly GameSourceGroupViewModel _gogGroup = new("gog", "GOG", initiallyExpanded: true);
     private readonly GameSourceGroupViewModel _steamripGroup = new("steamrip", "Steamrip", initiallyExpanded: true);
-    private readonly GameSourceGroupViewModel _otherGroup = new("other", "Steam 本地 / 独立", initiallyExpanded: false);
+    private readonly GameSourceGroupViewModel _steamGroup = new("steam", "Steam", initiallyExpanded: true);
+    private readonly GameSourceGroupViewModel _otherGroup = new("other", "独立 / 本地", initiallyExpanded: false);
 
     private readonly GameSourceGroupViewModel _visibleLastPlayedGroup = new("sort-last-played", "最近游玩", initiallyExpanded: true);
     private readonly GameSourceGroupViewModel _visiblePlaytimeGroup = new("sort-playtime", "游玩时长", initiallyExpanded: true);
     private readonly GameSourceGroupViewModel _visibleGogGroup = new("gog", "GOG", initiallyExpanded: true);
     private readonly GameSourceGroupViewModel _visibleSteamripGroup = new("steamrip", "Steamrip", initiallyExpanded: true);
-    private readonly GameSourceGroupViewModel _visibleOtherGroup = new("other", "Steam 本地 / 独立", initiallyExpanded: true);
+    private readonly GameSourceGroupViewModel _visibleSteamGroup = new("steam", "Steam", initiallyExpanded: true);
+    private readonly GameSourceGroupViewModel _visibleOtherGroup = new("other", "独立 / 本地", initiallyExpanded: true);
 
     public IReadOnlyList<NamedOption<LibrarySortMode>> LibrarySortOptions { get; } =
     [
@@ -408,6 +415,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private bool _isStatusBannerError;
+
+    [ObservableProperty]
+    private string _statusBannerActionLabel = string.Empty;
+
+    [ObservableProperty]
+    private string _statusBannerActionToolTip = string.Empty;
+
+    private Func<Task>? _statusBannerActionCallback;
 
     [ObservableProperty]
     private bool _hasUnimportedLocalGamesHint;
@@ -553,10 +568,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public bool IsAnyBusyWorking =>
         IsBusyWorking
+        || IsSteamLibraryImportBusy
         || IsInspectingGameData
         || IsSyncingAllCloudSaves
         || Trainer.IsBusy
         || Settings.IsDefenderWorking
+        || Settings.IsImportingSteamGames
         || Settings.Update.IsBusy;
 
     public bool HasVisibleLibraryGames => VisibleLibraryGroups.Any(g => g.Count > 0);
@@ -813,8 +830,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 CultureInfo.InvariantCulture,
                 $"网游刚退出，{Math.Max(1, Math.Ceiling(GuardCooldownRemainingSeconds)):0} 秒后可以启动"),
             _ => SelectedGame?.IsSteamLaunchConfigured == true
-                ? "默认通过 Steam 启动当前游戏（启用 Steam Input 手柄映射），并自动追踪游玩时长与成就进度"
-                : "启动当前游戏并自动追踪游玩时长与成就进度",
+                ? (SelectedGame.IsOfficialSteamLaunchTarget
+                    ? "默认通过 Steam 客户端启动当前游戏，并自动记录游玩时长与成就进度"
+                    : "默认通过 Steam 启动当前游戏（启用 Steam Input 手柄映射），并自动记录游玩时长与成就进度")
+                : "启动当前游戏并自动记录游玩时长与成就进度",
         };
 
     public bool ShowPrimaryLaunchPlayGlyph => PrimaryLaunchButtonPhase == GameLaunchButtonPhase.Idle;
@@ -1068,7 +1087,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         LibraryGroups.Add(_allGroup);
         LibraryGroups.Add(_gogGroup);
         LibraryGroups.Add(_steamripGroup);
+        LibraryGroups.Add(_steamGroup);
         LibraryGroups.Add(_otherGroup);
+
+        Settings.AttachLibraryServiceIfMissing(_libraryService);
 
         Settings.PropertyChanged += (_, args) =>
         {
@@ -1083,7 +1105,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                     IsNarrowSidebarOpen = false;
                 }
             }
-            else if (args.PropertyName == nameof(SettingsViewModel.IsDefenderWorking))
+            else if (args.PropertyName == nameof(SettingsViewModel.IsDefenderWorking)
+                     || args.PropertyName == nameof(SettingsViewModel.IsImportingSteamGames))
             {
                 OnPropertyChanged(nameof(IsAnyBusyWorking));
             }
@@ -1103,6 +1126,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         Settings.GlobalSpoilerPreferenceChanged += reveal => RevealHiddenSpoilers = reveal;
         Settings.TrainerSafetySettingsChanged += () => _ = HandleTrainerSafetySettingsChangedAsync();
         Settings.SteamSettingsChanged += NotifyPrimaryLaunchButtonProperties;
+        Settings.ImportSteamGamesRequested += HandleSettingsImportSteamGamesAsync;
+        Settings.SteamLibraryDiscoveryUpdated += ApplySteamLibraryDiscoverySummary;
 
         Trainer.PropertyChanged += (_, args) =>
         {
@@ -1153,7 +1178,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             DispatchToUiOrInlineAsync(() => HandleGameImportedOrRescannedAsync(ev))));
 
         _subscriptions.Add(_eventBus.Subscribe<GameRemovedEvent>((_, _) =>
-            DispatchToUiOrInlineAsync(() => EnqueueLibraryReloadAsync(LibraryReloadRequest.PreserveCurrent()))));
+            DispatchToUiOrInlineAsync(async () =>
+            {
+                await EnqueueLibraryReloadAsync(LibraryReloadRequest.PreserveCurrent()).ConfigureAwait(true);
+                _ = TriggerSteamLibraryAutoDetectionAsync(allowAutoImportOnStartup: false);
+            })));
 
         _subscriptions.Add(_eventBus.Subscribe<AchievementSchemaUpdatedEvent>((ev, _) =>
             DispatchToUiOrInlineAsync(() => HandleSchemaUpdatedAsync(ev))));
@@ -1184,6 +1213,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             LibraryReloadRequest.PreserveCurrent(forceRefreshAllActiveAchievements: true),
             cancellationToken).ConfigureAwait(true);
         RefreshUnimportedLocalGamesHint();
+        _ = TriggerSteamLibraryAutoDetectionAsync(allowAutoImportOnStartup: true, cancellationToken);
     }
 
     public void UpdateViewportWidth(double windowWidth)
@@ -1214,6 +1244,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ActiveWorkbenchGame));
         NotifyGbeForkWorkbenchFlags();
         NotifyMainPanelViewFlags();
+        NotifySteamLibraryBannerFlags();
 
         if (value == PrimaryNavSection.Achievements)
         {
@@ -1358,6 +1389,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         NotifyPrimaryLaunchButtonProperties();
         NotifyGbeForkWorkbenchFlags();
         NotifyMainPanelViewFlags();
+        NotifySteamLibraryBannerFlags();
     }
 
     partial void OnSelectedGameSubTabChanged(GameDetailSubTab value)
@@ -1394,6 +1426,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ActiveWorkbenchGame));
         NotifyGbeForkWorkbenchFlags();
         NotifyMainPanelViewFlags();
+        NotifySteamLibraryBannerFlags();
     }
 
     partial void OnSelectedAchievementsGameChanged(GameListItemViewModel? oldValue, GameListItemViewModel? newValue)
@@ -1409,6 +1442,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ActiveWorkbenchGame));
         NotifyGbeForkWorkbenchFlags();
         NotifyMainPanelViewFlags();
+        NotifySteamLibraryBannerFlags();
         if (newValue is not null && !IsAchievementsOverviewSelected)
         {
             _ = LoadAchievementsForGameAsync(newValue.GameId);
@@ -2091,6 +2125,19 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _bannerAutoHideCts = null;
         StatusBannerMessage = string.Empty;
         IsStatusBannerError = false;
+        ClearStatusBannerAction();
+    }
+
+    [RelayCommand]
+    private async Task ExecuteStatusBannerActionAsync()
+    {
+        Func<Task>? callback = _statusBannerActionCallback;
+        if (callback is null || IsBusyWorking)
+        {
+            return;
+        }
+
+        await callback().ConfigureAwait(true);
     }
 
     [RelayCommand]
@@ -2139,12 +2186,20 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         var dirs = Settings.GetAllEffectiveScanDirectories();
         if (dirs.Count == 0)
         {
+            await TriggerSteamLibraryAutoDetectionAsync(allowAutoImportOnStartup: false).ConfigureAwait(true);
+            if (Settings.IsSteamLibraryDetected)
+            {
+                ShowStatusBanner(Settings.SteamLibrarySummaryText, isError: false);
+                return;
+            }
+
             OpenLibrarySettings();
             ShowStatusBanner("还没有添加游戏文件夹，请在「设置 → 常规与游戏库」添加", isError: false);
             return;
         }
 
         await ScanDirectoriesBatchAsync(dirs).ConfigureAwait(true);
+        _ = TriggerSteamLibraryAutoDetectionAsync(allowAutoImportOnStartup: false);
     }
 
     public async Task ImportDroppedPathsAsync(IReadOnlyList<string> droppedPaths)
@@ -2439,7 +2494,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         try
         {
             GameSteamLaunchSettings savedSettings = await _db
-                .GetGameSteamLaunchSettingsAsync(targetGameId, cancellationToken)
+                .GetGameSteamLaunchSettingsAsync(game.Record, cancellationToken)
                 .ConfigureAwait(true);
             game.UpdateSteamLaunchSettings(savedSettings);
 
@@ -2530,8 +2585,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             string baseError = prep.ErrorMessage ?? "当前游戏无法通过 Steam 启动。";
             bool isSteamMissing = prep.Status == SteamLaunchPreparationStatus.BlockedSteamNotFound;
-            string detailMessage = isSteamMissing && !baseError.Contains("设置 → 常规与游戏库", StringComparison.Ordinal)
-                ? $"{baseError}\n\n提示：请前往「设置 → 常规与游戏库 → Steam 客户端与手柄映射启动」重新检测或手动指定 Steam 安装目录 / steam.exe。"
+            string detailMessage = isSteamMissing
+                ? (baseError.Contains("设置 → 常规与游戏库", StringComparison.Ordinal)
+                    ? $"{baseError}\n\n如需跳过 Steam 直接启动，可点击右侧「⋯ → 直接启动」或在「游戏属性与启动设置」中改为直接启动。"
+                    : $"{baseError}\n\n提示：请前往「设置 → 常规与游戏库」重新检测或手动指定 Steam 目录；如需跳过 Steam 直接启动，也可使用「⋯ → 直接启动」。")
                 : baseError;
 
             ShowStatusBanner(baseError, isError: true);
@@ -2768,7 +2825,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private async Task EditGamePropertiesAsync(GameListItemViewModel? targetGame = null)
+    private Task EditGamePropertiesAsync(GameListItemViewModel? targetGame = null) =>
+        EditGamePropertiesCoreAsync(targetGame, focusLanguageSection: false);
+
+    private async Task EditGamePropertiesCoreAsync(
+        GameListItemViewModel? targetGame,
+        bool focusLanguageSection)
     {
         var game = targetGame ?? ActiveWorkbenchGame ?? SelectedGame;
         if (game is null || IsBusyWorking)
@@ -2787,7 +2849,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             game.Record.ExecutableRelPath);
 
         GameSteamLaunchSettings currentSteamSettings = await _db
-            .GetGameSteamLaunchSettingsAsync(game.GameId)
+            .GetGameSteamLaunchSettingsAsync(game.Record)
             .ConfigureAwait(true);
 
         async Task<SteamLaunchPreparationResult> PreviewSteamLaunchAsync(
@@ -2802,6 +2864,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 .ConfigureAwait(false);
         }
 
+        bool switchedLanguage = false;
         var request = new GamePropertiesEditRequest(
             GameId: game.GameId,
             Title: game.Record.Title,
@@ -2819,16 +2882,32 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             SteamLaunchSettings: currentSteamSettings,
             PreviewSteamLaunchAsync: PreviewSteamLaunchAsync,
             InspectGameLanguageAsync: ct => _gameLanguageService.InspectAsync(game.GameId, ct),
-            SwitchGameLanguageAsync: (code, includeCompanions, ct) =>
-                _gameLanguageService.SwitchLanguageAsync(game.GameId, code, includeCompanions, ct),
+            SwitchGameLanguageAsync: async (code, includeCompanions, ct) =>
+            {
+                GameLanguageSwitchResult switchRes = await _gameLanguageService
+                    .SwitchLanguageAsync(game.GameId, code, includeCompanions, ct)
+                    .ConfigureAwait(false);
+                if (switchRes.Succeeded)
+                {
+                    switchedLanguage = true;
+                }
+
+                return switchRes;
+            },
             RestoreGameLanguageAsync: (includeCompanions, ct) =>
                 _gameLanguageService.RestoreOriginalAsync(game.GameId, includeCompanions, ct),
             LaunchGogLanguageSetupAsync: ct =>
-                _gameLanguageService.LaunchGogLanguageSetupAsync(game.GameId, ct));
+                _gameLanguageService.LaunchGogLanguageSetupAsync(game.GameId, ct),
+            FocusLanguageSection: focusLanguageSection);
 
         GamePropertiesEditResult? edited = EditGamePropertiesHandler(request);
         if (edited is null)
         {
+            if (focusLanguageSection && switchedLanguage)
+            {
+                DismissStatusBanner();
+            }
+
             return;
         }
 
@@ -2847,7 +2926,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         GameLaunchMode requestedLaunchMode = edited.LaunchMode ?? currentSteamSettings.LaunchMode;
-        bool isOfficialSteamAfterEdit = game.Record.PlatformSource == PlatformSource.SteamLocal && edited.SteamAppId is > 0;
+        bool isOfficialSteamAfterEdit = GameSteamLaunchSettings.IsOfficialSteamLaunchTarget(game.Record.PlatformSource, edited.SteamAppId);
         if (requestedLaunchMode == GameLaunchMode.Steam
             && !isOfficialSteamAfterEdit
             && game.Record.AntiCheatTier >= AntiCheatTier.Tier2)
@@ -2898,7 +2977,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                     LaunchMode = requestedLaunchMode,
                     UseSteamAppIdAsShortcutName = useAppIdName,
                 };
-                await _db.SaveGameSteamLaunchSettingsAsync(game.GameId, updatedSteamSettings).ConfigureAwait(true);
+                await _db.SaveGameSteamLaunchSettingsAsync(updated, updatedSteamSettings).ConfigureAwait(true);
                 game.UpdateSteamLaunchSettings(updatedSteamSettings);
                 _shownSteamWarningGameIds.Remove(game.GameId);
             }
@@ -3125,13 +3204,24 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
+        string targetGameId = game.GameId;
         IsBusyWorking = true;
         try
         {
-            GbeForkActivationResult res = await _achievementService.ActivateGbeForkAsync(game.GameId).ConfigureAwait(true);
+            GbeForkActivationResult res = await _achievementService.ActivateGbeForkAsync(targetGameId).ConfigureAwait(true);
             await EnqueueLibraryReloadAsync(
-                LibraryReloadRequest.PreserveCurrent(dirtyAchievementGameId: game.GameId)).ConfigureAwait(true);
-            ShowStatusBanner(res.Message, isError: !res.Succeeded);
+                LibraryReloadRequest.PreserveCurrent(dirtyAchievementGameId: targetGameId)).ConfigureAwait(true);
+            string bannerMessage = FormatGbeForkActivationStatusMessage(res, UiPreferences.Instance.ShowTechnicalDetails);
+            bool showLanguageShortcut = res.Succeeded && res.HasPreservedNonChineseConfig;
+            ShowStatusBanner(
+                bannerMessage,
+                isError: !res.Succeeded,
+                autoDismiss: !showLanguageShortcut,
+                actionLabel: showLanguageShortcut ? "切换语言" : null,
+                actionCallback: showLanguageShortcut
+                    ? () => OpenGamePropertiesForLanguageSwitchAsync(targetGameId)
+                    : null,
+                actionToolTip: showLanguageShortcut ? "打开该游戏的「游戏属性与启动设置…」并定位到语言设置" : null);
         }
         catch (Exception ex)
         {
@@ -3141,6 +3231,32 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             IsBusyWorking = false;
         }
+    }
+
+    private async Task OpenGamePropertiesForLanguageSwitchAsync(string targetGameId)
+    {
+        GameListItemViewModel? refreshedTarget = AllGames.FirstOrDefault(
+            g => string.Equals(g.GameId, targetGameId, StringComparison.OrdinalIgnoreCase));
+        if (refreshedTarget is null)
+        {
+            ShowStatusBanner("未找到对应游戏，请先刷新游戏库后重试", isError: true);
+            return;
+        }
+
+        await EditGamePropertiesCoreAsync(refreshedTarget, focusLanguageSection: true).ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// Formats the status banner shown after activating the offline achievement patch,
+    /// adding a non-intrusive D-37 switch-language hint when an existing non-Chinese
+    /// user language configuration was preserved untouched.
+    /// </summary>
+    public static string FormatGbeForkActivationStatusMessage(
+        GbeForkActivationResult result,
+        bool showTechnicalDetails = false)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        return result.FormatActivationStatusMessage(showTechnicalDetails);
     }
 
     [RelayCommand]
@@ -3677,11 +3793,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void SelectAllSafeGameData()
     {
+        bool anyExistingSafe = AllGameDataItems.Any(i => i.IsSafeToClean && i.Exists);
         foreach (var item in AllGameDataItems)
         {
             if (item.IsSafeToClean)
             {
-                item.IsSelected = true;
+                item.IsSelected = !anyExistingSafe || item.Exists;
             }
         }
 
@@ -3727,33 +3844,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        int existingFileCount = selectedItems
-            .Where(i => !i.IsRegistryEntry && i.Exists)
-            .Sum(i => Math.Max(i.Entry.FileCount, 1));
-        int existingFileLocationCount = selectedItems.Count(i => !i.IsRegistryEntry && i.Exists);
-        long totalBytes = selectedItems
-            .Where(i => !i.IsRegistryEntry && i.Exists)
-            .Sum(i => i.Entry.TotalBytes);
-        int existingRegistryCount = selectedItems.Count(i => i.IsRegistryEntry && i.Exists);
+        int protectedExistingCount = AllGameDataItems.Count(i => i.Exists && !i.IsSafeToClean);
+        ShellConfirmPrompt confirmPrompt = BuildGameDataCleanConfirmPrompt(
+            game.Title,
+            selectedItems.Select(i => i.Entry).ToList(),
+            ResetSpawnStateOnClean,
+            protectedExistingCount,
+            isOneClickAll: false);
 
-        string resetLine = ResetSpawnStateOnClean
-            ? "• 同时重置 SPAWN 记录：是（将清空该游戏在 SPAWN 中的成就解锁记录与游玩时长）"
-            : "• 同时重置 SPAWN 记录：否（保留成就进度与游玩时长）";
-
-        string confirmMessage = string.Create(
-            CultureInfo.InvariantCulture,
-            $"即将清理《{game.Title}》选中的 {selectedItems.Count} 项数据路径：\n"
-            + $"• 实际已存在文件：{existingFileCount} 个（分布在 {existingFileLocationCount} 处目录/文件，共 {UiFormatters.FormatByteSize(totalBytes)}）\n"
-            + $"• 实际已存在注册表项：{existingRegistryCount} 项\n"
-            + $"{resetLine}\n\n"
-            + $"清理前会自动创建可恢复备份，如误清可随时点击「恢复上次清理」。");
-
-        bool confirmed = ConfirmAction(new ShellConfirmPrompt(
-            Title: $"确认清理《{game.Title}》的游戏数据？",
-            Message: confirmMessage,
-            ConfirmLabel: "确认清理",
-            CancelLabel: "取消",
-            IsDanger: true));
+        bool confirmed = ConfirmAction(confirmPrompt);
         if (!confirmed)
         {
             return;
@@ -3973,6 +4072,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(SelectedCleanableEntryCount));
         OnPropertyChanged(nameof(CleanSelectedButtonText));
+        OnPropertyChanged(nameof(ExistingCleanableEntryCount));
+        OnPropertyChanged(nameof(HasExistingCleanableGameData));
+        OnPropertyChanged(nameof(OneClickCleanAllButtonText));
+        OnPropertyChanged(nameof(HasCustomGameDataSelection));
     }
 
     // -------------------------------------------------------------------------
@@ -4221,7 +4324,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 .GetGameAchievementsAsync(record.GameId)
                 .ConfigureAwait(true);
             steamSettingsByGameId[record.GameId] = await _db
-                .GetGameSteamLaunchSettingsAsync(record.GameId)
+                .GetGameSteamLaunchSettingsAsync(record)
                 .ConfigureAwait(true);
         }
 
@@ -4817,9 +4920,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         SyncCollectionInPlace(_allGroup.Items, sorted);
         SyncCollectionInPlace(_gogGroup.Items, sorted.Where(g => g.PlatformSource == PlatformSource.GogOffline).ToList());
         SyncCollectionInPlace(_steamripGroup.Items, sorted.Where(g => g.PlatformSource == PlatformSource.Steamrip).ToList());
-        SyncCollectionInPlace(_otherGroup.Items, sorted.Where(g => g.PlatformSource is PlatformSource.SteamLocal or PlatformSource.Standalone).ToList());
+        SyncCollectionInPlace(_steamGroup.Items, sorted.Where(g => g.PlatformSource == PlatformSource.SteamLocal).ToList());
+        SyncCollectionInPlace(_otherGroup.Items, sorted.Where(g => g.PlatformSource == PlatformSource.Standalone).ToList());
 
         RebuildVisibleLibraryGroups();
+        NotifySteamLibraryBannerFlags();
         SyncAchievementSidebarPoolFromAllGames();
     }
 
@@ -4840,7 +4945,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             LibrarySourceFilter.GogOffline => filtered.Where(g => g.PlatformSource == PlatformSource.GogOffline),
             LibrarySourceFilter.Steamrip => filtered.Where(g => g.PlatformSource == PlatformSource.Steamrip),
-            LibrarySourceFilter.Other => filtered.Where(g => g.PlatformSource is PlatformSource.SteamLocal or PlatformSource.Standalone),
+            LibrarySourceFilter.SteamLocal => filtered.Where(g => g.PlatformSource == PlatformSource.SteamLocal),
+            LibrarySourceFilter.Other => filtered.Where(g => g.PlatformSource == PlatformSource.Standalone),
             _ => filtered,
         };
 
@@ -4876,10 +4982,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             var gogItems = ordered.Where(g => g.PlatformSource == PlatformSource.GogOffline).ToList();
             var steamripItems = ordered.Where(g => g.PlatformSource == PlatformSource.Steamrip).ToList();
-            var otherItems = ordered.Where(g => g.PlatformSource is PlatformSource.SteamLocal or PlatformSource.Standalone).ToList();
+            var steamItems = ordered.Where(g => g.PlatformSource == PlatformSource.SteamLocal).ToList();
+            var otherItems = ordered.Where(g => g.PlatformSource == PlatformSource.Standalone).ToList();
 
             SyncCollectionInPlace(_visibleGogGroup.Items, gogItems);
             SyncCollectionInPlace(_visibleSteamripGroup.Items, steamripItems);
+            SyncCollectionInPlace(_visibleSteamGroup.Items, steamItems);
             SyncCollectionInPlace(_visibleOtherGroup.Items, otherItems);
 
             if (_visibleGogGroup.Items.Count > 0)
@@ -4890,6 +4998,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             if (_visibleSteamripGroup.Items.Count > 0)
             {
                 desiredGroups.Add(_visibleSteamripGroup);
+            }
+
+            if (_visibleSteamGroup.Items.Count > 0)
+            {
+                desiredGroups.Add(_visibleSteamGroup);
             }
 
             if (_visibleOtherGroup.Items.Count > 0)
@@ -5296,7 +5409,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private void ShowStatusBanner(string message, bool isError) =>
         ShowStatusBanner(message, isError, autoDismiss: true);
 
-    private void ShowStatusBanner(string message, bool isError, bool autoDismiss)
+    private void ShowStatusBanner(
+        string message,
+        bool isError,
+        bool autoDismiss,
+        string? actionLabel = null,
+        Func<Task>? actionCallback = null,
+        string? actionToolTip = null)
     {
         _bannerAutoHideCts?.Cancel();
         _bannerAutoHideCts?.Dispose();
@@ -5305,14 +5424,32 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         StatusBannerMessage = message;
         IsStatusBannerError = isError;
 
+        if (!string.IsNullOrWhiteSpace(actionLabel) && actionCallback is not null)
+        {
+            StatusBannerActionLabel = actionLabel;
+            StatusBannerActionToolTip = actionToolTip ?? actionLabel;
+            _statusBannerActionCallback = actionCallback;
+        }
+        else
+        {
+            ClearStatusBannerAction();
+        }
+
         // Only auto-dismiss non-error info banners when autoDismiss is enabled;
-        // error banners and active sync progress banners remain visible until dismissed or superseded.
+        // error banners, active sync progress banners, and actionable guidance banners remain visible until dismissed or superseded.
         if (autoDismiss && !string.IsNullOrWhiteSpace(message) && !isError)
         {
             var cts = new CancellationTokenSource();
             _bannerAutoHideCts = cts;
             _ = AutoDismissBannerAsync(cts.Token);
         }
+    }
+
+    private void ClearStatusBannerAction()
+    {
+        StatusBannerActionLabel = string.Empty;
+        StatusBannerActionToolTip = string.Empty;
+        _statusBannerActionCallback = null;
     }
 
     private async Task HandleTrainerSafetySettingsChangedAsync()
@@ -5342,6 +5479,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             if (!token.IsCancellationRequested)
             {
                 StatusBannerMessage = string.Empty;
+                ClearStatusBannerAction();
             }
         }
         catch (OperationCanceledException)
@@ -5683,6 +5821,23 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             }
 
             safetyByGameId[gameVm.GameId] = safety;
+
+            TrainerTitleMapRecord? titleMap = await _db
+                .GetTrainerTitleMapAsync(gameVm.GameId, cancellationToken)
+                .ConfigureAwait(true);
+            if (generation != Volatile.Read(ref _trainerHubRefreshGeneration))
+            {
+                return;
+            }
+
+            if (titleMap is not null)
+            {
+                _trainerSidebarTitleMapCache[gameVm.GameId] = (titleMap.EnglishTitle, titleMap.UserSearchOverride);
+            }
+            else
+            {
+                _trainerSidebarTitleMapCache.Remove(gameVm.GameId);
+            }
         }
 
         _allTrainerCatalogRecords = allRecords;
@@ -5739,6 +5894,24 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         _allTrainerSidebarGames.Clear();
         _allTrainerSidebarGames.AddRange(SortTrainerSidebarGames(sidebarItems));
+
+        var liveGameIds = new HashSet<string>(gamesSnapshot.Select(g => g.GameId), StringComparer.OrdinalIgnoreCase);
+        foreach (string cachedId in _trainerSidebarSearchIndexCache.Keys.ToList())
+        {
+            if (!liveGameIds.Contains(cachedId))
+            {
+                _trainerSidebarSearchIndexCache.Remove(cachedId);
+            }
+        }
+
+        foreach (string cachedId in _trainerSidebarTitleMapCache.Keys.ToList())
+        {
+            if (!liveGameIds.Contains(cachedId))
+            {
+                _trainerSidebarTitleMapCache.Remove(cachedId);
+            }
+        }
+
         RebuildFilteredTrainerSidebarGames();
 
         var gamesById = gamesSnapshot.ToDictionary(g => g.GameId, StringComparer.OrdinalIgnoreCase);
@@ -5790,8 +5963,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         await Trainer.LoadForGameAsync(game).ConfigureAwait(true);
 
-        // Sync authoritative safety classification back into Column 2 sidebar cache immediately.
+        // Sync authoritative safety classification and cached canonical title back into Column 2 sidebar cache immediately.
         _trainerSidebarSafetyCache[game.GameId] = (Trainer.IsProtectedOnlineGameBlocked, Trainer.IsHybridSinglePlayerGame);
+        TrainerTitleMapRecord? refreshedTitleMap = await _db.GetTrainerTitleMapAsync(game.GameId).ConfigureAwait(true);
+        if (refreshedTitleMap is not null)
+        {
+            _trainerSidebarTitleMapCache[game.GameId] = (refreshedTitleMap.EnglishTitle, refreshedTitleMap.UserSearchOverride);
+        }
+        else
+        {
+            _trainerSidebarTitleMapCache.Remove(game.GameId);
+        }
         var sidebarItem = _allTrainerSidebarGames.FirstOrDefault(s => string.Equals(s.GameId, game.GameId, StringComparison.OrdinalIgnoreCase));
         if (sidebarItem is not null)
         {
@@ -5854,22 +6036,151 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private void RebuildFilteredTrainerSidebarGames()
     {
         string keyword = TrainerSidebarSearchText.Trim();
-        var desired = new List<TrainerSidebarGameItemViewModel>(_allTrainerSidebarGames.Count);
-
-        foreach (var item in _allTrainerSidebarGames)
+        if (string.IsNullOrEmpty(keyword))
         {
-            if (string.IsNullOrEmpty(keyword)
-                || item.Title.Contains(keyword, StringComparison.OrdinalIgnoreCase)
-                || item.Game.PlatformShortLabel.Contains(keyword, StringComparison.OrdinalIgnoreCase)
-                || item.BoundTrainerNamesSummary.Contains(keyword, StringComparison.OrdinalIgnoreCase)
-                || item.StatusPillText.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+            SyncCollectionInPlace(TrainerSidebarGames, _allTrainerSidebarGames);
+            OnPropertyChanged(nameof(HasFilteredTrainerSidebarGames));
+            return;
+        }
+
+        TrainerQueryMatcher.PreparedQuery preparedQuery = TrainerQueryMatcher.PrepareQuery(keyword);
+        if (preparedQuery.IsEmpty)
+        {
+            // Non-whitespace punctuation-only query (e.g. "!!!") falls back to literal check instead of matching all games.
+            var literalMatches = _allTrainerSidebarGames
+                .Where(item => item.Title.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+                    || item.BoundTrainerNamesSummary.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            SyncCollectionInPlace(TrainerSidebarGames, literalMatches);
+            OnPropertyChanged(nameof(HasFilteredTrainerSidebarGames));
+            return;
+        }
+
+        var scoredMatches = new List<(TrainerSidebarGameItemViewModel Item, double Score, int OriginalIndex)>(_allTrainerSidebarGames.Count);
+        string trimmedDigits = preparedQuery.NormalizedCompact;
+        bool isPureDigitQuery = trimmedDigits.Length > 0 && trimmedDigits.All(static ch => ch is >= '0' and <= '9');
+
+        for (int i = 0; i < _allTrainerSidebarGames.Count; i++)
+        {
+            TrainerSidebarGameItemViewModel item = _allTrainerSidebarGames[i];
+            TrainerQueryMatcher.IndexedDocument doc = GetOrBuildTrainerSidebarSearchDocument(item);
+            TrainerQueryMatchResult result = TrainerQueryMatcher.MatchFields(preparedQuery, doc);
+
+            double bestScore = result.IsMatch ? result.Score : 0.0;
+            bool matched = result.IsMatch;
+
+            // Match Steam AppId / GOG GameId on exact match or 4+ digit prefix so single sequel digits like "3"
+            // do not falsely match unrelated games whose numeric store ID happens to contain "3".
+            if (isPureDigitQuery)
             {
-                desired.Add(item);
+                double idScore = MatchStoreNumericId(trimmedDigits, item.Game.Record.SteamAppId, item.Game.Record.GogGameId);
+                if (idScore > bestScore)
+                {
+                    bestScore = idScore;
+                    matched = true;
+                }
             }
+
+            if (matched)
+            {
+                scoredMatches.Add((item, bestScore, i));
+            }
+        }
+
+        // Preserve existing group priority (Running -> Bound -> Ready -> SafetyLocked) while ranking by relevance inside each group.
+        scoredMatches.Sort(static (a, b) =>
+        {
+            int priorityCmp = a.Item.SortPriority.CompareTo(b.Item.SortPriority);
+            if (priorityCmp != 0)
+            {
+                return priorityCmp;
+            }
+
+            int scoreCmp = b.Score.CompareTo(a.Score);
+            if (scoreCmp != 0)
+            {
+                return scoreCmp;
+            }
+
+            return a.OriginalIndex.CompareTo(b.OriginalIndex);
+        });
+
+        var desired = new List<TrainerSidebarGameItemViewModel>(scoredMatches.Count);
+        foreach (var match in scoredMatches)
+        {
+            desired.Add(match.Item);
         }
 
         SyncCollectionInPlace(TrainerSidebarGames, desired);
         OnPropertyChanged(nameof(HasFilteredTrainerSidebarGames));
+    }
+
+    private TrainerQueryMatcher.IndexedDocument GetOrBuildTrainerSidebarSearchDocument(TrainerSidebarGameItemViewModel item)
+    {
+        _trainerSidebarTitleMapCache.TryGetValue(item.GameId, out var titleMap);
+        string englishTitle = titleMap.EnglishTitle ?? string.Empty;
+        string userOverride = titleMap.UserSearchOverride ?? string.Empty;
+        string platformLabel = item.Game.PlatformShortLabel;
+        string statusPill = item.StatusPillText;
+        string boundSummary = item.BoundTrainerNamesSummary;
+
+        string fingerprint = string.Join(
+            '\u001F',
+            item.Title,
+            englishTitle,
+            userOverride,
+            boundSummary,
+            platformLabel,
+            statusPill);
+
+        if (_trainerSidebarSearchIndexCache.TryGetValue(item.GameId, out var cached)
+            && string.Equals(cached.Fingerprint, fingerprint, StringComparison.Ordinal))
+        {
+            return cached.Document;
+        }
+
+        TrainerQueryMatcher.IndexedDocument document = TrainerQueryMatcher.IndexDocument(
+            (item.Title, 1.00, true),
+            (englishTitle, 0.98, true),
+            (userOverride, 0.96, true),
+            (boundSummary, 0.94, true),
+            (platformLabel, 0.85, false),
+            (statusPill, 0.85, true));
+
+        _trainerSidebarSearchIndexCache[item.GameId] = (fingerprint, document);
+        return document;
+    }
+
+    private static double MatchStoreNumericId(string digitQuery, int? steamAppId, string? gogGameId)
+    {
+        double best = 0.0;
+        if (steamAppId is > 0)
+        {
+            string appIdText = steamAppId.Value.ToString(CultureInfo.InvariantCulture);
+            if (string.Equals(digitQuery, appIdText, StringComparison.Ordinal))
+            {
+                best = Math.Max(best, 0.95);
+            }
+            else if (digitQuery.Length >= 4 && appIdText.StartsWith(digitQuery, StringComparison.Ordinal))
+            {
+                best = Math.Max(best, 0.88);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(gogGameId))
+        {
+            string trimmedGog = gogGameId.Trim();
+            if (string.Equals(digitQuery, trimmedGog, StringComparison.Ordinal))
+            {
+                best = Math.Max(best, 0.94);
+            }
+            else if (digitQuery.Length >= 4 && trimmedGog.StartsWith(digitQuery, StringComparison.Ordinal))
+            {
+                best = Math.Max(best, 0.87);
+            }
+        }
+
+        return best;
     }
 
     private void SyncTrainerSidebarSelectionFlags()

@@ -94,9 +94,13 @@ public sealed class ExternalTrainerBackend : ITrainerBackend, ITrainerBackendSes
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         ArgumentNullException.ThrowIfNull(spec);
 
-        TrainerElevationLevel elevationLevel = _elevationAdvisor.DetermineElevationLevel(
-            spec.RequiresAdmin,
-            spec.TargetGameIsElevated);
+        TrainerElevationLevel elevationLevel = spec.ArtifactKind is TrainerArtifactKind.CheatTable or TrainerArtifactKind.CheatEngineTrainer
+            ? _elevationAdvisor.DetermineCheatEngineElevationLevel(
+                spec.CheatEnginePreferElevated,
+                spec.TargetGameIsElevated)
+            : _elevationAdvisor.DetermineElevationLevel(
+                spec.RequiresAdmin,
+                spec.TargetGameIsElevated);
 
         string pipeName = _paths.CreateTrainerSessionPipeName();
         using var nonce = SingleUseLaunchNonce.Generate();
@@ -196,6 +200,8 @@ public sealed class ExternalTrainerBackend : ITrainerBackend, ITrainerBackendSes
                 ScanCodeMode = spec.Options.ScanCodeMode,
                 StrictVanguardMode = spec.Options.StrictVanguardMode,
                 GuardStateFilePath = _paths.AntiCheatGuardStateFilePath,
+                ArtifactKind = spec.ArtifactKind,
+                CheatEngineExecutablePath = spec.CheatEngineExecutablePath,
             };
 
             TrainerLaunchResponse? launchReply = await server.InvokeAsync<TrainerLaunchRequest, TrainerLaunchResponse>(
@@ -509,6 +515,18 @@ public sealed class ExternalTrainerBackend : ITrainerBackend, ITrainerBackendSes
             || string.Equals(reply.ErrorCode, "PATH_TRAVERSAL_REJECTED", StringComparison.OrdinalIgnoreCase))
         {
             return TrainerLaunchFailureKind.IntegrityHashMismatch;
+        }
+
+        if (string.Equals(reply.ErrorCode, "CHEAT_ENGINE_NOT_CONFIGURED", StringComparison.OrdinalIgnoreCase))
+        {
+            return TrainerLaunchFailureKind.CheatEngineNotConfigured;
+        }
+
+        if (string.Equals(reply.ErrorCode, "CHEAT_ENGINE_EXECUTABLE_INVALID", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(reply.ErrorCode, "CHEAT_ENGINE_REPARSE_REJECTED", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(reply.ErrorCode, "CHEAT_ENGINE_NOT_PE", StringComparison.OrdinalIgnoreCase))
+        {
+            return TrainerLaunchFailureKind.CheatEngineExecutableInvalid;
         }
 
         return TrainerLaunchFailureKind.WorkerLaunchFailed;

@@ -548,7 +548,17 @@ public sealed partial class ManagedTrainerItemViewModel : ObservableObject
         ? Record.VersionLabel!
         : (Record.Provider == TrainerProviderKind.LocalImport ? "本地版本" : "标准版本");
     public bool IsExternalWebsiteSource => Provenance.IsExternalWebsite;
-    public string ProviderLabel => Provenance.BadgeText;
+    public bool IsCheatEngineTable => Record.IsCheatEngineArtifact;
+    public bool HasArtifactKindBadge => IsCheatEngineTable;
+    public string ArtifactKindBadgeText => Record.ArtifactKind switch
+    {
+        TrainerArtifactKind.CheatTable => "修改表",
+        TrainerArtifactKind.CheatEngineTrainer => "修改表",
+        _ => string.Empty,
+    };
+    public string ProviderLabel => Record.Provider == TrainerProviderKind.LocalImport && IsCheatEngineTable
+        ? "本地导入 · Cheat Engine 表格"
+        : Provenance.BadgeText;
     public string SourceHostText => Provenance.SourceHost;
     public bool HasValidSourcePageUrl => Provenance.HasValidHttpsSourceUrl;
     public string ValidatedSourcePageUrl => Provenance.ValidatedHttpsSourceUrl ?? string.Empty;
@@ -558,9 +568,13 @@ public sealed partial class ManagedTrainerItemViewModel : ObservableObject
     public string ShortSha256 => Record.FileSha256.Length > 12
         ? $"{Record.FileSha256[..12]}…"
         : Record.FileSha256;
-    public string FileMetaShortText => string.Create(
-        CultureInfo.InvariantCulture,
-        $"{UiFormatters.FormatByteSize(Record.FileSize ?? 0)} · {Record.PeMachine ?? "x64"}{(Record.RequiresAdmin ? " · 需管理员" : string.Empty)}");
+    public string FileMetaShortText => IsCheatEngineTable
+        ? string.Create(
+            CultureInfo.InvariantCulture,
+            $"{UiFormatters.FormatByteSize(Record.FileSize ?? 0)} · {(Record.ArtifactKind == TrainerArtifactKind.CheatEngineTrainer ? "CE 修改表 (.cetrainer)" : "CE 修改表 (.ct)")}")
+        : string.Create(
+            CultureInfo.InvariantCulture,
+            $"{UiFormatters.FormatByteSize(Record.FileSize ?? 0)} · {Record.PeMachine ?? "x64"}{(Record.RequiresAdmin ? " · 需管理员" : string.Empty)}");
     public string LastLaunchedText => Record.LastLaunchedAtUtc.HasValue
         ? $"上次使用 {UiFormatters.FormatRelativeTime(Record.LastLaunchedAtUtc.Value)}"
         : $"导入于 {UiFormatters.FormatRelativeTime(Record.ImportedAtUtc)} · 还没用过";
@@ -577,7 +591,7 @@ public sealed partial class ManagedTrainerItemViewModel : ObservableObject
     [ObservableProperty]
     private bool _isBusy;
 
-    public string PrimaryActionText => IsRunning ? "停止" : "启动";
+    public string PrimaryActionText => IsRunning ? "停止" : (IsCheatEngineTable ? "CE 启动" : "启动");
     public bool CanExecutePrimaryAction => !IsBusy && (IsRunning || (!IsGuardLocked && !IsSafetyBlocked));
 
     public string SafetyHintBadgeText

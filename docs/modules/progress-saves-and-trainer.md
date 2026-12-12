@@ -34,7 +34,7 @@
 
 - **严禁触碰任何受保护联网游戏**：修改器检索、下载、沙箱启动与热键代理**仅对 `Tier 0` 或已通过零 AC 硬验票的 `VerifiedOfflineBypass` 混合单机开放**；守卫处于 `ProtectedRunning` / `ResidualGuardWatch` / `MandatoryCooldown15s` 任一锁定态时，Host 与 Worker 双重拒绝执行。
 - **严禁对外部修改器注入 Hook DLL 或改写其二进制**：否决 `MinHook` 拦截 `PlaySoundW` / `winmm.dll`，否决 `UpdateResourceW` 替换 PE `MID`/`MIDI` 资源（保 SHA-256 钉扎、降杀软启发式）。
-- **`M3` 不做 `.CT` 执行引擎与内存数值扫描器**；不接入 FearlessRevolution、OpenCheatTables 或任何商业聚合门户的自动抓取；不建设任何修改器二进制中转/镜像服务器。
+- **`M3` 不做自研 `.CT` 内存执行引擎与内存数值扫描器**（归属 `M6`）；但前置交付 **Cheat Engine 合规模式 C 与 `.ct` / `.cetrainer` 本地安全托管**（详见 §4.9，严格零内置、零镜像、零代下载、零外部下载引导）；不接入 FearlessRevolution、OpenCheatTables 或任何商业聚合门户的自动抓取；不建设任何修改器二进制中转/镜像服务器。
 - **严禁复制或移植 `GPL`/`AGPL` 参考管理器代码、正则或标题词典**（`D-29`、`NFR-07`）。
 
 ---
@@ -316,7 +316,9 @@ stateDiagram-v2
    - 多 EXE 时弹窗由用户选择主程序，辅助 EXE 与说明文件仅保留不执行；
    - 校验通过后原子移动至 `<GameId>\<TrainerId>\`，计算并钉扎 `SHA-256`；**每次启动前复核 SHA-256（TOCTOU）**，不一致即拒绝启动并提示重新导入。
 6. **本地导入**：拖放/选择 `.exe`/`.zip`/`.rar`/`.7z` 走同一暂存与校验流水线（来源记为 `LocalImport`）；**严禁静默剥离用户导入文件的 `Zone.Identifier`**。只读检测 PE 位数、清单 `requireAdministrator` 与 Authenticode 状态（仅作信息标签）。
-7. **非 ASCII 路径**：沙箱根含非 ASCII 字符时优先尝试 `GetShortPathNameW`（8.3 可用时）作为启动路径，并在设置页提供自定义纯 ASCII 沙箱根（迁移时整体移动并更新 `sandbox_relative_path` 基准）。
+7. **非 ASCII 路径三级兼容与临时纯 ASCII NTFS Junction 兜底**：
+   - `Spawn.TrainerWorker` 完成 `TrainerLaunchValidator` 沙箱边界、反重解析点与 `OpenVerifiedImageLock` TOCTOU 锁定后，通过 `AsciiJunctionLaunchBridge` 按三级顺序确定传给 `CreateProcessW` 的路径：① 路径已为纯 ASCII 时直通；② 优先探测 `GetShortPathNameW` 8.3 短路径（可用且为纯 ASCII 时直接采用）；③ 当卷禁用 8.3 短名导致短路径仍含非 ASCII 字符时，在纯 ASCII 可写本地 NTFS 临时基底（依次探测 `%TEMP%\spawn_tr_j`、`%PUBLIC%\spawn_tr_j`、`CommonDocuments\spawn_tr_j`）内，直接经 Win32 `DeviceIoControl(FSCTL_SET_REPARSE_POINT)`（`IO_REPARSE_TAG_MOUNT_POINT`，零 `cmd.exe`、无需提权）建立临时目录联接 `j_<pid>_<8hex>` 及原子 `CreateNew` 旁侧 `.lease.json`，并全程持有 `FILE_SHARE_READ` 联接锁句柄跨越基底复核、穿过联接点复核目标可执行文件 `SHA-256` 一致及 `KILL_ON_JOB_CLOSE` 作业 `CreateProcessW` 启动窗口（防止并发改指/删换），启动返回后立即释放锁句柄；若无法找到纯 ASCII NTFS 基底或创建失败则优雅降级回原路径并提示可在设置页配置自定义纯 ASCII 沙箱根（迁移时整体移动并更新 `sandbox_relative_path` 基准）；修改器 EXE 本体零改动且不重命名。
+   - **非递归摘除与孤立清理红线**：会话正常退出（`ACTIVE_PROCESS_ZERO`）、停止/急停、启动失败回滚以及 Worker 完成父 Host 双向鉴权后的孤立清理（`CleanupStaleJunctions`，测试隔离管道默认跳过全局目录）摘除任何临时 Junction 前，均强制校验 `FileAttributes.ReparsePoint` 与 `IO_REPARSE_TAG_MOUNT_POINT`，严格调用非递归 `RemoveDirectoryW` 仅卸载重解析点壳本身，严禁递归删除且绝不触碰普通目录或仍在运行 Worker（经 `0x1000` 最小权限核验）持有的联接点，100% 保障沙箱原始文件零损毁；所有 Win32 重解析点互操作严格隔离于 `Spawn.TrainerWorker`，Clean Host 零新增敏感导入。
 
 ### 4.3 结构化热键解析（`REQ-PRG-04`）
 
@@ -386,7 +388,22 @@ stateDiagram-v2
 - 安全视觉：修复 `AntiCheatBadgeText` 硬编码绿色——`Tier 0` 不显示徽标、`Tier 1` 琥珀 `#F59E0B`、`Tier 2/3` 警戒红 `#DC2626`（玩家文案：`Tier 1/3`「网游 · 不能用修改器」，`Tier 2`「有反作弊 · 修改器受限」），`VerifiedOfflineBypass` 显示「离线模式 · 可用修改器」；受保护联网游戏的 `修改器` 页签仅渲染安全围栏说明卡（物理不渲染下载/启动控件）；混合单机渲染可展开离线校验面板（实时 AC 进程/驱动清零状态 + 显式确认勾选）；守卫非 `IdleSafe` 时顶部常驻等宽倒计时横幅并置灰运行/热键控件；`vgk.sys` 空闲驻留显示可折叠橙色警示条。
 - 热键列表虚拟化；深浅主题与 `1000 DIP` 窄窗口无截断。
 
-### 4.9 `M6` 收窄原生修改后端（`REQ-PRG-07`、`D-29`，预留）
+### 4.9 Cheat Engine 合规模式 C 与 `.ct` / `.cetrainer` 本地安全托管（`#120`，`D-29` 前置交付）
+
+1. **本机 Cheat Engine 探测与严格零分发/零下载引导红线**：
+   - `CheatEngineLocator`（`ICheatEngineLocator`）只读扫描 `%ProgramFiles%\Cheat Engine*`、`%ProgramFiles(x86)%\Cheat Engine*` 及 `HKLM`/`HKCU` 卸载注册表，按版本号降序与架构优先级（`cheatengine-x86_64-SSE4-AVX2.exe` > `cheatengine-x86_64.exe` > `Cheat Engine.exe` > `cheatengine-i386.exe`）定位本机已安装的 Cheat Engine，或校验用户在「设置 → 修改器」手动指定的路径（拒绝 UNC/设备路径/相对穿越/重解析点/非 PE 或 DLL）；
+   - 配置项 `trainer.cheat_engine_exe_path` 与独立提权偏好 `trainer.cheat_engine_prefer_elevated`（默认 `true`，可关闭以 Level 1 Medium IL 启动）持久化至既有 `app_settings`（零数据库 Schema 版本升级）；
+   - **严格零分发、零外链、零下载引导**：为避免第三方公开安装包捆绑推广/潜在不需要程序（PUP）风险，SPAWN **不随包分发、不内置、不镜像、不代下载**任何 Cheat Engine 安装包或二进制，**也不提供任何外部下载链接或官网下载引导**；本机未检测到时仅平静提示用户可通过「设置 → 修改器」指定本机已安装的程序路径。
+2. **本地导入一等公民扩展与随包说明保留**：
+   - 本地文件选择与窗口拖放一等公民支持直接导入 `.ct`、`.cetrainer` 及含上述文件的 `.zip`/`.rar`/`.7z`；
+   - `.ct` XML 使用 `DtdProcessing.Prohibit` + `XmlResolver = null` + `MaxCharactersFromEntities = 0`（上限 `16 MiB`）严格校验根节点 `<CheatTable>` 并拒绝任何 DTD/XXE/损坏伪装负载；`.cetrainer` 支持 `<CheatTable>` XML、`CHEAT` 二进制头及合法 PE 形态（上限 `64 MiB`）；多条目压缩包沿用显式选择器由用户指定主条目，不静默猜测执行；
+   - 保留同包内伴随纯文本说明文件（`.txt`/`.md`/`.nfo`，单文件预览上限 `64 KiB`，拒绝重解析点，只读纯文本展示、绝不执行）及 `.ct` 内置 `<Comments>`，在修改器工作台提供折叠式「随包说明」只读预览；目录卡片载体类型由 `SandboxRelativePath` 扩展名推导为 `TrainerArtifactKind`（`Executable` / `CheatTable` / `CheatEngineTrainer`），来源标示为「本地导入 · Cheat Engine 表格」。
+3. **全链路反作弊围栏、TOCTOU 与 Worker 模式 C 启动**：
+   - 启动 `.ct`/`.cetrainer` 完整经过 `ITrainerSafetyGate`（`Tier 0` / `VerifiedOfflineBypass` 硬验票、15 秒余温冷却锁、运行期 2 秒急停看门狗、`ISensitiveWorkerShutdownHook` 清场）、启动前轻量存档快照与 `StopWithGameExit` 退出联动，并跳过 FLiNG `A0` INI/MIDI 预写；
+   - `Spawn.TrainerWorker` 的 `TrainerLaunchValidator` 独立复核沙箱内 `.ct`/`.cetrainer` 边界、无重解析点与钉扎 `SHA-256`（持 `FileShare.Read` 锁防 TOCTOU），同时独立校验本机官方 CE `.exe` 全祖先路径无重解析点与合法 PE 结构（并持 `FileShare.Read` 锁贯穿 `CreateProcessW`）；
+   - `CheatEngineSandboxJob` 在 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = ON`、`BREAKAWAY_OK = OFF`、`SILENT_BREAKAWAY_OK = OFF` 作业对象内原子拉起 CE（默认保持 CE 主窗口可见供玩家操作修改表），仅以严格边界转义传递单个已钉扎表格路径（非 ASCII 路径优先 `GetShortPathNameW`，8.3 不可用时通过持有 `FILE_SHARE_READ` 排他写删锁的临时纯 ASCII NTFS Directory Junction 桥接并经联接复验 `SHA-256`，结束时释放锁并校验 `FileAttributes.ReparsePoint` + `IO_REPARSE_TAG_MOUNT_POINT` 后严格经非递归 `RemoveDirectoryW` 摘除）；`Spawn.Host`、`Spawn.OverlayHost` 与 `Spawn.TrainerWorker` 继续保持既有零敏感 API 导入表门禁。
+
+### 4.10 `M6` 收窄原生修改后端（`REQ-PRG-07`、`D-29`，预留）
 
 - **范围**：声明式原生修改包 + 静态指针链 / 基础纯汇编 `.CT` 子集；复杂 Lua / `{$c}` / Mono 表经模式 C 外部唤起用户本机 Cheat Engine。
 - **CE `<Offsets>` 逆序解引用铁律**：经核验 Cheat Engine `MemoryRecordUnit.pas`，`<Offsets><Offset>18</Offset><Offset>A0</Offset><Offset>48</Offset></Offsets>` 自底向上存储，解引用必须 `offsets.Reverse()`：`ReadPtr(ReadPtr(ModuleBase + BaseDisp) + 0x48) + 0xA0` 最后 `+ 0x18`。

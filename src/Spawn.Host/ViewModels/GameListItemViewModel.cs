@@ -25,6 +25,7 @@ public sealed partial class GameListItemViewModel : ObservableObject
     {
         "icon",
         "icon_online",
+        "steam_icon",
         "sidebaricon",
         "sidebaricon2x",
     };
@@ -124,7 +125,7 @@ public sealed partial class GameListItemViewModel : ObservableObject
     public string VerifiedOfflineBypassBadgeText => HasVerifiedOfflineBypassBadge ? "离线模式 · 可用修改器" : string.Empty;
 
     public bool IsOfficialSteamLaunchTarget =>
-        Record.PlatformSource == PlatformSource.SteamLocal && Record.SteamAppId is > 0;
+        GameSteamLaunchSettings.IsOfficialSteamLaunchTarget(Record);
 
     public bool IsSteamLaunchBlockedByAntiCheat =>
         !IsOfficialSteamLaunchTarget && Record.AntiCheatTier >= AntiCheatTier.Tier2;
@@ -136,8 +137,8 @@ public sealed partial class GameListItemViewModel : ObservableObject
 
     public string LaunchModeBadgeToolTip => IsSteamLaunchConfigured
         ? (IsOfficialSteamLaunchTarget
-            ? $"默认通过 Steam 官方协议（steam://rungameid/{Record.SteamAppId}）启动，启用 Steam Input 手柄映射"
-            : "默认通过 Steam 非 Steam 快捷方式启动，启用 Steam Input 手柄映射（可在「游戏属性与启动设置」修改）")
+            ? "默认通过 Steam 客户端启动（支持手柄映射、云存档与 Steam 覆盖层），可在「游戏属性与启动设置」中改为直接启动"
+            : "默认通过 Steam 启动（启用 Steam Input 手柄映射），可在「游戏属性与启动设置」中修改")
         : string.Empty;
 
     /// <summary>
@@ -352,6 +353,7 @@ public sealed partial class GameListItemViewModel : ObservableObject
     public GameListItemViewModel(GameRecord record)
     {
         _record = record ?? throw new ArgumentNullException(nameof(record));
+        _steamLaunchSettings = GameSteamLaunchSettings.CreateDefaultFor(_record);
         _uiDispatcher = ResolveLiveUiDispatcher();
         ReloadArtwork(forceRefresh: true);
     }
@@ -420,7 +422,7 @@ public sealed partial class GameListItemViewModel : ObservableObject
 
     public void UpdateSteamLaunchSettings(GameSteamLaunchSettings? settings)
     {
-        GameSteamLaunchSettings normalized = settings ?? new GameSteamLaunchSettings();
+        GameSteamLaunchSettings normalized = settings ?? GameSteamLaunchSettings.CreateDefaultFor(Record);
         if (Equals(SteamLaunchSettings, normalized))
         {
             return;

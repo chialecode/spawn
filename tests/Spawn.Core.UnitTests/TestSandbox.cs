@@ -63,11 +63,10 @@ public sealed class TestSandbox : IDisposable, IAsyncDisposable
     public void Dispose()
     {
         Database.Dispose();
-        ReleaseSqliteHandles();
 
-        // spawn.db / -wal / -shm can stay briefly locked by pooled SQLite handles that are returned to the pool
-        // only after background services finish their last statement. Retry with backoff (~6s budget) and
-        // never fail the test itself because of temp-folder teardown.
+        // SpawnDatabase.Dispose() already clears its own SQLite connection pool. Only fall back to
+        // ClearAllPools() + GC when a background service briefly holds a handle during Directory.Delete
+        // so parallel tests do not trigger ~150+ unconditional stop-the-world Gen2 collections.
         Exception? lastError = null;
         for (int attempt = 0; attempt < 30; attempt++)
         {

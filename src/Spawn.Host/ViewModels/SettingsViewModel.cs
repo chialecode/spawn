@@ -68,9 +68,11 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private readonly IDefenderExclusionAssistant? _defenderAssistant;
     private readonly ITrainerAudioController? _trainerAudioController;
     private readonly ITrainerRuntimeService? _trainerRuntime;
+    private readonly ICheatEngineLocator _cheatEngineLocator;
     private readonly ISaveTimeMachineService? _saveService;
     private readonly ICloudSaveSyncService? _cloudSyncService;
     private readonly ILudusaviRuleResolver? _ruleResolver;
+    private readonly IUserDataBackupService _userDataBackupService;
     private readonly Action<string> _openExternalUrl;
     private readonly Func<SpawnUiThemeKind> _detectSystemTheme;
     private readonly Action<bool> _applyAutoStart;
@@ -90,6 +92,40 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public event Action<bool>? GlobalSpoilerPreferenceChanged;
     public event Action? TrainerSafetySettingsChanged;
     public event Action? SteamSettingsChanged;
+
+    public Func<string, string?>? SaveBackupArchiveFilePickerHandler { get; set; }
+    public Func<string?>? OpenBackupArchiveFilePickerHandler { get; set; }
+    public Func<ShellConfirmPrompt, bool>? ConfirmPromptHandler { get; set; }
+    public Action<UserDataImportResult>? ImportCompletedNoticeHandler { get; set; }
+    public Func<string?>? CheatEngineExecutablePickerHandler { get; set; }
+
+    public IUserDataBackupService UserDataBackupService => _userDataBackupService;
+
+    // User Data Backup & Migration (SettingsCategory.GeneralAndLibrary)
+    [ObservableProperty]
+    private bool _backupIncludePreTrainerSnapshots = true;
+
+    [ObservableProperty]
+    private bool _backupRegenerateMachineIdOnImport = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNotUserDataBackupBusy))]
+    private bool _isUserDataBackupBusy;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUserDataBackupStatus))]
+    private string _userDataBackupStatusText = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUserDataBackupTechnicalDetails))]
+    private string _userDataBackupTechnicalDetailsText = string.Empty;
+
+    [ObservableProperty]
+    private bool _userDataBackupStatusIsError;
+
+    public bool IsNotUserDataBackupBusy => !IsUserDataBackupBusy;
+    public bool HasUserDataBackupStatus => !string.IsNullOrWhiteSpace(UserDataBackupStatusText);
+    public bool HasUserDataBackupTechnicalDetails => !string.IsNullOrWhiteSpace(UserDataBackupTechnicalDetailsText);
 
     [ObservableProperty]
     private SettingsCategory _selectedCategory = SettingsCategory.GeneralAndLibrary;
@@ -279,6 +315,19 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private bool _isDefenderWorking;
+
+    // Cheat Engine Mode C (.ct / .cetrainer) Local Executable Configuration
+    [ObservableProperty]
+    private string _cheatEngineExecutablePathInput = string.Empty;
+
+    [ObservableProperty]
+    private string? _appliedCheatEngineExecutablePath;
+
+    [ObservableProperty]
+    private bool _cheatEnginePreferElevated = true;
+
+    [ObservableProperty]
+    private CheatEngineDetectionResult? _cheatEngineDetection;
 
     // Save Time Machine & Cloud Sync Settings (Category 8: SettingsCategory.SavesAndCloudSync)
     [ObservableProperty]
@@ -529,6 +578,51 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             or DefenderExclusionStatus.UacCancelledByUser
             or DefenderExclusionStatus.Failed;
 
+    public bool IsCheatEngineAvailable => CheatEngineDetection?.IsAvailable == true;
+    public bool HasConfiguredCheatEnginePath => !string.IsNullOrWhiteSpace(AppliedCheatEngineExecutablePath);
+
+    public string CheatEngineStatusBadgeText => CheatEngineDetection?.Source switch
+    {
+        CheatEngineResolutionSource.UserConfigured when CheatEngineDetection.IsAvailable => "已配置",
+        CheatEngineResolutionSource.AutoDetectedProgramFiles or CheatEngineResolutionSource.AutoDetectedUninstallRegistry
+            when CheatEngineDetection.IsAvailable => "已检测到",
+        CheatEngineResolutionSource.InvalidConfiguredPath => "路径无效",
+        _ => "未检测到",
+    };
+
+    public string CheatEngineStatusSummaryText
+    {
+        get
+        {
+            if (CheatEngineDetection is null)
+            {
+                return "正在检查本机 Cheat Engine…";
+            }
+
+            if (CheatEngineDetection.IsAvailable && !string.IsNullOrWhiteSpace(CheatEngineDetection.ExecutablePath))
+            {
+                string sourceLabel = CheatEngineDetection.Source == CheatEngineResolutionSource.UserConfigured
+                    ? "手动指定"
+                    : "自动检测";
+                string ver = string.IsNullOrWhiteSpace(CheatEngineDetection.DetectedVersion)
+                    ? string.Empty
+                    : $" v{CheatEngineDetection.DetectedVersion}";
+                string arch = string.IsNullOrWhiteSpace(CheatEngineDetection.PeMachine)
+                    ? string.Empty
+                    : $" · {CheatEngineDetection.PeMachine}";
+                return $"当前使用（{sourceLabel}{ver}{arch}）：{CheatEngineDetection.ExecutablePath}";
+            }
+
+            if (CheatEngineDetection.Source == CheatEngineResolutionSource.InvalidConfiguredPath
+                && !string.IsNullOrWhiteSpace(CheatEngineDetection.ValidationError))
+            {
+                return CheatEngineDetection.ValidationError!;
+            }
+
+            return "未检测到本机 Cheat Engine，如需使用 .ct 修改表，请通过右侧「浏览选择…」指定本机已安装的程序路径。";
+        }
+    }
+
     public string BuildProductName => _buildSnapshot.DisplayProductName;
     public bool IsDevOrSourceBuild => _buildSnapshot.IsDevOrSourceChannel;
     public string BuildVersionText => _buildSnapshot.Version;
@@ -571,22 +665,28 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         Func<SpawnUiThemeKind>? detectSystemTheme = null,
         Action<bool>? applyAutoStart = null,
         int volumeDebounceMs = 250,
-        ISteamClientLocator? steamClientLocator = null)
+        ISteamClientLocator? steamClientLocator = null,
+        IUserDataBackupService? userDataBackupService = null,
+        IGameLibraryService? libraryService = null,
+        ICheatEngineLocator? cheatEngineLocator = null)
     {
         _paths = paths;
         _buildSnapshot = SpawnBuildInfo.GetSnapshot(paths.Identity);
         _db = db;
         _steamApiKeyProvider = steamApiKeyProvider;
         _steamClientLocator = steamClientLocator ?? SteamClientLocator.Default;
+        _libraryService = libraryService;
         _overlayIpcClient = overlayIpcClient;
         _antiCheatGuard = antiCheatGuard;
         _themeManager = themeManager;
         _defenderAssistant = defenderAssistant;
         _trainerAudioController = trainerAudioController;
         _trainerRuntime = trainerRuntime;
+        _cheatEngineLocator = cheatEngineLocator ?? new CheatEngineLocator();
         _saveService = saveService;
         _cloudSyncService = cloudSyncService;
         _ruleResolver = ruleResolver;
+        _userDataBackupService = userDataBackupService ?? new UserDataBackupService(paths, db);
         _openExternalUrl = openExternalUrl ?? OpenExternalUriDefault;
         _detectSystemTheme = detectSystemTheme ?? DetectWindowsSystemTheme;
         _applyAutoStart = applyAutoStart ?? ApplyWindowsAutoStartRegistry;
@@ -717,6 +817,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             AppliedSteamInstallDirectoryOverride = await _db.GetSteamInstallDirectoryOverrideAsync(cancellationToken).ConfigureAwait(true);
             SelectedSteamTargetAccountId = await _db.GetSteamTargetAccountIdAsync(cancellationToken).ConfigureAwait(true);
             SteamSuppressDuplicateAchievementToast = await _db.GetSteamSuppressDuplicateAchievementToastAsync(cancellationToken).ConfigureAwait(true);
+            await InitializeSteamLibrarySettingsAsync(cancellationToken).ConfigureAwait(true);
             RefreshSteamClientDiscovery(emitFeedback: false);
 
             string? rawTechnicalDetails = await _db.GetSettingAsync(SettingKeyShowTechnicalDetails, cancellationToken).ConfigureAwait(true);
@@ -766,6 +867,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             SelectedTrainerSnapshotMaxSizeMb = trainerSettings.PreTrainerSnapshotMaxSizeMb;
             TrainerIncludeFlingArchive = trainerSettings.IncludeFlingArchiveInSearch;
             TrainerStrictVanguardMode = trainerSettings.StrictVanguardMode;
+            AppliedCheatEngineExecutablePath = trainerSettings.CheatEngineExecutablePath;
+            CheatEngineExecutablePathInput = trainerSettings.CheatEngineExecutablePath ?? string.Empty;
+            CheatEnginePreferElevated = trainerSettings.CheatEnginePreferElevated;
+            RefreshCheatEngineDetection(emitFeedback: false);
             OnPropertyChanged(nameof(EffectiveTrainerSandboxRoot));
             OnPropertyChanged(nameof(HasCustomTrainerSandboxRoot));
             OnPropertyChanged(nameof(HasNonAsciiTrainerSandboxPath));
@@ -864,14 +969,22 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         if (value == SettingsCategory.GeneralAndLibrary && _isInitialized)
         {
             RefreshSteamClientDiscovery(emitFeedback: false);
+            _ = RefreshSteamLibraryDiscoveryCoreAsync(emitFeedback: false);
         }
 
-        if (value == SettingsCategory.TrainerAndSandbox
-            && _defenderAssistant is not null
-            && DefenderStatusReport is null
-            && !IsDefenderWorking)
+        if (value == SettingsCategory.TrainerAndSandbox)
         {
-            _ = InspectDefenderExclusionCoreAsync(emitFeedback: false);
+            if (_isInitialized)
+            {
+                RefreshCheatEngineDetection(emitFeedback: false);
+            }
+
+            if (_defenderAssistant is not null
+                && DefenderStatusReport is null
+                && !IsDefenderWorking)
+            {
+                _ = InspectDefenderExclusionCoreAsync(emitFeedback: false);
+            }
         }
     }
 
@@ -1241,6 +1354,20 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowDefenderManualGuidance));
     }
 
+    partial void OnAppliedCheatEngineExecutablePathChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasConfiguredCheatEnginePath));
+    }
+
+    partial void OnCheatEnginePreferElevatedChanged(bool value) => PersistTrainerSettingsIfReady();
+
+    partial void OnCheatEngineDetectionChanged(CheatEngineDetectionResult? value)
+    {
+        OnPropertyChanged(nameof(IsCheatEngineAvailable));
+        OnPropertyChanged(nameof(CheatEngineStatusBadgeText));
+        OnPropertyChanged(nameof(CheatEngineStatusSummaryText));
+    }
+
     partial void OnSaveAutoWatchByDefaultChanged(bool value) => PersistSaveSettingsIfReady();
     partial void OnSavePostExitSnapshotByDefaultChanged(bool value) => PersistSaveSettingsIfReady();
     partial void OnSaveIncludeConfigByDefaultChanged(bool value) => PersistSaveSettingsIfReady();
@@ -1408,6 +1535,111 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             EmitStatusFeedback($"无法打开 Steam Web API Key 申请页面：{ex.Message}", isError: true);
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // Cheat Engine (.ct / .cetrainer) Mode C Configuration Commands (Category 6)
+    // -------------------------------------------------------------------------
+
+    public void RefreshCheatEngineDetection(bool emitFeedback)
+    {
+        CheatEngineDetection = _cheatEngineLocator.Resolve(AppliedCheatEngineExecutablePath);
+        if (emitFeedback)
+        {
+            EmitStatusFeedback(CheatEngineStatusSummaryText, isError: !CheatEngineDetection.IsAvailable);
+        }
+    }
+
+    [RelayCommand]
+    public async Task BrowseCheatEngineExecutableAsync()
+    {
+        string? picked;
+        if (CheatEngineExecutablePickerHandler is not null)
+        {
+            picked = CheatEngineExecutablePickerHandler();
+        }
+        else
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = "选择本机已安装的 Cheat Engine 主程序 (.exe)",
+                Filter = "Cheat Engine 可执行文件 (*.exe)|*.exe|所有文件 (*.*)|*.*",
+                CheckFileExists = true,
+                Multiselect = false,
+            };
+
+            picked = dialog.ShowDialog() == true ? dialog.FileName : null;
+        }
+
+        if (string.IsNullOrWhiteSpace(picked))
+        {
+            return;
+        }
+
+        CheatEngineExecutablePathInput = picked;
+        await ApplyCheatEnginePathAsync().ConfigureAwait(true);
+    }
+
+    [RelayCommand]
+    public async Task ApplyCheatEnginePathAsync()
+    {
+        string raw = CheatEngineExecutablePathInput.Trim().Trim('"');
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            await ClearCheatEnginePathAsync().ConfigureAwait(true);
+            return;
+        }
+
+        CheatEngineDetectionResult validation = _cheatEngineLocator.ValidateExecutablePath(raw);
+        if (!validation.IsAvailable || string.IsNullOrWhiteSpace(validation.ExecutablePath))
+        {
+            CheatEngineDetection = validation with { Source = CheatEngineResolutionSource.InvalidConfiguredPath };
+            EmitStatusFeedback(validation.ValidationError ?? "指定的 Cheat Engine 文件无效，请选择有效的 .exe 程序", isError: true);
+            return;
+        }
+
+        AppliedCheatEngineExecutablePath = validation.ExecutablePath;
+        CheatEngineExecutablePathInput = validation.ExecutablePath;
+        CheatEngineDetection = validation with { Source = CheatEngineResolutionSource.UserConfigured };
+        await PersistTrainerSettingsNowAsync().ConfigureAwait(true);
+        EmitStatusFeedback($"已保存 Cheat Engine 路径：{validation.ExecutablePath}", isError: false);
+    }
+
+    [RelayCommand]
+    public async Task AutoDetectCheatEngineAsync()
+    {
+        CheatEngineDetectionResult detected = _cheatEngineLocator.AutoDetect();
+        if (detected.IsAvailable && !string.IsNullOrWhiteSpace(detected.ExecutablePath))
+        {
+            // Clear any stale manual override so auto-detection stays active (and show the detected path).
+            if (!string.IsNullOrWhiteSpace(AppliedCheatEngineExecutablePath))
+            {
+                AppliedCheatEngineExecutablePath = null;
+                await PersistTrainerSettingsNowAsync().ConfigureAwait(true);
+            }
+
+            CheatEngineExecutablePathInput = string.Empty;
+            CheatEngineDetection = detected;
+            EmitStatusFeedback($"已自动检测到 Cheat Engine：{detected.ExecutablePath}", isError: false);
+            return;
+        }
+
+        CheatEngineDetection = detected;
+        EmitStatusFeedback("未检测到本机 Cheat Engine，请通过「浏览选择…」指定本机已安装的程序路径", isError: true);
+    }
+
+    [RelayCommand]
+    public async Task ClearCheatEnginePathAsync()
+    {
+        AppliedCheatEngineExecutablePath = null;
+        CheatEngineExecutablePathInput = string.Empty;
+        await PersistTrainerSettingsNowAsync().ConfigureAwait(true);
+        CheatEngineDetection = _cheatEngineLocator.AutoDetect();
+        EmitStatusFeedback(
+            CheatEngineDetection.IsAvailable
+                ? $"已清除手动路径，当前自动使用：{CheatEngineDetection.ExecutablePath}"
+                : "已清除手动指定的 Cheat Engine 路径",
+            isError: false);
     }
 
     // -------------------------------------------------------------------------
@@ -2023,14 +2255,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _ = _db.SaveOverlaySettingsAsync(dto);
     }
 
-    private void PersistTrainerSettingsIfReady(bool applyAudioPolicy = false)
-    {
-        if (_suppressAutoSave)
-        {
-            return;
-        }
-
-        var dto = new TrainerSettingsDto
+    private TrainerSettingsDto BuildTrainerSettingsDto() =>
+        new()
         {
             CustomSandboxRoot = string.IsNullOrWhiteSpace(AppliedCustomTrainerSandboxRoot)
                 ? null
@@ -2047,7 +2273,23 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             StrictVanguardMode = TrainerStrictVanguardMode,
             IncludeFlingArchiveInSearch = TrainerIncludeFlingArchive,
             DefaultScanCodeMode = TrainerDefaultScanCodeMode,
+            CheatEngineExecutablePath = string.IsNullOrWhiteSpace(AppliedCheatEngineExecutablePath)
+                ? null
+                : AppliedCheatEngineExecutablePath.Trim(),
+            CheatEnginePreferElevated = CheatEnginePreferElevated,
         };
+
+    private Task PersistTrainerSettingsNowAsync() =>
+        _db.SaveTrainerSettingsAsync(BuildTrainerSettingsDto());
+
+    private void PersistTrainerSettingsIfReady(bool applyAudioPolicy = false)
+    {
+        if (_suppressAutoSave)
+        {
+            return;
+        }
+
+        TrainerSettingsDto dto = BuildTrainerSettingsDto();
 
         _ = _db.SaveTrainerSettingsAsync(dto);
         if (applyAudioPolicy && _trainerAudioController is not null)
@@ -2418,6 +2660,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         SteamPathValidationErrorText = string.Empty;
         RefreshSteamClientDiscovery(emitFeedback: true);
         RefreshSteamClientSoundStatus();
+        _ = RefreshSteamLibraryDiscoveryCoreAsync(emitFeedback: false);
         SteamSettingsChanged?.Invoke();
     }
 
@@ -2486,6 +2729,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         AppliedSteamInstallDirectoryOverride = normalizedDir;
         RefreshSteamClientDiscovery(emitFeedback: false);
         RefreshSteamClientSoundStatus();
+        _ = RefreshSteamLibraryDiscoveryCoreAsync(emitFeedback: false, cancellationToken);
         SteamSettingsChanged?.Invoke();
 
         string displayPath = !string.IsNullOrWhiteSpace(steamExePath) ? steamExePath! : normalizedDir;
@@ -2501,6 +2745,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         AppliedSteamInstallDirectoryOverride = null;
         RefreshSteamClientDiscovery(emitFeedback: false);
         RefreshSteamClientSoundStatus();
+        _ = RefreshSteamLibraryDiscoveryCoreAsync(emitFeedback: false);
         SteamSettingsChanged?.Invoke();
         EmitStatusFeedback("已恢复自动检测本机 Steam 客户端位置", isError: false);
     }
@@ -2603,6 +2848,259 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                 ? $"已检测到 Steam 客户端（{SteamDetectionStatusBadgeText} · {SteamRunningStatusText}，发现 {SteamAccounts.Count} 个本地账号）"
                 : (result.WarningMessage ?? "未检测到本机 Steam 客户端，可点击「浏览指定…」手动选择目录或 steam.exe");
             EmitStatusFeedback(msg, isError: !result.IsDetected);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // User Data Backup & Migration (Export / Inspect / Import)
+    // -------------------------------------------------------------------------
+
+    public static string BuildDefaultBackupFileName(DateTimeOffset localNow) =>
+        string.Create(CultureInfo.InvariantCulture, $"spawn-backup-{localNow:yyyyMMdd-HHmm}.zip");
+
+    public static ShellConfirmPrompt BuildImportConfirmationPrompt(
+        UserDataBackupInspectionResult inspection,
+        bool regenerateMachineId)
+    {
+        ArgumentNullException.ThrowIfNull(inspection);
+
+        string createdDisplay = inspection.CreatedAtUtc.HasValue
+            ? inspection.CreatedAtUtc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+            : "未知时间";
+
+        var lines = new List<string>
+        {
+            $"备份时间：{createdDisplay}",
+            $"包含内容：{inspection.GameCount} 款游戏 · {inspection.AchievementUnlockCount} 条成就记录 · {inspection.SaveSnapshotCount} 份存档备份（约 {UiFormatters.FormatByteSize(inspection.ArchiveSizeBytes)}）",
+        };
+
+        var extras = new List<string>();
+        if (inspection.HasCustomToastSound)
+        {
+            extras.Add("自定义提示音效");
+        }
+
+        if (inspection.HasPreTrainerSnapshots)
+        {
+            extras.Add("修改器启动前自动备份");
+        }
+
+        if (extras.Count > 0)
+        {
+            lines.Add($"附加项：{string.Join("、", extras)}");
+        }
+
+        lines.Add(string.Empty);
+        lines.Add("• 导入前会自动备份当前本机数据，如中途出错将自动恢复原数据。");
+        lines.Add("• 备份包不包含 API 密钥与云同步密码；本机已保存的密钥会完整保留，换机恢复后请在设置中重新填写。");
+        lines.Add(regenerateMachineId
+            ? "• 导入后将生成新的设备标识，避免与旧电脑的云端进度互相覆盖。"
+            : "• 导入后将保留备份包内的原设备标识。");
+        lines.Add("• 导入完成后请重启 SPAWN，使全部界面与记录完整生效。");
+
+        return new ShellConfirmPrompt(
+            Title: "确认导入数据备份包？",
+            Message: string.Join(Environment.NewLine, lines),
+            ConfirmLabel: "开始导入",
+            CancelLabel: "取消",
+            IsDanger: true);
+    }
+
+    [RelayCommand]
+    public async Task ExportUserDataBackupAsync()
+    {
+        if (IsUserDataBackupBusy)
+        {
+            return;
+        }
+
+        string suggestedName = BuildDefaultBackupFileName(DateTimeOffset.Now);
+        string? destinationPath = SaveBackupArchiveFilePickerHandler?.Invoke(suggestedName);
+        if (string.IsNullOrWhiteSpace(destinationPath))
+        {
+            return;
+        }
+
+        _ = await ExportUserDataBackupToPathAsync(destinationPath).ConfigureAwait(true);
+    }
+
+    public async Task<UserDataExportResult> ExportUserDataBackupToPathAsync(
+        string destinationZipPath,
+        CancellationToken cancellationToken = default)
+    {
+        IsUserDataBackupBusy = true;
+        UserDataBackupStatusIsError = false;
+        UserDataBackupStatusText = "正在导出备份包…";
+        UserDataBackupTechnicalDetailsText = string.Empty;
+
+        try
+        {
+            var options = new UserDataExportOptions
+            {
+                IncludePreTrainerSnapshots = BackupIncludePreTrainerSnapshots,
+            };
+
+            UserDataExportResult result = await Task.Run(
+                    () => _userDataBackupService.ExportBackupAsync(destinationZipPath, options, cancellationToken),
+                    cancellationToken)
+                .ConfigureAwait(true);
+
+            UserDataBackupStatusIsError = !result.Succeeded;
+            UserDataBackupStatusText = result.Succeeded
+                ? $"已导出备份包（{UiFormatters.FormatByteSize(result.ArchiveSizeBytes)}），已跳过本机密钥与可重新下载的缓存。"
+                : result.Message;
+            UserDataBackupTechnicalDetailsText = result.TechnicalDetails ?? string.Empty;
+
+            EmitStatusFeedback(UserDataBackupStatusText, isError: !result.Succeeded);
+            return result;
+        }
+        catch (OperationCanceledException)
+        {
+            UserDataBackupStatusIsError = false;
+            UserDataBackupStatusText = "已取消导出备份包。";
+            return new UserDataExportResult
+            {
+                Succeeded = false,
+                Message = UserDataBackupStatusText,
+            };
+        }
+        catch (Exception ex)
+        {
+            UserDataBackupStatusIsError = true;
+            UserDataBackupStatusText = "导出备份包失败，请重试。";
+            UserDataBackupTechnicalDetailsText = $"{ex.GetType().Name}: {ex.Message}";
+            EmitStatusFeedback(UserDataBackupStatusText, isError: true);
+            return new UserDataExportResult
+            {
+                Succeeded = false,
+                Message = UserDataBackupStatusText,
+                TechnicalDetails = UserDataBackupTechnicalDetailsText,
+            };
+        }
+        finally
+        {
+            IsUserDataBackupBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task ImportUserDataBackupAsync()
+    {
+        if (IsUserDataBackupBusy)
+        {
+            return;
+        }
+
+        string? sourcePath = OpenBackupArchiveFilePickerHandler?.Invoke();
+        if (string.IsNullOrWhiteSpace(sourcePath))
+        {
+            return;
+        }
+
+        IsUserDataBackupBusy = true;
+        UserDataBackupStatusIsError = false;
+        UserDataBackupStatusText = "正在校验备份包…";
+        UserDataBackupTechnicalDetailsText = string.Empty;
+
+        UserDataBackupInspectionResult inspection;
+        try
+        {
+            inspection = await Task.Run(() => _userDataBackupService.InspectBackupAsync(sourcePath))
+                .ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            IsUserDataBackupBusy = false;
+            UserDataBackupStatusIsError = true;
+            UserDataBackupStatusText = "检查备份包时出错，请确认文件完整。";
+            UserDataBackupTechnicalDetailsText = $"{ex.GetType().Name}: {ex.Message}";
+            EmitStatusFeedback(UserDataBackupStatusText, isError: true);
+            return;
+        }
+
+        if (!inspection.IsValid || !inspection.IsSchemaCompatible)
+        {
+            IsUserDataBackupBusy = false;
+            UserDataBackupStatusIsError = true;
+            UserDataBackupStatusText = inspection.Message;
+            UserDataBackupTechnicalDetailsText = inspection.TechnicalDetails ?? string.Empty;
+            EmitStatusFeedback(inspection.Message, isError: true);
+            return;
+        }
+
+        IsUserDataBackupBusy = false;
+        ShellConfirmPrompt confirmPrompt = BuildImportConfirmationPrompt(inspection, BackupRegenerateMachineIdOnImport);
+        bool confirmed = ConfirmPromptHandler?.Invoke(confirmPrompt) == true;
+        if (!confirmed)
+        {
+            UserDataBackupStatusIsError = false;
+            UserDataBackupStatusText = string.Empty;
+            UserDataBackupTechnicalDetailsText = string.Empty;
+            return;
+        }
+
+        UserDataImportResult result = await ImportUserDataBackupFromPathAsync(sourcePath).ConfigureAwait(true);
+        if (result.Succeeded)
+        {
+            ImportCompletedNoticeHandler?.Invoke(result);
+        }
+    }
+
+    public async Task<UserDataImportResult> ImportUserDataBackupFromPathAsync(
+        string sourceZipPath,
+        CancellationToken cancellationToken = default)
+    {
+        IsUserDataBackupBusy = true;
+        UserDataBackupStatusIsError = false;
+        UserDataBackupStatusText = "正在备份原数据并导入备份包…";
+        UserDataBackupTechnicalDetailsText = string.Empty;
+
+        try
+        {
+            var options = new UserDataImportOptions
+            {
+                RegenerateMachineId = BackupRegenerateMachineIdOnImport,
+                ImportPreTrainerSnapshots = true,
+            };
+
+            UserDataImportResult result = await Task.Run(
+                    () => _userDataBackupService.ImportBackupAsync(sourceZipPath, options, cancellationToken),
+                    cancellationToken)
+                .ConfigureAwait(true);
+
+            UserDataBackupStatusIsError = !result.Succeeded;
+            UserDataBackupStatusText = result.Message;
+            UserDataBackupTechnicalDetailsText = result.TechnicalDetails ?? string.Empty;
+
+            EmitStatusFeedback(UserDataBackupStatusText, isError: !result.Succeeded);
+            return result;
+        }
+        catch (OperationCanceledException)
+        {
+            UserDataBackupStatusIsError = false;
+            UserDataBackupStatusText = "已取消导入备份包。";
+            return new UserDataImportResult
+            {
+                Succeeded = false,
+                Message = UserDataBackupStatusText,
+            };
+        }
+        catch (Exception ex)
+        {
+            UserDataBackupStatusIsError = true;
+            UserDataBackupStatusText = "导入备份包失败，未对本机数据做任何修改。";
+            UserDataBackupTechnicalDetailsText = $"{ex.GetType().Name}: {ex.Message}";
+            EmitStatusFeedback(UserDataBackupStatusText, isError: true);
+            return new UserDataImportResult
+            {
+                Succeeded = false,
+                Message = UserDataBackupStatusText,
+                TechnicalDetails = UserDataBackupTechnicalDetailsText,
+            };
+        }
+        finally
+        {
+            IsUserDataBackupBusy = false;
         }
     }
 

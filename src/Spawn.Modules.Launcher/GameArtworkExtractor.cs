@@ -1,5 +1,7 @@
+using System.Buffers.Binary;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -32,6 +34,17 @@ public sealed partial class GameArtworkExtractor
     private const uint IldImage = 0x00000020;
 
     private static readonly Guid IidIImageList = new("46EB5926-582E-4017-9FDF-E8998DAA0950");
+    private static readonly HashSet<string> IconFallbackFileStems = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "icon",
+        "icon_online",
+        "steam_icon",
+        "sidebaricon",
+        "sidebaricon2x",
+    };
+    private static readonly string[] SteamCacheImageExtensions = [".jpg", ".jpeg", ".png", ".webp"];
+    private static readonly byte[] PngHeaderSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+
     private readonly SpawnPaths _paths;
     private readonly HttpClient _httpClient;
     private readonly ILogger<GameArtworkExtractor> _logger;
@@ -167,6 +180,658 @@ public sealed partial class GameArtworkExtractor
     }
 
     /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="candidatePath"/> is empty, missing on disk,
+    /// points to <paramref name="iconPath"/>, or refers to a generic icon fallback file rather than a poster/header/hero image.
+    /// </summary>
+    internal static bool IsMissingOrIconFallbackArtwork(string? candidatePath, string? iconPath)
+    {
+        if (string.IsNullOrWhiteSpace(candidatePath))
+        {
+            return true;
+        }
+
+        try
+        {
+            if (!File.Exists(candidatePath))
+            {
+                return true;
+            }
+        }
+        catch
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(iconPath))
+        {
+            try
+            {
+                if (string.Equals(Path.GetFullPath(candidatePath), Path.GetFullPath(iconPath), StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            catch
+            {
+                if (string.Equals(candidatePath, iconPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        string ext = Path.GetExtension(candidatePath);
+        if (string.Equals(ext, ".ico", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        string stem = Path.GetFileNameWithoutExtension(candidatePath);
+        return IconFallbackFileStems.Contains(stem);
+    }
+
+    internal static bool HasDedicatedPosterArtwork(string? coverPath)
+    {
+        if (string.IsNullOrWhiteSpace(coverPath))
+        {
+            return false;
+        }
+
+        try
+        {
+            return File.Exists(coverPath)
+                   && Path.GetFileNameWithoutExtension(coverPath).StartsWith("poster", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Performs read-only extraction of Steam's locally cached vertical cover, hero banner, horizontal header, and icon from
+    /// <c>&lt;SteamInstallDir&gt;\appcache\librarycache\</c> and <c>&lt;SteamInstallDir&gt;\steam\games\</c>
+    /// (supporting legacy flat <c>&lt;appId&gt;_*.jpg</c>, nested <c>&lt;appId&gt;\*[_lang].jpg</c>, and modern content-hashed
+    /// <c>&lt;appId&gt;\&lt;sha1&gt;\*[_lang].jpg</c> layouts). Zero network calls; never modifies Steam's cache.
+    /// </summary>
+    public ExtractedGameArtwork EnrichFromSteamLocalLibraryCache(
+        string? steamInstallDir,
+        int steamAppId,
+        string gameId,
+        ExtractedGameArtwork existing)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(gameId);
+        ArgumentNullException.ThrowIfNull(existing);
+
+        if (steamAppId <= 0 || string.IsNullOrWhiteSpace(steamInstallDir))
+        {
+            return existing;
+        }
+
+        string normalizedSteamRoot;
+        string cacheRoot;
+        try
+        {
+            normalizedSteamRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(steamInstallDir));
+            cacheRoot = Path.Combine(normalizedSteamRoot, "appcache", "librarycache");
+            if (!Directory.Exists(cacheRoot))
+            {
+                return existing;
+            }
+        }
+        catch
+        {
+            return existing;
+        }
+
+        string artworkDir = _paths.GetGameArtworkDirectory(gameId);
+        string appIdText = steamAppId.ToString(CultureInfo.InvariantCulture);
+        string nestedDir = Path.Combine(cacheRoot, appIdText);
+        string steamGamesDir = Path.Combine(normalizedSteamRoot, "steam", "games");
+
+        string? coverPath = existing.CoverImagePath;
+        string? heroPath = existing.HeroImagePath;
+        string? iconPath = existing.IconPath;
+
+        SteamLocalCacheCandidates candidates = CollectSteamLocalCacheCandidates(cacheRoot, nestedDir, appIdText);
+
+        // 1. Vertical cover poster (library_600x900* / library_capsule*, including <sha1>\ and _schinese/_<lang> variants).
+        bool hasDedicatedPoster = HasDedicatedPosterArtwork(coverPath);
+        string? localPoster = null;
+        if (!hasDedicatedPoster && candidates.BestPosterPath is not null)
+        {
+            localPoster = TryCopyCachedImageFile(candidates.BestPosterPath, artworkDir, targetStem: "poster_600x900");
+            if (!string.IsNullOrWhiteSpace(localPoster))
+            {
+                coverPath = localPoster;
+                hasDedicatedPoster = true;
+            }
+        }
+
+        // 2. Hero banner (library_hero* excluding *_blur*, falling back to library_header*/header*).
+        if (IsMissingOrIconFallbackArtwork(heroPath, iconPath))
+        {
+            string? heroSource = candidates.BestHeroPath ?? candidates.BestHeaderPath;
+            if (!string.IsNullOrWhiteSpace(heroSource))
+            {
+                string? localHero = TryCopyCachedImageFile(heroSource, artworkDir, targetStem: "hero");
+                if (!string.IsNullOrWhiteSpace(localHero))
+                {
+                    heroPath = localHero;
+                }
+            }
+        }
+
+        // 3. Horizontal header fallback for CoverImagePath when no vertical poster exists and cover is missing or icon-only.
+        // Saved as "header.*" (not "poster_*") so online enrichment can still upgrade to a vertical 600x900 poster if available.
+        if (!hasDedicatedPoster && IsMissingOrIconFallbackArtwork(coverPath, iconPath))
+        {
+            if (!string.IsNullOrWhiteSpace(candidates.BestHeaderPath))
+            {
+                string? localHeader = TryCopyCachedImageFile(candidates.BestHeaderPath, artworkDir, targetStem: "header");
+                if (!string.IsNullOrWhiteSpace(localHeader))
+                {
+                    coverPath = localHeader;
+                }
+            }
+            else if (!IsMissingOrIconFallbackArtwork(heroPath, iconPath))
+            {
+                coverPath = heroPath;
+            }
+        }
+
+        // 4. Icon extraction when EXE had no embedded icon (or iconPath is missing):
+        //    prefer high-res multi-size <SteamRoot>\steam\games\<sha1>.ico -> icon.png, else cached icon image.
+        bool hasValidIcon = !string.IsNullOrWhiteSpace(iconPath) && File.Exists(iconPath);
+        if (!hasValidIcon)
+        {
+            string? resolvedIcon = null;
+            if (Directory.Exists(steamGamesDir))
+            {
+                foreach (string sha1Hash in candidates.IconSha1Hashes)
+                {
+                    string icoCandidate = Path.Combine(steamGamesDir, sha1Hash + ".ico");
+                    if (File.Exists(icoCandidate))
+                    {
+                        resolvedIcon = TryExtractBestFrameFromIcoToPng(icoCandidate, artworkDir, targetFileName: "steam_icon.png");
+                        if (!string.IsNullOrWhiteSpace(resolvedIcon))
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(resolvedIcon) && !string.IsNullOrWhiteSpace(candidates.BestIconImagePath))
+            {
+                resolvedIcon = TryCopyCachedImageFile(candidates.BestIconImagePath, artworkDir, targetStem: "steam_icon");
+            }
+
+            if (!string.IsNullOrWhiteSpace(resolvedIcon))
+            {
+                iconPath = resolvedIcon;
+            }
+        }
+
+        string? validExistingCover = !string.IsNullOrWhiteSpace(coverPath) && File.Exists(coverPath) ? coverPath : null;
+        string? finalCover = !IsMissingOrIconFallbackArtwork(validExistingCover, existing.IconPath)
+                             && !IsMissingOrIconFallbackArtwork(validExistingCover, iconPath)
+            ? validExistingCover
+            : (!IsMissingOrIconFallbackArtwork(heroPath, iconPath) ? heroPath : (validExistingCover ?? iconPath));
+
+        string? finalHero = !IsMissingOrIconFallbackArtwork(heroPath, iconPath)
+            ? heroPath
+            : (!IsMissingOrIconFallbackArtwork(finalCover, iconPath) ? finalCover : null);
+
+        return existing with
+        {
+            CoverImagePath = finalCover,
+            IconPath = iconPath,
+            HeroImagePath = finalHero,
+        };
+    }
+
+    private sealed record SteamLocalCacheCandidates(
+        string? BestPosterPath,
+        string? BestHeroPath,
+        string? BestHeaderPath,
+        string? BestIconImagePath,
+        IReadOnlyList<string> IconSha1Hashes);
+
+    private static SteamLocalCacheCandidates CollectSteamLocalCacheCandidates(
+        string cacheRoot,
+        string nestedDir,
+        string appIdText)
+    {
+        (string? Path, int Priority, long Size) bestPoster = (null, int.MaxValue, -1);
+        (string? Path, int Priority, long Size) bestHero = (null, int.MaxValue, -1);
+        (string? Path, int Priority, long Size) bestHeader = (null, int.MaxValue, -1);
+        (string? Path, int Priority, long Size) bestIconImage = (null, int.MaxValue, -1);
+        var iconHashes = new List<string>();
+        var seenHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        static void Consider(ref (string? Path, int Priority, long Size) current, string filePath, int priority, long size)
+        {
+            if (priority < current.Priority
+                || (priority == current.Priority && size > current.Size)
+                || (priority == current.Priority && size == current.Size
+                    && string.Compare(filePath, current.Path, StringComparison.OrdinalIgnoreCase) < 0))
+            {
+                current = (filePath, priority, size);
+            }
+        }
+
+        void InspectFile(string filePath, string? parentSubdirName, bool isFlatAppPrefixed)
+        {
+            string ext = Path.GetExtension(filePath);
+            if (!IsSupportedSteamCacheImageExtension(ext))
+            {
+                return;
+            }
+
+            long size;
+            try
+            {
+                var info = new FileInfo(filePath);
+                if (!info.Exists || info.Length < 256)
+                {
+                    return;
+                }
+
+                size = info.Length;
+            }
+            catch
+            {
+                return;
+            }
+
+            string stem = Path.GetFileNameWithoutExtension(filePath);
+            if (isFlatAppPrefixed)
+            {
+                string prefix = appIdText + "_";
+                if (!stem.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                stem = stem[prefix.Length..];
+            }
+
+            if (string.IsNullOrWhiteSpace(stem))
+            {
+                return;
+            }
+
+            // Never use blurred placeholder textures as posters or heroes.
+            if (stem.Contains("_blur", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            // Direct 40-char SHA1 image in <appId>\<sha1>.jpg represents Steam's cached app icon hash.
+            if (parentSubdirName is null && !isFlatAppPrefixed && IsSha1HexString(stem))
+            {
+                if (seenHashes.Add(stem))
+                {
+                    iconHashes.Add(stem);
+                }
+
+                Consider(ref bestIconImage, filePath, priority: 20, size);
+                return;
+            }
+
+            // Explicit icon file (<appId>_icon.jpg or <appId>\icon.jpg).
+            if (string.Equals(stem, "icon", StringComparison.OrdinalIgnoreCase))
+            {
+                Consider(ref bestIconImage, filePath, priority: isFlatAppPrefixed ? 10 : 5, size);
+                return;
+            }
+
+            // Determine language hint from either folder name (e.g. <appId>\schinese\library_600x900.jpg) or filename suffix.
+            int? posterPriority = ScoreSteamPosterStem(stem, parentSubdirName);
+            if (posterPriority.HasValue)
+            {
+                Consider(ref bestPoster, filePath, posterPriority.Value + (isFlatAppPrefixed ? 50 : 0), size);
+                return;
+            }
+
+            int? heroPriority = ScoreSteamHeroStem(stem, parentSubdirName);
+            if (heroPriority.HasValue)
+            {
+                Consider(ref bestHero, filePath, heroPriority.Value + (isFlatAppPrefixed ? 50 : 0), size);
+                return;
+            }
+
+            int? headerPriority = ScoreSteamHeaderStem(stem, parentSubdirName);
+            if (headerPriority.HasValue)
+            {
+                Consider(ref bestHeader, filePath, headerPriority.Value + (isFlatAppPrefixed ? 50 : 0), size);
+            }
+        }
+
+        // 1. Scan modern nested <cacheRoot>\<appId>\ (top-level files + 1-level child dirs such as <sha1>\ or schinese\).
+        if (Directory.Exists(nestedDir))
+        {
+            var opts = new EnumerationOptions
+            {
+                IgnoreInaccessible = true,
+                RecurseSubdirectories = false,
+                AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System,
+            };
+
+            try
+            {
+                foreach (string file in Directory.EnumerateFiles(nestedDir, "*", opts))
+                {
+                    InspectFile(file, parentSubdirName: null, isFlatAppPrefixed: false);
+                }
+
+                foreach (string subDir in Directory.EnumerateDirectories(nestedDir, "*", opts))
+                {
+                    string subName = Path.GetFileName(subDir);
+                    try
+                    {
+                        foreach (string file in Directory.EnumerateFiles(subDir, "*", opts))
+                        {
+                            InspectFile(file, parentSubdirName: subName, isFlatAppPrefixed: false);
+                        }
+                    }
+                    catch
+                    {
+                        // Ignore transient read errors in live Steam cache subdirectory.
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore transient read errors in live Steam cache directory.
+            }
+        }
+
+        // 2. Scan legacy flat <cacheRoot>\<appId>_* files.
+        try
+        {
+            var flatOpts = new EnumerationOptions
+            {
+                IgnoreInaccessible = true,
+                RecurseSubdirectories = false,
+                AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System,
+            };
+            foreach (string file in Directory.EnumerateFiles(cacheRoot, $"{appIdText}_*", flatOpts))
+            {
+                InspectFile(file, parentSubdirName: null, isFlatAppPrefixed: true);
+            }
+        }
+        catch
+        {
+            // Ignore transient read errors in live Steam cache root.
+        }
+
+        iconHashes.Sort(StringComparer.OrdinalIgnoreCase);
+        return new SteamLocalCacheCandidates(
+            BestPosterPath: bestPoster.Path,
+            BestHeroPath: bestHero.Path,
+            BestHeaderPath: bestHeader.Path,
+            BestIconImagePath: bestIconImage.Path,
+            IconSha1Hashes: iconHashes);
+    }
+
+    private static int? ScoreSteamPosterStem(string stem, string? parentSubdirName)
+    {
+        bool is600x900 = stem.Equals("library_600x900", StringComparison.OrdinalIgnoreCase)
+                         || stem.StartsWith("library_600x900_", StringComparison.OrdinalIgnoreCase);
+        bool isCapsule = stem.Equals("library_capsule", StringComparison.OrdinalIgnoreCase)
+                         || stem.StartsWith("library_capsule_", StringComparison.OrdinalIgnoreCase);
+        if (!is600x900 && !isCapsule)
+        {
+            return null;
+        }
+
+        string rest = is600x900
+            ? stem["library_600x900".Length..]
+            : stem["library_capsule".Length..];
+
+        bool is2x = rest.Contains("_2x", StringComparison.OrdinalIgnoreCase);
+        string langRemainder = rest.Replace("_2x", string.Empty, StringComparison.OrdinalIgnoreCase).TrimStart('_');
+        int langRank = ScoreSteamAssetLanguage(langRemainder, parentSubdirName);
+
+        // Prefer 2x high-DPI vertical posters first, then schinese -> unlocalized -> tchinese -> english -> other locales.
+        int baseTier = is2x ? 0 : 20;
+        int kindTiebreak = is600x900 ? 0 : 1;
+        return baseTier + (langRank * 2) + kindTiebreak;
+    }
+
+    private static int? ScoreSteamHeroStem(string stem, string? parentSubdirName)
+    {
+        if (!stem.Equals("library_hero", StringComparison.OrdinalIgnoreCase)
+            && !stem.StartsWith("library_hero_", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        string rest = stem["library_hero".Length..].TrimStart('_');
+        return ScoreSteamAssetLanguage(rest, parentSubdirName);
+    }
+
+    private static int? ScoreSteamHeaderStem(string stem, string? parentSubdirName)
+    {
+        bool isLibHeader = stem.Equals("library_header", StringComparison.OrdinalIgnoreCase)
+                           || stem.StartsWith("library_header_", StringComparison.OrdinalIgnoreCase);
+        bool isHeader = stem.Equals("header", StringComparison.OrdinalIgnoreCase)
+                        || stem.StartsWith("header_", StringComparison.OrdinalIgnoreCase);
+        if (!isLibHeader && !isHeader)
+        {
+            return null;
+        }
+
+        string rest = isLibHeader
+            ? stem["library_header".Length..].TrimStart('_')
+            : stem["header".Length..].TrimStart('_');
+
+        int langRank = ScoreSteamAssetLanguage(rest, parentSubdirName);
+        return (isLibHeader ? 0 : 10) + langRank;
+    }
+
+    private static int ScoreSteamAssetLanguage(string suffixLang, string? parentSubdirName)
+    {
+        string effective = suffixLang;
+        if (string.IsNullOrEmpty(effective) && !string.IsNullOrWhiteSpace(parentSubdirName) && !IsSha1HexString(parentSubdirName))
+        {
+            effective = parentSubdirName;
+        }
+
+        if (string.Equals(effective, "schinese", StringComparison.OrdinalIgnoreCase))
+        {
+            return 0;
+        }
+
+        if (string.IsNullOrEmpty(effective))
+        {
+            return 1;
+        }
+
+        if (string.Equals(effective, "tchinese", StringComparison.OrdinalIgnoreCase))
+        {
+            return 2;
+        }
+
+        if (string.Equals(effective, "english", StringComparison.OrdinalIgnoreCase))
+        {
+            return 3;
+        }
+
+        return 4;
+    }
+
+    private static bool IsSupportedSteamCacheImageExtension(string? ext)
+    {
+        if (string.IsNullOrWhiteSpace(ext))
+        {
+            return false;
+        }
+
+        foreach (string allowed in SteamCacheImageExtensions)
+        {
+            if (string.Equals(ext, allowed, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsSha1HexString(string value)
+    {
+        if (value.Length != 40)
+        {
+            return false;
+        }
+
+        foreach (char c in value)
+        {
+            if (!Uri.IsHexDigit(c))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string? TryCopyCachedImageFile(
+        string sourcePath,
+        string artworkDir,
+        string targetStem)
+    {
+        try
+        {
+            var info = new FileInfo(sourcePath);
+            if (!info.Exists || info.Length < 256)
+            {
+                return null;
+            }
+
+            string ext = Path.GetExtension(sourcePath).ToLowerInvariant();
+            if (string.IsNullOrWhiteSpace(ext))
+            {
+                ext = ".jpg";
+            }
+
+            Directory.CreateDirectory(artworkDir);
+            string dest = Path.Combine(artworkDir, targetStem + ext);
+            using var src = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var dst = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.Read);
+            src.CopyTo(dst);
+            return dest;
+        }
+        catch
+        {
+            // Ignore transient read errors from live Steam cache.
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Extracts the highest-resolution frame (preferring lossless embedded 256x256 PNG frames) from a Win32 multi-size
+    /// <c>.ico</c> file (such as <c>&lt;SteamRoot&gt;\steam\games\&lt;sha1&gt;.ico</c>) into <c>artworkDir\icon.png</c>.
+    /// </summary>
+    internal static string? TryExtractBestFrameFromIcoToPng(
+        string icoFullPath,
+        string artworkDir,
+        string targetFileName = "steam_icon.png")
+    {
+        if (string.IsNullOrWhiteSpace(icoFullPath) || !File.Exists(icoFullPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            byte[] raw;
+            using (var fs = new FileStream(icoFullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                if (fs.Length < 22 || fs.Length > 16 * 1024 * 1024)
+                {
+                    return null;
+                }
+
+                raw = new byte[fs.Length];
+                fs.ReadExactly(raw);
+            }
+
+            ushort reserved = BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(0, 2));
+            ushort type = BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(2, 2));
+            ushort count = BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(4, 2));
+            if (reserved != 0 || type != 1 || count == 0)
+            {
+                return null;
+            }
+
+            int bestWidth = 0;
+            int bestHeight = 0;
+            int bestBpp = -1;
+            int bestOffset = -1;
+            int bestLength = 0;
+
+            int maxEntries = Math.Min((int)count, (raw.Length - 6) / 16);
+            for (int i = 0; i < maxEntries; i++)
+            {
+                int entryPos = 6 + (i * 16);
+                int w = raw[entryPos] == 0 ? 256 : raw[entryPos];
+                int h = raw[entryPos + 1] == 0 ? 256 : raw[entryPos + 1];
+                int bpp = BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(entryPos + 6, 2));
+                uint bytesInRes = BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(entryPos + 8, 4));
+                uint imageOffset = BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(entryPos + 12, 4));
+
+                if (bytesInRes < 32 || imageOffset + (long)bytesInRes > raw.Length)
+                {
+                    continue;
+                }
+
+                int area = w * h;
+                int bestArea = bestWidth * bestHeight;
+                if (area > bestArea || (area == bestArea && bpp > bestBpp))
+                {
+                    bestWidth = w;
+                    bestHeight = h;
+                    bestBpp = bpp;
+                    bestOffset = (int)imageOffset;
+                    bestLength = (int)bytesInRes;
+                }
+            }
+
+            if (bestOffset < 0 || bestLength <= 0)
+            {
+                return null;
+            }
+
+            Directory.CreateDirectory(artworkDir);
+            string destPng = Path.Combine(artworkDir, targetFileName);
+
+            // Case 1: Vista+ ICO entries (typically 256x256) embed a complete lossless PNG payload directly.
+            ReadOnlySpan<byte> frameSpan = raw.AsSpan(bestOffset, bestLength);
+            if (frameSpan.Length >= PngHeaderSignature.Length
+                && frameSpan[..PngHeaderSignature.Length].SequenceEqual(PngHeaderSignature))
+            {
+                File.WriteAllBytes(destPng, frameSpan.ToArray());
+                return destPng;
+            }
+
+            // Case 2: Classic BMP/DIB ICO frame decoded at the highest resolution present in the file.
+            using var ms = new MemoryStream(raw, writable: false);
+            using var icon = new Icon(ms, new Size(bestWidth, bestHeight));
+            using Bitmap bmp = icon.ToBitmap();
+            bmp.Save(destPng, ImageFormat.Png);
+            return destPng;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Attempts to enrich missing or non-vertical cover / hero artwork from Steam CDN and GOG Product API.
     /// Respects short network timeouts and silently preserves offline artwork when offline.
     /// </summary>
@@ -187,46 +852,132 @@ public sealed partial class GameArtworkExtractor
         string? iconPath = existing.IconPath;
         string? logoPath = existing.LogoImagePath;
 
-        bool hasDedicatedVerticalPoster = !string.IsNullOrWhiteSpace(coverPath)
-            && Path.GetFileNameWithoutExtension(coverPath).StartsWith("poster", StringComparison.OrdinalIgnoreCase)
-            && File.Exists(coverPath);
+        bool hasDedicatedVerticalPoster = HasDedicatedPosterArtwork(coverPath);
+        TimeSpan totalTimeout = timeout <= TimeSpan.Zero ? TimeSpan.FromSeconds(3.5) : timeout;
+        TimeSpan perHostAttemptTimeout = TimeSpan.FromMilliseconds(Math.Clamp(totalTimeout.TotalMilliseconds * 0.25, 80, 1200));
+        var timedOutHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        linkedCts.CancelAfter(timeout <= TimeSpan.Zero ? TimeSpan.FromSeconds(3.5) : timeout);
+        linkedCts.CancelAfter(totalTimeout);
         var ct = linkedCts.Token;
 
         // 1. Official Steam CDN vertical 600x900 cover & hero banner when SteamAppId is known.
-        if (steamAppId is > 0 && !hasDedicatedVerticalPoster)
+        if (steamAppId is > 0)
         {
             int appId = steamAppId.Value;
-            string[] coverUrls =
-            [
-                $"https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/{appId}/library_600x900_2x.jpg",
-                $"https://cdn.akamai.steamstatic.com/steam/apps/{appId}/library_600x900.jpg",
-                $"https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/{appId}/header.jpg",
-            ];
-
-            string? downloadedPoster = await TryDownloadFirstAvailableImageAsync(coverUrls, artworkDir, "poster_600x900", ct)
-                .ConfigureAwait(false);
-            if (!string.IsNullOrWhiteSpace(downloadedPoster))
+            if (!hasDedicatedVerticalPoster)
             {
-                coverPath = downloadedPoster;
-                hasDedicatedVerticalPoster = true;
+                string[] coverUrls =
+                [
+                    $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appId}/library_600x900_2x.jpg",
+                    $"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{appId}/library_600x900_2x.jpg",
+                    $"https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/{appId}/library_600x900_2x.jpg",
+                    $"https://cdn.akamai.steamstatic.com/steam/apps/{appId}/library_600x900.jpg",
+                ];
+
+                string? downloadedPoster = await TryDownloadFirstAvailableImageAsync(
+                        coverUrls,
+                        artworkDir,
+                        "poster_600x900",
+                        perHostAttemptTimeout,
+                        timedOutHosts,
+                        ct)
+                    .ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(downloadedPoster))
+                {
+                    coverPath = downloadedPoster;
+                    hasDedicatedVerticalPoster = true;
+                }
             }
 
-            if (string.IsNullOrWhiteSpace(heroPath) || string.Equals(heroPath, iconPath, StringComparison.OrdinalIgnoreCase))
+            if (IsMissingOrIconFallbackArtwork(heroPath, iconPath))
             {
                 string[] heroUrls =
                 [
+                    $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appId}/library_hero.jpg",
+                    $"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{appId}/library_hero.jpg",
                     $"https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/{appId}/library_hero.jpg",
-                    $"https://cdn.akamai.steamstatic.com/steam/apps/{appId}/header.jpg",
                 ];
 
-                string? downloadedHero = await TryDownloadFirstAvailableImageAsync(heroUrls, artworkDir, "hero", ct)
+                string? downloadedHero = await TryDownloadFirstAvailableImageAsync(
+                        heroUrls,
+                        artworkDir,
+                        "hero",
+                        perHostAttemptTimeout,
+                        timedOutHosts,
+                        ct)
                     .ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(downloadedHero))
                 {
                     heroPath = downloadedHero;
+                }
+            }
+
+            // Newer Steam apps (2024+) serve hashed asset URLs and return HTTP 404 on unhashed library_600x900 / header URLs.
+            // Fall back to Steam's public appdetails endpoint to discover the official hashed header/background URLs.
+            bool stillNeedsCover = !hasDedicatedVerticalPoster && IsMissingOrIconFallbackArtwork(coverPath, iconPath);
+            bool stillNeedsHero = IsMissingOrIconFallbackArtwork(heroPath, iconPath);
+            if ((stillNeedsCover || stillNeedsHero) && !ct.IsCancellationRequested)
+            {
+                var (hashedHeaderUrl, hashedBackgroundUrl) = await TryFetchSteamAppDetailsArtworkUrlsAsync(
+                        appId,
+                        perHostAttemptTimeout,
+                        timedOutHosts,
+                        ct)
+                    .ConfigureAwait(false);
+
+                if (stillNeedsCover)
+                {
+                    var headerCandidates = new List<string>(3);
+                    if (!string.IsNullOrWhiteSpace(hashedHeaderUrl))
+                    {
+                        headerCandidates.Add(hashedHeaderUrl);
+                    }
+
+                    headerCandidates.Add($"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appId}/header.jpg");
+                    headerCandidates.Add($"https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/{appId}/header.jpg");
+
+                    string? downloadedHeader = await TryDownloadFirstAvailableImageAsync(
+                            headerCandidates,
+                            artworkDir,
+                            "header",
+                            perHostAttemptTimeout,
+                            timedOutHosts,
+                            ct)
+                        .ConfigureAwait(false);
+                    if (!string.IsNullOrWhiteSpace(downloadedHeader))
+                    {
+                        coverPath = downloadedHeader;
+                    }
+                }
+
+                if (stillNeedsHero)
+                {
+                    var bgCandidates = new List<string>(3);
+                    if (!string.IsNullOrWhiteSpace(hashedBackgroundUrl))
+                    {
+                        bgCandidates.Add(hashedBackgroundUrl);
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(hashedHeaderUrl))
+                    {
+                        bgCandidates.Add(hashedHeaderUrl);
+                    }
+
+                    bgCandidates.Add($"https://cdn.akamai.steamstatic.com/steam/apps/{appId}/header.jpg");
+
+                    string? downloadedBg = await TryDownloadFirstAvailableImageAsync(
+                            bgCandidates,
+                            artworkDir,
+                            "hero",
+                            perHostAttemptTimeout,
+                            timedOutHosts,
+                            ct)
+                        .ConfigureAwait(false);
+                    if (!string.IsNullOrWhiteSpace(downloadedBg))
+                    {
+                        heroPath = downloadedBg;
+                    }
                 }
             }
         }
@@ -250,18 +1001,21 @@ public sealed partial class GameArtworkExtractor
                             string? logoUrl = NormalizeProtocolRelativeUrl(TryGetJsonString(images, "logo2x") ?? TryGetJsonString(images, "logo"));
                             if (!string.IsNullOrWhiteSpace(logoUrl))
                             {
-                                logoPath = await TryDownloadFirstAvailableImageAsync([logoUrl], artworkDir, "logo2x_online", ct)
+                                logoPath = await TryDownloadFirstAvailableImageAsync([logoUrl], artworkDir, "logo2x_online", perHostAttemptTimeout, timedOutHosts, ct)
                                     .ConfigureAwait(false);
-                                coverPath ??= logoPath;
+                                if (IsMissingOrIconFallbackArtwork(coverPath, iconPath) && !string.IsNullOrWhiteSpace(logoPath))
+                                {
+                                    coverPath = logoPath;
+                                }
                             }
                         }
 
-                        if (string.IsNullOrWhiteSpace(heroPath))
+                        if (IsMissingOrIconFallbackArtwork(heroPath, iconPath))
                         {
                             string? bgUrl = NormalizeProtocolRelativeUrl(TryGetJsonString(images, "background"));
                             if (!string.IsNullOrWhiteSpace(bgUrl))
                             {
-                                heroPath = await TryDownloadFirstAvailableImageAsync([bgUrl], artworkDir, "background_online", ct)
+                                heroPath = await TryDownloadFirstAvailableImageAsync([bgUrl], artworkDir, "background_online", perHostAttemptTimeout, timedOutHosts, ct)
                                     .ConfigureAwait(false);
                             }
                         }
@@ -271,7 +1025,7 @@ public sealed partial class GameArtworkExtractor
                             string? icoUrl = NormalizeProtocolRelativeUrl(TryGetJsonString(images, "icon") ?? TryGetJsonString(images, "sidebarIcon2x"));
                             if (!string.IsNullOrWhiteSpace(icoUrl))
                             {
-                                iconPath = await TryDownloadFirstAvailableImageAsync([icoUrl], artworkDir, "icon_online", ct)
+                                iconPath = await TryDownloadFirstAvailableImageAsync([icoUrl], artworkDir, "icon_online", perHostAttemptTimeout, timedOutHosts, ct)
                                     .ConfigureAwait(false);
                             }
                         }
@@ -287,11 +1041,21 @@ public sealed partial class GameArtworkExtractor
             }
         }
 
+        string? validExistingCover = !string.IsNullOrWhiteSpace(coverPath) && File.Exists(coverPath) ? coverPath : null;
+        string? finalCover = !IsMissingOrIconFallbackArtwork(validExistingCover, existing.IconPath)
+                             && !IsMissingOrIconFallbackArtwork(validExistingCover, iconPath)
+            ? validExistingCover
+            : (!IsMissingOrIconFallbackArtwork(heroPath, iconPath) ? heroPath : (validExistingCover ?? iconPath));
+
+        string? finalHero = !IsMissingOrIconFallbackArtwork(heroPath, iconPath)
+            ? heroPath
+            : (!IsMissingOrIconFallbackArtwork(finalCover, iconPath) ? finalCover : null);
+
         return existing with
         {
-            CoverImagePath = coverPath ?? heroPath ?? iconPath,
+            CoverImagePath = finalCover,
             IconPath = iconPath,
-            HeroImagePath = heroPath ?? coverPath,
+            HeroImagePath = finalHero,
             LogoImagePath = logoPath,
         };
     }
@@ -299,6 +1063,13 @@ public sealed partial class GameArtworkExtractor
     public static string? TryExtractExeIconToPng(string? exeFullPath, string artworkDir)
     {
         if (string.IsNullOrWhiteSpace(exeFullPath) || !File.Exists(exeFullPath))
+        {
+            return null;
+        }
+
+        // Guard against Windows returning the generic default application icon when an executable
+        // embeds zero Win32 RT_GROUP_ICON resources (e.g. bundled CLI/archive utilities).
+        if (!PeBinaryInspector.HasEmbeddedIconResource(exeFullPath))
         {
             return null;
         }
@@ -671,22 +1442,115 @@ public sealed partial class GameArtworkExtractor
         return null;
     }
 
-    private async Task<string?> TryDownloadFirstAvailableImageAsync(
-        IEnumerable<string> urls,
-        string artworkDir,
-        string outputStem,
+    private async Task<(string? HeaderImageUrl, string? BackgroundImageUrl)> TryFetchSteamAppDetailsArtworkUrlsAsync(
+        int appId,
+        TimeSpan perAttemptTimeout,
+        HashSet<string>? timedOutHosts,
         CancellationToken cancellationToken)
     {
-        foreach (string url in urls)
+        if (cancellationToken.IsCancellationRequested)
         {
+            return (null, null);
+        }
+
+        string url = $"https://store.steampowered.com/api/appdetails?appids={appId.ToString(CultureInfo.InvariantCulture)}&filters=basic";
+        string? host = Uri.TryCreate(url, UriKind.Absolute, out Uri? parsedUri) ? parsedUri.Host : null;
+        if (!string.IsNullOrWhiteSpace(host) && timedOutHosts?.Contains(host) == true)
+        {
+            return (null, null);
+        }
+
+        using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (perAttemptTimeout > TimeSpan.Zero)
+        {
+            attemptCts.CancelAfter(perAttemptTimeout);
+        }
+
+        try
+        {
+            using var response = await _httpClient.GetAsync(url, attemptCts.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                return (null, null);
+            }
+
+            await using var stream = await response.Content.ReadAsStreamAsync(attemptCts.Token).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(stream);
+            string key = appId.ToString(CultureInfo.InvariantCulture);
+            if (doc.RootElement.TryGetProperty(key, out var appEntry)
+                && appEntry.TryGetProperty("success", out var okProp)
+                && okProp.ValueKind == JsonValueKind.True
+                && appEntry.TryGetProperty("data", out var data)
+                && data.ValueKind == JsonValueKind.Object)
+            {
+                string? headerUrl = NormalizeProtocolRelativeUrl(
+                    TryGetJsonString(data, "header_image")
+                    ?? TryGetJsonString(data, "capsule_image"));
+                string? bgUrl = NormalizeProtocolRelativeUrl(
+                    TryGetJsonString(data, "background_raw")
+                    ?? TryGetJsonString(data, "background"));
+                return (headerUrl, bgUrl);
+            }
+        }
+        catch (OperationCanceledException ex)
+        {
+            if (!cancellationToken.IsCancellationRequested && !string.IsNullOrWhiteSpace(host))
+            {
+                timedOutHosts?.Add(host);
+            }
+
+            if (_logger.IsEnabled(LogLevel.Debug))
+            {
+                _logger.LogDebug(ex, "Steam appdetails artwork lookup timed out for AppId {AppId}.", appId);
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException)
+        {
+            if (_logger.IsEnabled(LogLevel.Debug))
+            {
+                _logger.LogDebug(ex, "Steam appdetails artwork lookup skipped for AppId {AppId}.", appId);
+            }
+        }
+
+        return (null, null);
+    }
+
+    private async Task<string?> TryDownloadFirstAvailableImageAsync(
+        IReadOnlyList<string> urls,
+        string artworkDir,
+        string outputStem,
+        TimeSpan perAttemptTimeout,
+        HashSet<string>? timedOutHosts,
+        CancellationToken cancellationToken)
+    {
+        for (int i = 0; i < urls.Count; i++)
+        {
+            string url = urls[i];
             if (cancellationToken.IsCancellationRequested)
             {
                 break;
             }
 
+            string? host = Uri.TryCreate(url, UriKind.Absolute, out Uri? parsedUri) ? parsedUri.Host : null;
+            if (!string.IsNullOrWhiteSpace(host) && timedOutHosts?.Contains(host) == true)
+            {
+                continue;
+            }
+
+            // Enforce perAttemptTimeout on EVERY attempt (including the last URL) so a stalled mirror
+            // never exhausts the outer timeout and starves downstream fallbacks (e.g. Steam appdetails).
+            using var attemptCts = perAttemptTimeout > TimeSpan.Zero
+                ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+                : null;
+            if (attemptCts is not null)
+            {
+                attemptCts.CancelAfter(perAttemptTimeout);
+            }
+
+            CancellationToken effectiveCt = attemptCts?.Token ?? cancellationToken;
             try
             {
-                using var response = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                using var response = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, effectiveCt)
                     .ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
                 {
@@ -699,20 +1563,28 @@ public sealed partial class GameArtworkExtractor
                     continue;
                 }
 
-                byte[] bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+                byte[] bytes = await response.Content.ReadAsByteArrayAsync(effectiveCt).ConfigureAwait(false);
                 if (bytes.Length < 256)
                 {
                     continue;
                 }
 
+                Directory.CreateDirectory(artworkDir);
                 string ext = GuessImageExtension(url, mediaType);
                 string destPath = Path.Combine(artworkDir, outputStem + ext);
-                await File.WriteAllBytesAsync(destPath, bytes, cancellationToken).ConfigureAwait(false);
+                await File.WriteAllBytesAsync(destPath, bytes, effectiveCt).ConfigureAwait(false);
                 return destPath;
             }
-            catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or IOException)
+            catch (OperationCanceledException)
             {
-                // Try next mirror URL or bail out cleanly if cancelled.
+                if (!cancellationToken.IsCancellationRequested && !string.IsNullOrWhiteSpace(host))
+                {
+                    timedOutHosts?.Add(host);
+                }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException)
+            {
+                // Try next mirror URL cleanly.
             }
         }
 

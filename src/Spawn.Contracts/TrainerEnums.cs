@@ -157,6 +157,35 @@ public enum TrainerLaunchFailureKind
     WorkerHandshakeFailed = 8,
     WorkerLaunchFailed = 9,
     AlreadyRunning = 10,
+    CheatEngineNotConfigured = 11,
+    CheatEngineExecutableInvalid = 12,
+}
+
+/// <summary>
+/// Artifact carrier kind for a managed single-player trainer entry.
+/// </summary>
+public enum TrainerArtifactKind
+{
+    /// <summary>Standalone external trainer executable (.exe).</summary>
+    Executable = 0,
+
+    /// <summary>Cheat Engine table XML (.ct) launched via user-installed official Cheat Engine (Mode C).</summary>
+    CheatTable = 1,
+
+    /// <summary>Cheat Engine trainer package (.cetrainer) launched via user-installed official Cheat Engine (Mode C).</summary>
+    CheatEngineTrainer = 2,
+}
+
+/// <summary>
+/// Resolution source reported when probing or validating a locally installed official Cheat Engine executable.
+/// </summary>
+public enum CheatEngineResolutionSource
+{
+    NotFound = 0,
+    UserConfigured = 1,
+    AutoDetectedProgramFiles = 2,
+    AutoDetectedUninstallRegistry = 3,
+    InvalidConfiguredPath = 4,
 }
 
 /// <summary>

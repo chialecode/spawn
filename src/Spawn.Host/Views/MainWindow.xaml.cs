@@ -1026,9 +1026,39 @@ public partial class MainWindow : Window
         DragDropOverlay.Visibility = Visibility.Collapsed;
         if (e.Data.GetData(DataFormats.FileDrop) is string[] dropped && dropped.Length > 0)
         {
+            if (dropped.Length == 1
+                && File.Exists(dropped[0])
+                && IsCheatEngineTableDropExtension(Path.GetExtension(dropped[0])))
+            {
+                bool isLibraryTrainerSubTab = _viewModel.ActiveSection == PrimaryNavSection.Library
+                    && _viewModel.SelectedGame is not null
+                    && _viewModel.SelectedGameSubTab == GameDetailSubTab.Trainers;
+                bool isDedicatedTrainerGameView = _viewModel.ActiveSection == PrimaryNavSection.Trainers
+                    && !_viewModel.IsTrainerOverviewSelected
+                    && _viewModel.SelectedTrainerGame is not null;
+
+                if ((isLibraryTrainerSubTab || isDedicatedTrainerGameView) && !_viewModel.Trainer.IsProtectedOnlineGameBlocked)
+                {
+                    await _viewModel.Trainer.ImportLocalTrainerPathAsync(dropped[0]).ConfigureAwait(true);
+                    return;
+                }
+
+                if (_viewModel.ActiveSection == PrimaryNavSection.Trainers
+                    && (_viewModel.IsTrainerOverviewSelected || _viewModel.SelectedTrainerGame is null))
+                {
+                    _viewModel.Trainer.NotifyDropRequiresGameSelection();
+                    return;
+                }
+            }
+
             await _viewModel.ImportDroppedPathsAsync(dropped).ConfigureAwait(true);
         }
     }
+
+    private static bool IsCheatEngineTableDropExtension(string? ext) =>
+        !string.IsNullOrWhiteSpace(ext)
+        && (ext.Equals(".ct", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".cetrainer", StringComparison.OrdinalIgnoreCase));
 
     // -------------------------------------------------------------------------
     // Pure-WPF Native Modal Dialogs (Theme-Aware Confirm & Game Properties)

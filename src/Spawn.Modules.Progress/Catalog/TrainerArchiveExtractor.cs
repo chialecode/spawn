@@ -338,6 +338,36 @@ public sealed class TrainerArchiveExtractor
 
     private static readonly char[] InvalidFileNameChars = Path.GetInvalidFileNameChars();
 
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="filePathOrExtension"/> is a first-class supported
+    /// local trainer import format (<c>.exe</c>, <c>.ct</c>, <c>.cetrainer</c>, <c>.zip</c>, <c>.rar</c>, <c>.7z</c>).
+    /// </summary>
+    public static bool IsSupportedLocalImportExtension(string? filePathOrExtension)
+    {
+        if (string.IsNullOrWhiteSpace(filePathOrExtension))
+        {
+            return false;
+        }
+
+        string ext = filePathOrExtension.StartsWith('.')
+            ? filePathOrExtension
+            : Path.GetExtension(filePathOrExtension);
+
+        return ext.Equals(".exe", StringComparison.OrdinalIgnoreCase)
+               || ext.Equals(".ct", StringComparison.OrdinalIgnoreCase)
+               || ext.Equals(".cetrainer", StringComparison.OrdinalIgnoreCase)
+               || ext.Equals(".zip", StringComparison.OrdinalIgnoreCase)
+               || ext.Equals(".rar", StringComparison.OrdinalIgnoreCase)
+               || ext.Equals(".7z", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="filePathOrExtension"/> is a read-only companion
+    /// text instruction file (<c>.txt</c>, <c>.md</c>, <c>.nfo</c>) preserved alongside imported trainers/tables.
+    /// </summary>
+    public static bool IsCompanionReadmeExtension(string? filePathOrExtension) =>
+        TrainerCompanionReadmeReader.IsCompanionReadmeExtension(filePathOrExtension);
+
     private readonly TrainerCatalogOptions _options;
     private readonly IExternalSevenZipRunner _sevenZipRunner;
     private readonly ILogger<TrainerArchiveExtractor> _logger;

@@ -80,6 +80,9 @@ public static class ProgressServiceCollectionExtensions
             sevenZipRunner: sp.GetService<IExternalSevenZipRunner>(),
             logger: sp.GetService<ILogger<TrainerArchiveExtractor>>()));
 
+        services.TryAddSingleton<CheatEngineLocator>();
+        services.TryAddSingleton<ICheatEngineLocator>(sp => sp.GetRequiredService<CheatEngineLocator>());
+
         services.TryAddSingleton<TrainerCatalogService>();
         services.TryAddSingleton<ITrainerCatalogService>(sp => sp.GetRequiredService<TrainerCatalogService>());
 
@@ -122,7 +125,8 @@ public static class ProgressServiceCollectionExtensions
             gameLaunchService: sp.GetRequiredService<IGameLaunchService>(),
             elevationAdvisor: sp.GetRequiredService<ITrainerElevationAdvisor>(),
             logger: sp.GetService<ILogger<TrainerRuntimeService>>(),
-            saveTimeMachineService: sp.GetService<ISaveTimeMachineService>()));
+            saveTimeMachineService: sp.GetService<ISaveTimeMachineService>(),
+            cheatEngineLocator: sp.GetRequiredService<ICheatEngineLocator>()));
         services.TryAddSingleton<ITrainerRuntimeService>(sp => sp.GetRequiredService<TrainerRuntimeService>());
 
         services.TryAddSingleton<SensitiveWorkerShutdownHook>(sp => new SensitiveWorkerShutdownHook(

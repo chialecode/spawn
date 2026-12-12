@@ -54,6 +54,13 @@ public interface ITrainerElevationAdvisor
         string? trainerExecutablePath,
         bool catalogRequiresAdmin,
         IReadOnlyList<int>? targetGameProcessIds);
+
+    TrainerElevationLevel DetermineCheatEngineElevationLevel(
+        bool cheatEnginePreferElevated,
+        bool targetGameIsElevated) =>
+        cheatEnginePreferElevated || targetGameIsElevated
+            ? TrainerElevationLevel.Level2HighIlUac
+            : TrainerElevationLevel.Level1MediumIl;
 }
 
 /// <summary>
@@ -486,4 +493,11 @@ public sealed class TrainerElevationAdvisor : ITrainerElevationAdvisor
 
         return DetermineElevationLevel(catalogRequiresAdmin || manifestRequiresAdmin, gameElevated);
     }
+
+    public TrainerElevationLevel DetermineCheatEngineElevationLevel(
+        bool cheatEnginePreferElevated,
+        bool targetGameIsElevated) =>
+        cheatEnginePreferElevated || targetGameIsElevated
+            ? TrainerElevationLevel.Level2HighIlUac
+            : TrainerElevationLevel.Level1MediumIl;
 }

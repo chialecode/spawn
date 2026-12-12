@@ -15,7 +15,7 @@
 | **类 UE 蓝图画布** | `Nodify` (`miroiu/nodify`) | `7.x`（按需随 `M6` 接入） | 专为 Unreal Kismet 风格打造的高性能虚拟化节点画布，千节点平移缩放稳超 60FPS |
 | **高刷 Overlay 渲染** | `DirectComposition` + `DXGI Flip-Model` + `SkiaSharp` | `SkiaSharp`（以 `Directory.Packages.props` 为准）+ `ZBID_UIACCESS` | 144Hz/240Hz 零掉帧硬件合成透明图层，对目标游戏零注入 |
 | **本地元数据库** | SQLite 3 (`Microsoft.Data.Sqlite`) | 随 `.NET` 主版本同步（当前 `11.x`，`WAL` 单写多读模式，底层 `SQLitePCLRaw 3.x` + 原生 `SQLite`） | 零服务部署、微秒级预编译查询、崩溃强一致 |
-| **去重压缩与哈希** | 自研确定性 `FastCDC` + `Blake3` + `ZstdSharp.Port` + `XxHash3` | 以 `Directory.Packages.props` 为准（过 7 天冷却期后可随稳定版演进） | `>1.5 GB/s` 分块与校验吞吐，跨平台无重型 C++ 运行库束缚 |
+| **去重压缩与哈希** | 自研确定性 `FastCDC` + `Blake3` + `ZstdSharp.Port` + `XxHash3` | 以 `Directory.Packages.props` 为准（随上游稳定版演进） | `>1.5 GB/s` 分块与校验吞吐，跨平台无重型 C++ 运行库束缚 |
 | **跨进程 IPC** | 自研零依赖 `NamedPipeJsonRpc`（`src/Spawn.Core/NamedPipeJsonRpc.cs`）+ `MemoryMappedFile` | BCL `System.IO.Pipes` + `System.Text.Json` | 长度前缀 JSON-RPC over Named Pipes（零 TCP、零 Kestrel/gRPC 依赖），当前用户 SID DACL + `Deny NetworkSid`；跨 IL 采用倒置角色（Host 服务端、Worker 客户端，见 [ADR-0006](../decisions/0006-m3-external-trainer-manager-elevation-and-ipc.md)）；三缓冲共享内存 60FPS 零拷贝传图 |
 | **原生 Win32 互操作** | `Microsoft.Windows.CsWin32` | Source Generator（以 `Directory.Packages.props` 为准） | 编译期按需生成类型安全 P/Invoke 签名，零运行时 DLL，杜绝手工结构体内存对齐错误 |
 | **压缩包与 HTML 解析（`M3`）** | `SharpCompress` + `AngleSharp` + BCL `System.IO.Compression` | 以 `Directory.Packages.props` 为准（纯托管 MIT） | 纯托管 MIT，零原生 DLL，覆盖 `.zip`/`.rar`(RAR5 & Solid)/`.7z` 与标准 CSS 选择器 DOM 解析 |
@@ -93,7 +93,7 @@ SPAWN 核心仓库采用 **`MIT`** 开源许可证。所有外部开源项目严
 
 ## 3. 按进程隔离域划分的 `.NET` NuGet 依赖包边界表
 
-所有 NuGet 包版本统一由仓库根目录 `Directory.Packages.props`（Central Package Management）集中管理，**不再锁定固定旧版本或把补丁号写死在文档与声明门禁中**；Dependabot 按 `dotnet`（`.NET` 生态包同步成组）与 `compatible` 分组推送过 7 天冷却期的稳定版更新（许可证与隔离边界仍由 `Spawn.Architecture.GateTests` 强制把关）：
+所有 NuGet 包版本统一由仓库根目录 `Directory.Packages.props`（Central Package Management）集中管理，**不再锁定固定旧版本或把补丁号写死在文档与声明门禁中**；Dependabot 每日检查并按 `dotnet`（`.NET` 生态包同步成组）与 `compatible` 分组推送上游稳定版更新（无发布后等待期；许可证与隔离边界仍由 `Spawn.Architecture.GateTests` 强制把关）：
 
 | NuGet 包标识 | `Spawn.Core` | `Spawn.Host` (Clean) | `Spawn.OverlayHost` (Clean) | `BlueprintWorker` | `TrainerWorker` | `WorkflowWorker` | 安全隔离备注 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |

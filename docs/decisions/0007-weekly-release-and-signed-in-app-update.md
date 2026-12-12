@@ -33,7 +33,7 @@
 | `NetSparkleUpdater/NetSparkle` | MIT，`3.1.0`（2026-05-05） | **否决**：Ed25519 验签需引入 BouncyCastle 等第三方加密库进 Clean Host，appcast 体系与现有 Inno 安装器重叠 |
 | **自研最小更新器**（Inno Setup 安装包 + 签名清单 + 现有重启契约） | 零新增 NuGet 包 | **采纳**：复用 `RequestQuitForUpdateAsync`、`UpdateRestartReason.Update` 与 5 分钟重启标记；验签使用 BCL `ECDsa` |
 | Ed25519（原 `LOOP-05` 设想） | `.NET` BCL 仅在 `CompositeMLDsa` 组合算法中出现，无独立 Ed25519 API | **改用 ECDSA P-256 / SHA-256**（BCL + Windows CNG，零依赖；签名采用 DER 编码，CI 端可用 `openssl` 独立复核） |
-| GitHub `windows-2025` runner | 预装 Inno Setup `6.7.1`，不是本地使用的 `7.x` | 发布工作流固定下载官方 Inno Setup `7.1.1`（2026-10-28，已过 7 天冷却）并钉扎 SHA-256 |
+| GitHub `windows-2025` runner | 预装 Inno Setup `6.7.1`，不是本地使用的 `7.x` | 发布工作流固定下载官方 Inno Setup `7.1.1`（2026-10-28）并钉扎 SHA-256 |
 
 ## 3. 决策
 
@@ -52,7 +52,7 @@
 - **版本号**：`plan` 任务运行 `python3 -B scripts/release.py --plan` 计算版本号：版本线取 `NEXT_BASE_VERSION` 的 `主.次`，新版本为已有最高 `v<主>.<次>.*` 补丁号 `+1`，尚无标签时为 `NEXT_BASE_VERSION` 本身；开发版为 `<下一正式版本>-dev.<UTC 时间戳>`。
 - **三任务只读链**：`plan`（`ubuntu-24.04`，`contents: read`）→ `check`（`windows-2025`，`contents: read`，等价 `quick_gate`：构建、全量测试、`test_release.py`、`test_package.py`、`check_docs.py`、`git diff --check`）→ `build`（`windows-2025`，`environment: release`，`contents: read`，钉扎 NSIS `3.13` 自包含打包、签名更新清单、隔离 `spawn-test` 安装演练、包完整性复核、以 `actions/upload-artifact` 上传留存 7 天的 8 件构建产物）。顶层 `permissions: {}`，并发组为 `release-build-check`（`cancel-in-progress: false`）。
 - **无自动发布边界**：工作流移除 `publish` 作业、`actions/download-artifact`、`gh release`、`vars.RELEASE_PUBLISH` 与任何 `contents: write` 权限；清单验签与 `SHA256SUMS` 校验在 `scripts/release.py --build` 内闭环完成。对外正式版发布需由用户对具体动作授权后经本机工具手动完成。
-- **供应链**：所有 `uses:` 以 40 位提交 SHA 钉扎并遵守 7 天冷却；顶层 `permissions: {}`；签名私钥本机存放于仓库外 `%APPDATA%\spawn-release\update-signing.key`（PKCS#8 PEM，发布脚本拒绝读取仓库目录内的私钥），CI 仅存在于 `release` 环境 Secret `UPDATE_SIGNING_KEY_PEM`，在 `build` 任务内写入 `RUNNER_TEMP` 临时文件并在 `finally` 中删除，严禁回显。
+- **供应链**：所有 `uses:` 以 40 位提交 SHA 钉扎；顶层 `permissions: {}`；签名私钥本机存放于仓库外 `%APPDATA%\spawn-release\update-signing.key`（PKCS#8 PEM，发布脚本拒绝读取仓库目录内的私钥），CI 仅存在于 `release` 环境 Secret `UPDATE_SIGNING_KEY_PEM`，在 `build` 任务内写入 `RUNNER_TEMP` 临时文件并在 `finally` 中删除，严禁回显。
 
 ### 3.3 签名应用内更新（`D-31`）
 

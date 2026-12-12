@@ -28,7 +28,7 @@ SPAWN 需要同时在桌面端承载三种截然不同但又深度耦合的图�
 
 ## 3. 最终决策
 
-1. **统一目标框架、语言与演进策略**：全解决方案升级至 **`.NET 11`（`net11.0` / `net11.0-windows`，移除硬编码 `<LangVersion>` 随 TFM 自动启用 `C# 15`，`global.json` 基线 `11.0.100` + `rollForward: latestMajor`）**，启用分层编译与动态 PGO（Profile-Guided Optimization）。解除对旧 `.NET` 主版本与精确补丁版本号的僵化锁定：NuGet 依赖在 `Directory.Packages.props` 集中维护，通过 7 天冷却期与全量门禁验证后即可随上游稳定版演进。
+1. **统一目标框架、语言与演进策略**：全解决方案升级至 **`.NET 11`（`net11.0` / `net11.0-windows`，移除硬编码 `<LangVersion>` 随 TFM 自动启用 `C# 15`，`global.json` 基线 `11.0.100` + `rollForward: latestMajor`）**，启用分层编译与动态 PGO（Profile-Guided Optimization）。解除对旧 `.NET` 主版本与精确补丁版本号的僵化锁定：NuGet 依赖在 `Directory.Packages.props` 集中维护，通过全量门禁验证后即可随上游稳定版演进。
 2. **主界面与 MVVM 架构**：
    - 采用 **`WPF-UI` (`lepoco/wpfui` v4.x, MIT)** 提供 `FluentWindow`、Mica 背景材质、`NavigationView` 导航骨架与全套暗黑极客主题样式。
    - 采用 **`CommunityToolkit.Mvvm` (v8.4+, MIT)** Source Generator 实现零反射编译期属性通知与异步命令绑定。

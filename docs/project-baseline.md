@@ -17,7 +17,7 @@
 
 1. **100% 纯原生桌面技术栈（[ADR-0002](decisions/0002-pure-native-wpf-and-nodify-ui-stack.md)）**：
    - 目标平台：**Windows 10 (21H1, Build 19043+) / Windows 11 x64**。
-   - UI 与运行时：坚定选型 **`.NET 11` (C# 15 随 TFM 自动匹配, `net11.0-windows`, `global.json` `11.0.100` + `rollForward: latestMajor`) + `WPF` + `lepoco/wpfui` (DWM 原生硬件 Mica/Acrylic) + `miroiu/nodify` + `CommunityToolkit.Mvvm` + `SkiaSharp`**（解除固定依赖版本锁定，NuGet 依赖在 `Directory.Packages.props` 集中管理并按 7 天冷却期与质量门禁演进）。
+   - UI 与运行时：坚定选型 **`.NET 11` (C# 15 随 TFM 自动匹配, `net11.0-windows`, `global.json` `11.0.100` + `rollForward: latestMajor`) + `WPF` + `lepoco/wpfui` (DWM 原生硬件 Mica/Acrylic) + `miroiu/nodify` + `CommunityToolkit.Mvvm` + `SkiaSharp`**（解除固定依赖版本锁定，NuGet 依赖在 `Directory.Packages.props` 集中管理并经质量门禁验证后随上游稳定版演进）。
    - **明确否决**：彻底拒绝 WebView2 / Electron / CEF 前端混合方案（规避百 MB 内存常驻与 HWND Airspace 空域撕裂）；放弃 WinUI 3（因其缺失工业级类 UE 蓝图开源画布、管理员权限下拖拽与文件选择器瘫痪、异形透明穿透窗与多屏 DPI 坐标分裂硬伤）。
 2. **Clean Host + Ephemeral Workers 物理隔离架构（[ADR-0003](decisions/0003-anti-cheat-guard-and-process-isolation.md)）**：
    - 常驻宿主 `Spawn.Host.exe`（Medium IL）与置顶渲染宿主 `Spawn.OverlayHost.exe`（UIAccess IL）强制通过 CI `PEReader` IAT 门禁保证 **零敏感 Win32 API 导入**。

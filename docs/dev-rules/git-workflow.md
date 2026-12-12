@@ -34,7 +34,7 @@ git log --format="%H | %s | %(trailers:key=Signed-off-by,valueonly)" origin/main
 | 发布正式版、改远端设置与规则集、签名密钥、改写已推送历史 | 用户对具体动作授权（改写时用指定旧 SHA 的 `--force-with-lease`） |
 
 - **Actions**：只允许镜像 [`.github/actions-policy.json`](../../.github/actions-policy.json) 列出的官方 action（`checkout`、`setup-dotnet`、`upload-artifact`、`download-artifact`、`cache`），远端强制固定完整 40 位 SHA 并注明版本；token 默认只读。
-- **Dependabot**（[`.github/dependabot.yml`](../../.github/dependabot.yml)）：版本更新 PR 在[每周维护](development-workflow.md#weekly)时处理，NuGet 兼容更新按低风险，主版本与 Actions 更新按高风险；安全修复随时尽快处理。
+- **Dependabot**（[`.github/dependabot.yml`](../../.github/dependabot.yml)）：每日检查 NuGet 与 GitHub Actions 新版本（无发布后等待期），版本更新 PR 可随时尽快处理或并入[每周维护](development-workflow.md#weekly)，NuGet 兼容更新按低风险，主版本与 Actions 更新按高风险；安全修复随时尽快处理。
 - **低频调用**：优先单次 `gh api` / `gh pr view` 获取所需字段，不写高频轮询，遇 `403` / `429` 限流不暴力重试。
 
 ## 4. 正式版每周构建校验流水线（`release.yml`）

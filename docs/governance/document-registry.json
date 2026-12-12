@@ -134,8 +134,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "ADR-0002：选型纯原生 .NET 11 WPF + WPF-UI + Nodify（解除固定依赖版本锁定）并否决 WebView2 与 WinUI 3",
-      "reviewed": "2026-12-06",
-      "basis": "#109 / D-01：升级至 .NET 11（C# 15 随 TFM 自动匹配，global.json 11.0.100 + latestMajor）并解除固定依赖版本锁定"
+      "reviewed": "2026-12-13",
+      "basis": "移除上游依赖 7 天冷却等待限制，依赖经全量门禁验证后随上游稳定版演进"
     },
     {
       "path": "docs/decisions/0003-anti-cheat-guard-and-process-isolation.md",
@@ -170,8 +170,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "ADR-0006：M3 外部修改器安全管家分级按需提权、倒置跨 IL NamedPipeJsonRpc 与洁净室依赖边界",
-      "reviewed": "2026-11-24",
-      "basis": "D-34：开发流程统一为 issue 驱动"
+      "reviewed": "2026-12-13",
+      "basis": "同步移除上游依赖 7 天冷却表述，保持合规核验与 Directory.Packages.props 统一管理口径"
     },
     {
       "path": "docs/decisions/0007-weekly-release-and-signed-in-app-update.md",
@@ -179,8 +179,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "ADR-0007：正式版只读每周构建校验流水线（Release Build Check）、BCL ECDSA P-256 签名应用内更新、自包含打包与开发版自动重装",
-      "reviewed": "2026-12-06",
-      "basis": "D-36 修订：每周 Release Build Check 增补 Option A HEAD 变更门控与空闲周 Linux 漏洞/文档审计"
+      "reviewed": "2026-12-13",
+      "basis": "同步移除上游依赖与 Actions 7 天冷却等待限制，保留 40 位 SHA 钉扎与只读 Option A 校验契约"
     },
     {
       "path": "docs/decisions/README.md",
@@ -197,8 +197,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "已确认决策总表 D-01～D-38 与可逆工程默认值 A-01～A-06",
-      "reviewed": "2026-12-06",
-      "basis": "#109 & #111：修订 D-01/D-29/D-31 为 .NET 11 并解除固定依赖版本锁定；同步 D-36 每周 Release Build Check Option A HEAD 变更门控"
+      "reviewed": "2026-12-13",
+      "basis": "修订 D-01/D-29 移除上游依赖 7 天冷却等待限制，经质量门禁验证后随上游稳定版演进"
     },
     {
       "path": "docs/decisions/open-questions.md",
@@ -297,8 +297,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "SPAWN 开发规则目录导航索引",
-      "reviewed": "2026-11-24",
-      "basis": "D-34：开发流程统一为 issue 驱动"
+      "reviewed": "2026-12-13",
+      "basis": "同步移除 NuGet 7 天冷却等待表述"
     },
     {
       "path": "docs/dev-rules/architecture-and-open-source.md",
@@ -306,8 +306,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "活跃开源先行查证规则、MIT 许可证兼容矩阵与进程内/外编排边界",
-      "reviewed": "2026-12-06",
-      "basis": "#109：同步 .NET 11 基线与 Directory.Packages.props 解除固定旧版本锁定策略"
+      "reviewed": "2026-12-13",
+      "basis": "同步移除上游依赖 7 天冷却等待限制，改为经质量门禁验证后随上游稳定版演进"
     },
     {
       "path": "docs/dev-rules/data-and-security.md",
@@ -324,8 +324,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "开发流程：Issues 需求队列、什么时候找用户、每次改动的流程、高风险清单、开发版自动安装、多 Agent 并行、MVP、教训循环与每周维护",
-      "reviewed": "2026-12-06",
-      "basis": "#109 & #111：同步 Dependabot dotnet 分组与解除版本锁定后的每周升级口径，并补充分级快速门禁与 PR 纯列表验证规则"
+      "reviewed": "2026-12-13",
+      "basis": "同步 Dependabot 每日检查与移除上游依赖 7 天等待限制口径"
     },
     {
       "path": "docs/dev-rules/git-workflow.md",
@@ -333,8 +333,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "Git 与远端：分支与提交、PR 与合并、规则集与仓库设置镜像、正式版每周构建校验流水线",
-      "reviewed": "2026-12-06",
-      "basis": "同步 ci.yml 纯文档快路径/NuGet 缓存/.NET 11 与 release.yml Option A 四任务 HEAD 变更门控"
+      "reviewed": "2026-12-13",
+      "basis": "同步 Dependabot 每日检查与无发布后等待期策略"
     },
     {
       "path": "docs/dev-rules/local-files-and-references.md",
@@ -351,8 +351,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "三级质量门禁设计（check_docs.py / 分级 quick_gate.py / PR CI / 每周 Option A 构建校验与 IAT 审计）与测试前台静音规范",
-      "reviewed": "2026-12-06",
-      "basis": "同步 .NET 11、三级测试门禁（Category=Installer / SlowIntegration 与快速模式）及 ReleaseWorkflowGateTests Option A 断言"
+      "reviewed": "2026-12-13",
+      "basis": "同步移除 actions/upload-artifact 的 7 天冷却表述，保留 40 位 SHA 钉扎与 Option A 断言"
     },
     {
       "path": "docs/dev-rules/repo-map.md",
@@ -360,8 +360,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "仓库顶层目录所有权与 Spawn.sln 多工程单向依赖及高敏 NuGet 隔离地图",
-      "reviewed": "2026-11-24",
-      "basis": "D-34：开发流程统一为 issue 驱动"
+      "reviewed": "2026-12-13",
+      "basis": "同步 .github/dependabot.yml 为 NuGet/Actions 每日检查无冷却配置"
     },
     {
       "path": "docs/engineering/delivery-plan.md",
@@ -378,8 +378,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "38+ 活跃开源项目核验矩阵、统一 .NET 11 NuGet 隔离清单（解除固定补丁锁定）、CsWin32 API 映射与本机开发环境安装全表",
-      "reviewed": "2026-12-06",
-      "basis": "#109：升级至 .NET 11（SDK 11.0.100 + latestMajor）并解除固定依赖版本与硬编码补丁号锁定"
+      "reviewed": "2026-12-13",
+      "basis": "同步移除上游依赖 7 天冷却等待限制并改为 Dependabot 每日检查"
     },
     {
       "path": "docs/governance/document-registry.json",
@@ -387,8 +387,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "SPAWN 全仓自有 Markdown 与受管 JSON 文档唯一权威注册表",
-      "reviewed": "2026-12-06",
-      "basis": "#108：同步整库用户数据在线导出与安全导入备份包相关存储与安全文档评审记录"
+      "reviewed": "2026-12-13",
+      "basis": "同步移除上游依赖 7 天等待限制与 Dependabot 每日检查相关文档评审记录"
     },
     {
       "path": "docs/governance/documentation-policy.md",
@@ -468,8 +468,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "SPAWN 项目关键事实、已拍板技术基线、明确不做边界与跨会话恢复入口",
-      "reviewed": "2026-12-06",
-      "basis": "#109：同步 .NET 11 技术基线与解除固定依赖版本锁定"
+      "reviewed": "2026-12-13",
+      "basis": "同步移除上游依赖 7 天冷却等待限制，改为经质量门禁验证后随上游稳定版演进"
     },
     {
       "path": "docs/requirements/product-requirements.md",

@@ -220,7 +220,7 @@ public sealed class ReleaseWorkflowGateTests
         Assert.Contains(workflow.Jobs["build"].Steps, s => string.Equals(s.Uses, ExpectedCacheActionRef, StringComparison.Ordinal) && s.RawBlock.Contains("~/.nuget/packages", StringComparison.Ordinal));
         Assert.Contains(workflow.Jobs["build"].Steps, s => string.Equals(s.Uses, ExpectedCacheActionRef, StringComparison.Ordinal) && s.RawBlock.Contains(".tools/nsis-3.13", StringComparison.Ordinal));
 
-        // Artifact upload action must use exact 7-day-cooldown verified commit SHA; download-artifact is forbidden.
+        // Artifact upload action must use exact verified pinned commit SHA; download-artifact is forbidden.
         Assert.Contains(workflow.Jobs["build"].Steps, s => string.Equals(s.Uses, ExpectedUploadArtifactRef, StringComparison.Ordinal));
         Assert.DoesNotContain(
             usesSteps,

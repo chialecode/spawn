@@ -1,20 +1,16 @@
 version: 2
-# Version updates wait 7 days after upstream release (cooldown) and are reviewed
-# together at stage boundaries (see docs/dev-rules/quality-gates.md).
-# Security advisories bypass the cooldown automatically.
+# Version updates check daily with no cooldown after upstream release.
+# Security advisories remain enabled via Dependabot security updates.
 # All GitHub Actions references in workflows are pinned to full 40-char commit SHAs.
 updates:
   - package-ecosystem: nuget
     directory: /
     schedule:
-      interval: weekly
-      day: monday
+      interval: daily
       time: "02:00"
       timezone: Asia/Shanghai
     open-pull-requests-limit: 3
     rebase-strategy: disabled
-    cooldown:
-      default-days: 7
     groups:
       dotnet:
         patterns:
@@ -35,13 +31,11 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: monthly
+      interval: daily
       time: "02:00"
       timezone: Asia/Shanghai
     open-pull-requests-limit: 1
     rebase-strategy: disabled
-    cooldown:
-      default-days: 7
     groups:
       actions:
         patterns:

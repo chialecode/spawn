@@ -28,7 +28,7 @@
 | 跨 IL 连通性 | High IL 服务端需额外 SACL 低完整性标签 P/Invoke，否则 Medium 客户端被 MIC 拒绝 | High → Medium 写入天然满足 MIC；复用 `M2` 已有 `NamedPipeJsonRpcServer` | **B 胜** |
 | 用户体验 | 零弹窗 | 修改器声明 `requireAdministrator` 时每会话 1 次 UAC（与玩家直接双击 FLiNG 相同），会话内数十次开关免二次弹窗；无管理员清单的修改器 0 次 UAC | 可接受 |
 
-依赖与引擎维度：`SharpCompress`（MIT，纯托管，`.zip`/`.rar` RAR5 & Solid/`.7z`）、`AngleSharp`（MIT）、`Microsoft.Windows.CsWin32`（MIT，编译期源生成）均已过 7 天冷却（版本统一由 `Directory.Packages.props` 管理）；`Reloaded.*`、`SevenZipExtractor`、`Squid-Box.SevenZipSharp`、`Keystone`、`Memory.dll` 全部判红。
+依赖与引擎维度：`SharpCompress`（MIT，纯托管，`.zip`/`.rar` RAR5 & Solid/`.7z`）、`AngleSharp`（MIT）、`Microsoft.Windows.CsWin32`（MIT，编译期源生成）均已通过合规核验（版本统一由 `Directory.Packages.props` 管理）；`Reloaded.*`、`SevenZipExtractor`、`Squid-Box.SevenZipSharp`、`Keystone`、`Memory.dll` 全部判红。
 
 ---
 

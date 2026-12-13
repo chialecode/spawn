@@ -22,10 +22,10 @@
    - `spawn.db`（`<应用数据根>\db\spawn.db`）是否开启 WAL + `foreign_keys=ON` 且与网盘目录隔离；通道数据根是否严格区分 `spawn` 与 `spawn-dev`，测试是否 100% 落在独立临时目录；
    - 多维 Profile 切换是否具备 5 阶段 `profile_switch_journal` 断电自愈能力；摘除存档槽 NTFS Directory Junction 时是否严格使用非递归 `RemoveDirectoryW` / `DirectoryInfo.Delete(recursive: false)`，杜绝误清空真实存档槽；
    - Mod 可变配置文件（`.ini`/`.json`/`.toml`）是否使用独立物理副本并在退出后用 `XxHash3` 回收差异，杜绝硬链接原地写污染；多端云同步是否基于 `ParentSnapshotId` Git 祖先链判定 Fast-Forward 与分叉，杜绝时间戳盲目覆盖。
-5. **诚实运行证据、前台静音与文档注册表同步**：
+5. **诚实运行证据、前台静音与 Gen-2 文档门禁同步**：
    - 报告中的每项检查是否附真实命令与退出码；缺环境（如可选虚拟外设驱动尚未安装）、缺外设（如 KMBox 硬件盒）或待人工体验项是否诚实标记为 `not-run`，绝不把模拟夹具或静态文档通过冒充为产品实机验收通过；
    - 测试与门禁运行期间是否严守零弹窗、零抢焦点、零声音的前台静音约束；
-   - `python scripts/check_docs.py` 与 `git diff --check` 是否零报错通过，新增或调整的文档是否已同步更新 `docs/governance/document-registry.json` 与 `docs/delivery/traceability.json`，全仓无本机绝对路径与外部兄弟项目名残留。
+   - `python -B scripts/check_docs.py` 与 `git diff --check` 是否零报错通过，双语 `README.md` / `README.en.md`、Schema 版本引用与 `docs/delivery/traceability.json` 是否同步，全仓无本机绝对路径与外部兄弟项目名残留。
 
 ---
 
@@ -34,7 +34,7 @@
 | 严重度 | 判定标准 | 处置要求 |
 | :--- | :--- | :--- |
 | **`P0`（致命红线）** | Clean Host 混入敏感 Win32 API、反作弊联锁/15s 冷却失效、递归误删存档槽、云同步静默覆盖丢档、凭据或本机隐私路径入库泄露 | **阻止合并**；必须修复并复跑门禁清零后再审 |
-| **`P1`（合并阻断）** | 关联 issue 承诺的功能缺失、契约前后矛盾、核心状态机异常未处理、文档注册表或追踪矩阵失步、将 `not-run` 虚报为 `passed`、碰了[高风险清单](docs/dev-rules/development-workflow.md#high-risk)却没加 `risk:high` | **阻止合并**；本 PR 内修复并复审 |
+| **`P1`（合并阻断）** | 关联 issue 承诺的功能缺失、契约前后矛盾、核心状态机异常未处理、文档新鲜度门禁或追踪矩阵失步、将 `not-run` 虚报为 `passed`、碰了[高风险清单](docs/dev-rules/development-workflow.md#high-risk)却没加 `risk:high` | **阻止合并**；本 PR 内修复并复审 |
 | **`P2`（局部瑕疵）** | 不影响反作弊安全、数据完整性与核心验收的边缘体验或可优化点，已有明确降级保护 | 能修则修；否则建 issue 写明触发条件 |
 | **`P3`（表达建议）** | 纯措辞润色、注释排版或非契约性风格偏好 | 不构成返工理由，不制造额外审查轮次 |
 

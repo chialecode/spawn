@@ -1,5 +1,8 @@
 # SPAWN 前期深度技术调研档案索引（Research Archive）
 
+> [!NOTE]
+> **历史调研快照（只读参考）**：本目录文档为 M1 前的上游调研与技术论证归档，不代表当前实现契约（如当前主线已采用 `.NET 11`、纯自定义无边框 WPF、零依赖 SigV4/WebDAV 与 `asInvoker` 每用户 NSIS 3.13，未引入 `WPF-UI`/`Nodify`/`H.NotifyIcon` 或 `gRPC`）。现行规范以 `docs/design/`、`docs/modules/` 与 `Directory.Packages.props` 为准。
+
 > **档案状态**：`Reference`（前期源码级调研与第三方协议逆向归档）
 > **规范效力声明**：本目录下的 `01` ~ `05` 五份文档系 SPAWN 在 M0/M1 阶段针对外部生态源码、Windows 内核/COM 未公开接口、离线模拟器字节结构及开源组件边界开展的**工程推导与证据档案**。
 > **正式基线升级说明**：历史调研档案形成于早期预研阶段；正式工程基线已升级至 **`.NET 11`（`net11.0-windows`，解除固定版本锁定，详见 旧记录 109）**，且 `M2` 首发编码里程碑已优先锁定“启动器与 Steamrip/GOG 游戏库管理 + 全渠道单机成就实时捕获与 `Spawn.OverlayHost` 弹窗管理闭环”。

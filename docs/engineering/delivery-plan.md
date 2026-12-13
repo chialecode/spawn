@@ -23,26 +23,26 @@ flowchart LR
 
 ## 2. 分阶段范围、交付物与准出标准
 
-### 2.1 `M1`：文档治理、远端安全基线与系统架构契约（当前阶段）
+### 2.1 `M1`：文档治理、远端安全基线与系统架构契约（已完成，旧记录 1）
 - **核心目标**：在写下第一行 C# 业务代码前，100% 消除架构模糊地带，完成远端 GitHub 保护规则配置、全套需求/ADR/顶层设计/五大模块规格与自动化文档追踪门禁建设，并确认本机 `.NET SDK` 构建环境就位。
 - **核心交付物**：
   - 远端不可变初始提交基线（`初始化节点`）与激活态 `main-protection` 规则集；
-  - 根治理套件（`README.md`、`AGENTS.md`、`CONTRIBUTING.md`、`REVIEW.md`、`SECURITY.md`、`DESIGN.md`、`USER-ACTIONS.md`、`LICENSE`）；
+  - 根治理套件（`README.md`、`AGENTS.md`、`CONTRIBUTING.md`、`REVIEW.md`、`SECURITY.md`、`DESIGN.md`、`LICENSE`，注：原 `USER-ACTIONS.md` 已按 [D-34](../decisions/confirmed-decisions.md#d-34) 退役并转为 `needs-user` GitHub Issues，根目录后续补齐 `CHANGELOG.md`）；
   - 全套 `docs/requirements/`、`docs/decisions/`、`docs/design/`、`docs/modules/`、`docs/engineering/`、`docs/delivery/`、`docs/governance/`、`docs/dev-rules/` 正本与 `docs/research/` 归档；
   - `scripts/check_docs.py` 与 `.github/workflows/docs.yml` CI 门禁（2026-11-24 并入 `ci.yml` 的 `repository-quality`，见 旧记录 12）。
 - **准出标准**：满足 `AC-01`，本地 `feat/m1-foundation` 形成唯一带 DCO 签名的原子提交并通过独立审查。
 
-### 2.2 `M2`：Clean Host 主壳、Steamrip/GOG 游戏库启动接管与单机成就自动捕获闭环（首发代码交付阶段）
+### 2.2 `M2`：Clean Host 主壳、Steamrip/GOG 游戏库启动接管与单机成就自动捕获闭环（已完成，旧记录 2）
 - **准入前置条件**：M1 经用户 `ACT-002` 授权合并入 `main`（本机 `.NET SDK` `ACT-001` 已就绪，2026-12-06 经 旧记录 109 升级至 `.NET 11 SDK 11.0.100`）。
 - **核心交付物**：
   - `.NET 11`（`net11.0` / `net11.0-windows`）解决方案 `Spawn.sln`（含 `Spawn.Contracts`、`Spawn.Core`、`Spawn.Modules.Launcher`、`Spawn.Modules.Achievement`、`Spawn.Host`、`Spawn.OverlayHost` 及 `Spawn.Architecture.GateTests` 等测试工程）与 `.github/workflows/ci.yml`；
-  - 纯净 `WPF-UI` 桌面主壳（Mica 材质、海报墙虚拟化视图、`H.NotifyIcon` 原生托盘、成就管理殿堂页）、`spawn.db` SQLite WAL 单写者底座、DPAPI 凭据加密及 `spawn` / `spawn-dev` 双通道物理隔离；
+  - 纯净原生自定义无边框 `WPF` 桌面主壳（`WindowChrome` + `DwmWindowFrameHelper` 三栏架构、虚拟化列表、原生 Win32 `Shell_NotifyIcon` 系统托盘、成就管理页；未引入 `WPF-UI` 或 `H.NotifyIcon`）、`spawn.db` SQLite WAL 单写者底座、DPAPI 凭据加密及 `spawn` / `spawn-dev` 双通道物理隔离；
   - **游戏库管理与封面刮削**：支持添加、自动识别、手动编辑 Steamrip 免安装单机、GOG 离线安装版与本地正版游戏，落地三级瀑布流离线/多源高清封面元数据刮削缓存；
   - **Spawn 游戏启动接管与基础反作弊防线**：无 `KILL_ON_JOB_CLOSE` 的 `JobObject` IOCP + `0x1000` 35s 破壳双引擎进程追踪、`Active`/`Background`/`AFK` 三态游玩计时，以及 `Anti-Cheat Guard` 四级识别、Explorer COM 血缘脱钩与 15 秒反作弊残影冷却状态机；
   - **Achievement 单机成就全链路闭环**：15+ 款 Steam 模拟器文件四层防漏实时监听与冷启动静默对齐、GOG 离线版 `127.0.0.1:9977` Comet 本地守护免改 DLL 捕获 + `gameplay.db` WAL、无成就桩/FLT 补丁游戏一键无损 `Detanup01/gbe_fork` 激活器（含 SHA-256 原子还原）、中文成就 Schema/隐藏描述/灰阶图标自动拉取缓存（免 Key 瀑布流 + 可选 `ACT-006` Steam Web API Key），以及独立进程 `Spawn.OverlayHost`（`DirectComposition` + `SkiaSharp` Flip-Model + 本地瞬态自签名 `ZBID_UIACCESS`）144Hz 零掉帧游戏内实时解锁弹窗。
 - **准出标准**：满足 `AC-02` ~ `AC-08`，全部单元、黄金样本解析与 `PEReader` 架构门禁测试后台静默通过。
 
-### 2.3 `M3`：单机外部修改器安全管家与启动前轻量存档快照
+### 2.3 `M3`：单机外部修改器安全管家与启动前轻量存档快照（已完成，旧记录 7）
 - **准入前置条件**：M2 合并入 `main`（已满足：`历史版本`）。
 - **范围依据**：用户 2026-11-21 确认 `M3-Q1` ~ `M3-Q5` 推荐默认方案（`D-25` ~ `D-29`、[ADR-0006](../decisions/0006-m3-external-trainer-manager-elevation-and-ipc.md)）；阶段执行记录见 [M3 阶段报告](../evidence/2026-11-22-m3-stage-report.md)。
 - **核心交付物**：
@@ -56,7 +56,7 @@ flowchart LR
 - **范围外（顺延）**：`Ludusavi` 预编译索引、`FastCDC` 存档时间机器 + `AlphaVSS`、`32MB SPPK` 云同步（`AC-09` ~ `AC-11`）顺延至 `M4` 独立交付轨道（`D-25`）；`.CT` 执行引擎与内存扫描器不进入 `M3`；手柄热键代理顺延 `LOOP-08`。
 - **准出标准**：满足 `AC-12`、`AC-12b` 与 `AC-25`（2026-11-22 按 `D-30` ~ `D-33` 增补正式版每周构建与签名应用内更新，2026-11-29 按 `D-36` 收敛为只读每周构建校验），并通过 `REQ-SEC-03`/`05`/`06` 的 `M3` 增量判据。
 
-### 2.4 `M4`：Nexus 非侵入硬链接 Mod 中枢、存档时间机器与云同步轨道、高阶启停环境管线与 `Alt+Z` 游戏内大面板联动
+### 2.4 `M4`：Nexus 非侵入硬链接 Mod 中枢、存档时间机器与云同步轨道、高阶启停环境管线与 `Alt+Z` 游戏内大面板联动（进行中：存档时间机器轨道与多项体验增强已合入 `main`）
 - **准入前置条件**：M3 合并入 `main`。
 - **核心交付物**：
   - `Spawn.Modules.Nexus` 全功能落地：CAS 只读硬链接零拷贝部署、`.spawn_vanilla_bak` 原版保护、可变配置文件 `MutableCopy` + 游戏退出后 `XxHash3` SIMD 增量回收至 Profile `Overrides/`；
@@ -82,7 +82,7 @@ flowchart LR
 - **核心交付物**：
   - 主界面 `Nodify` 千节点 60FPS 可视化蓝图工坊 + 独立进程 `Spawn.BlueprintWorker`（Kismet 异步状态机、实时节点发光脉冲、红点断点挂起、`Step Over`、`Pin Watch`、全局刹停热键、`MMF` 三缓冲 60FPS 零拷贝预览、`WGC`/`OpenCvSharp4`/`Sdcb.PaddleOCR` 与 `L1~L4` 输入执行器）；
   - Nexus 六大极客扩展工具箱：便携沙箱化、WOF 熵值感知透明压缩（$H>7.85$ 跳过 + `dstorage.dll` 熔断）、DLSS 4 / FSR 3.1 / XeSS 官方签名校验热替换、Sunshine/Moonlight 动态虚拟屏、进程独立音频端点路由与单机战术应急工具箱；
-  - 二期收窄原生修改后端（声明式原生修改包 + 静态指针链 / 基础纯汇编 `.CT` 子集：CE `<Offsets>` 逆序解引用、`.NET` BCL `Vector256`/`Avx2` 自研 AOB 扫描与 `Iced` 安全跳板；复杂 Lua/C/Mono 表经模式 C 外部唤起 Cheat Engine）落地于 `TrainerWorker`（`D-29`）；
+  - 二期收窄原生修改后端（声明式原生修改包 + 静态指针链 / 基础纯汇编 `.CT` 子集：CE `<Offsets>` 逆序解引用、`.NET` BCL `Vector256`/`Avx2` 自研 AOB 扫描与 `Iced` 安全跳板）落地于 `TrainerWorker`（`D-29`；注：复杂 Lua/C/Mono 表与本地 `.ct`/`.cetrainer` 的 Cheat Engine 合规模式 C 外部唤起托管已于 `旧记录 122` 前置交付，严守零外链/零下载引导红线）；
   - NSIS 正式发行打包脚本（[D-35](../decisions/confirmed-decisions.md#d-35)）、`THIRD-PARTY-NOTICES` 动态链接合规包与全链路回归验收。
 - **准出标准**：满足 `AC-21` ~ `AC-24`。
 
@@ -117,4 +117,4 @@ flowchart LR
 | `AC-22` | `M6` | `REQ-WFL-07` | 蓝图视觉与输入执行管线（`WGC` + `MMF` 60FPS 零拷贝预览、`OpenCvSharp4`、`Sdcb.PaddleOCR` 及 `L1~L4` 输入执行器）端到端测试通过且仅在白名单安全等级放行。 |
 | `AC-23` | `M6` | `REQ-NEX-04`, `REQ-NEX-05`, `REQ-NEX-06` | 六大极客扩展工具达标：便携沙箱化收拢存档、WOF 压缩跳过 $H>7.85$ 高熵文件并熔断 `dstorage.dll`、超分替换强制校验官方数字签名、Sunshine 串流动态虚拟屏、单进程音频路由与 `Tier 0` 应急工具箱可靠运行。 |
 | `AC-24` | `M6` | `REQ-PRG-07`, `NFR-07` | 二期收窄原生修改后端在 `TrainerWorker` 内安全支持声明式原生修改包与静态指针 / 基础纯汇编 `.CT` 子集（逆序指针链、`.NET` BCL `Vector256` 自研 AOB 扫描、`Iced` 安全跳板，退出原子还原），不支持的复杂表给出外部 Cheat Engine 指引；传递依赖树零 `GPL`/`AGPL` 包（无 `Reloaded.Memory` 家族）；NSIS 安装包构建成功并附完整 `MIT` / `Apache-2.0` / `LGPL-3.0` 第三方合规声明。 |
-| `AC-25` | `M3` | `NFR-09`, `NFR-05`, `NFR-06`, `REQ-SEC-01` | 正式版自包含安装包不含 `*.pdb` 且隔离安装演练通过；每周构建校验工作流（`Release Build Check`）仅定时/无参手动触发、每周一无条件在 `main` 上执行 `plan → check → build` 三任务并留存 7 天产物、全程零 `contents: write` 且无自动发布（无 `publish` / `gh release` / `RELEASE_PUBLISH`）、全部 Action 以 SHA 钉扎；更新器在零真实网络夹具下验证验签、拒绝降级、主机/URL 白名单、大小与 SHA-256 校验、开发版永不检查、空闲安装判定与重启标记写入，Clean Host 门禁保持全绿 |
+| `AC-25` | `M3` | `NFR-09`, `NFR-05`, `NFR-06`, `REQ-SEC-01` | 正式版自包含安装包不含 `*.pdb` 且隔离安装演练通过；每周构建校验工作流（`Release Build Check`）仅定时/无参手动触发、采用 Option A 四任务图（`plan → audit` 空闲周 Linux 漏洞审计与文档门禁 | `plan → check → build` 活跃周/手动触发全量 Windows 构建验签并留存 7 天产物）、全程零 `contents: write` 且无自动发布（无 `publish` / `gh release` / `RELEASE_PUBLISH`）、全部 Action 以 SHA 钉扎；更新器在零真实网络夹具下验证验签、拒绝降级、主机/URL 白名单、大小与 SHA-256 校验、开发版永不检查、空闲安装判定与重启标记写入，Clean Host 门禁保持全绿 |

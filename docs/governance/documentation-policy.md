@@ -12,7 +12,7 @@
 | :--- | :--- | :--- |
 | **工作指令入口** | [AGENTS.md](../../AGENTS.md)（`CLAUDE.md` 仅单行 `@AGENTS.md` 引用） | 启动检查、工作流程要点、必读触发、安全与远端边界 |
 | **需求与用户事项** | GitHub Issues（用户事项带 `needs-user` 标签） | 需求、缺陷、后续迭代，以及用户决定、人工实机检查、外部配置与远端操作授权 |
-| **治理与注册表** | 本文档、[document-registry.json](document-registry.json) | 文档元数据状态、生命周期、阶段清理与机械门禁范围 |
+| **治理与自动化门禁** | 本文档与 [`scripts/check_docs.py`](../../scripts/check_docs.py) | Gen-2 受控目录白名单、文档生命周期、阶段清理与机械防漂移门禁范围 |
 | **基线与架构决策** | [项目基线](../project-baseline.md)、[已确认决策](../decisions/confirmed-decisions.md)、`docs/decisions/000*.md` | 核心技术选型裁决、用户拍板记录、长期架构取舍及替代关系 |
 | **上游事项台账** | [open-questions.md](../decisions/open-questions.md) | 上游开源组件适配与合规事项（`OSS-*`），以及原 `LOOP-*` 与用户事项的去向 |
 | **产品与需求** | [核心产品原则](../product-rules/core-product-principles.md)、[产品需求正本](../requirements/product-requirements.md) | 五大产品不变量、`REQ-*` 功能/非功能需求定义与优先级 |
@@ -23,9 +23,9 @@
 
 ---
 
-## 2. 文档注册表与生命周期状态
+## 2. Gen-2 自动化文档治理与生命周期状态
 
-全仓所有自有 Markdown 文档（根级、`.github/`、`docs/`）以及结构化治理/交付 JSON 清单（`.github/*.json`、`docs/governance/document-registry.json`、`docs/delivery/*.json`）均必须在 [document-registry.json](document-registry.json) 中唯一登记，包含 `path`、`kind`、`status`、`owner`、`scope`、`reviewed`、`basis` 七个必填字段。
+本仓已从早期手工维护的 JSON 文档清单收敛至 **Gen-2 自动化文档治理**（原手工注册表已退役归档至 Git 历史）：`scripts/check_docs.py` 直接按必需入口文件清单、`docs/` 受控子目录白名单（`assets`、`decisions`、`delivery`、`design`、`design-rules`、`dev-rules`、`engineering`、`evidence`、`governance`、`guides`、`modules`、`product-rules`、`reference`、`requirements`、`research`、`templates`）、全量相对链接与锚点、`docs/delivery/traceability.json` 追溯以及工具链/Schema/反幽灵依赖/双语 README 守卫进行自动校验，不再要求每次增删文档手改清单日期。
 
 | `status` 值 | 规范含义与约束 |
 | :--- | :--- |

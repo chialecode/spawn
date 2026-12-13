@@ -24,7 +24,7 @@ SPAWN 面向 **Windows 10 (21H1, Build 19043+) / Windows 11 x64** 开发与运�
 
 1. **对齐契约**：确认目标所属里程碑（`M1`~`M6`）、需求编号（`REQ-*`）、架构决策（`D-*` / `ADR-*`）与模块规格（`docs/modules/*`）。
 2. **开源先行**：新增通用能力前按 [开源与架构规则](docs/dev-rules/architecture-and-open-source.md) 核查成熟活跃且兼容 `MIT` 的开源方案；上游限制记入[上游事项台账](docs/decisions/open-questions.md)。
-3. **边界内实现**：严守 `Spawn.sln` 项目引用方向（见 [仓库地图](docs/dev-rules/repo-map.md)），绝不将内存修改、输入注入或机器视觉依赖引入 `Spawn.Host` 或 `Spawn.OverlayHost`。公共契约、SQLite Schema 或行为变更必须同轮同步对应文档与 `document-registry.json`。
+3. **边界内实现**：严守 `Spawn.sln` 项目引用方向（见 [仓库地图](docs/dev-rules/repo-map.md)），绝不将内存修改、输入注入或机器视觉依赖引入 `Spawn.Host` 或 `Spawn.OverlayHost`。公共契约、SQLite Schema 或行为变更必须同轮同步对应文档与 `docs/delivery/traceability.json`。
 4. **本地门禁与自检**：运行下述质量门禁并对照 [REVIEW.md](REVIEW.md) 逐项自查；未执行的实机或外部环境检查诚实记录为 `not-run`。
 5. **小 PR、独立审查与合并**：按[开发流程](docs/dev-rules/development-workflow.md#change-loop)一个 issue 一个小 PR（分支 `<type>/<issue号>-<简短描述>`），PR 按模板写验证证据；CI 通过后由非作者按 [REVIEW.md](REVIEW.md) 审查，低风险由 Agent 合并，碰到[高风险清单](docs/dev-rules/development-workflow.md#high-risk)的等用户合并。
 
@@ -45,7 +45,7 @@ SPAWN 面向 **Windows 10 (21H1, Build 19043+) / Windows 11 x64** 开发与运�
 
 | 适用时机 | 执行命令 | 门禁职责说明 |
 | :--- | :--- | :--- |
-| **文档与卫生门禁（每次必跑）** | `python scripts/check_docs.py`<br/>`git diff --check` | 校验必需治理文件、`document-registry.json` 全覆盖、相对链接与锚点有效性、拦截本机绝对路径与外部兄弟项目名泄露、校验空白与行尾规范 |
+| **文档与卫生门禁（每次必跑）** | `python -B scripts/check_docs.py`<br/>`git diff --check` | 校验 Gen-2 必需治理文件与受控 `docs/` 目录、相对链接与锚点、四项新鲜度守卫（工具链/Schema/反幽灵依赖/双语 README 对齐）、拦截本机绝对路径与外部兄弟项目名泄露、校验空白与行尾规范 |
 | **日常快速门禁（Tier 1 / pre-push）** | `python -B scripts/quick_gate.py`（执行一次 `git config --local core.hooksPath .githooks` 后，`git push` 前自动运行；另提供 `--fast`、`--inner` 与 `--full`） | 静默低优先级串联文档治理检查、Python 打包/发布单测、Release 编译、离线网络绊线 `dotnet test`（必跑 P0 `PEReader` IAT 与 `MainWindow` STA 初始化；常规改动默认跳过 `Category=Installer` 与重型脚本 E2E，改动触及打包/资源/宿主 `.csproj`/发布签名路径时相对 `merge-base origin/main HEAD` 自动升级为全量）与 `git diff --check` |
 | **整套交付门禁（Tier 2/3，发布前或改到打包、安装、更新、签名与发布链路时）** | `python -B scripts/quick_gate.py --full`<br/>`dotnet list Spawn.sln package --vulnerable --include-transitive` | 全量构建零警告、全量 Python 测试（含 NSIS 编译与隔离重装）、全量 `Spawn.sln` 测试（含 `Category=Installer` `spawn-dev-test` 打包隔离演练与 `Category=SlowIntegration`）、`PEReader` IAT 审计及零已知漏洞 / 零 Copyleft 传递依赖核查 |
 

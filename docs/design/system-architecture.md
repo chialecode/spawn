@@ -23,11 +23,11 @@ SPAWN 的顶层系统架构围绕三大不可妥协的工程准则构建：
 ```mermaid
 flowchart TB
     subgraph MediumIL["Medium IL (0x2000) — 纯净常驻宿主域 (Clean Host)"]
-        Host["Spawn.Host.exe<br/>WPF-UI v4 + Nodify v7 桌面外壳<br/>SQLite WAL 单写者 · CAS/Junction 管理<br/>Anti-Cheat Guard · 0x1000 进程树追踪<br/>WASAPI 外部修改器静音控制器"]
+        Host["Spawn.Host.exe<br/>纯原生自定义 WPF (WindowChrome) + Win32 托盘<br/>SQLite WAL Schema v6 单写者 · 存档时间机器 / CAS<br/>Anti-Cheat Guard · 0x1000 进程树追踪<br/>WASAPI 外部修改器静音 · M6 规划 Nodify 画布"]
     end
 
-    subgraph UIAccessIL["Medium + UIAccess IL (0x2010) — 零注入高刷图层域"]
-        Overlay["Spawn.OverlayHost.exe<br/>(%ProgramFiles%\\spawn\\Overlay\\)<br/>DirectComposition + SkiaSharp Flip-Model<br/>144Hz 多主题成就弹窗 · Alt+Z 战术面板"]
+    subgraph OverlayDomain["零注入置顶图层域 (当前 asInvoker / uiAccess=false · 远期可选 UIAccess IL)"]
+        Overlay["Spawn.OverlayHost.exe<br/>当前: 每用户 %LOCALAPPDATA% 纯 WPF 穿透置顶弹窗<br/>远期可选: %ProgramFiles%\\spawn\\Overlay\\ ZBID_UIACCESS + DirectComposition<br/>多主题成就弹窗 · M4 规划 Alt+Z 战术面板"]
     end
 
     subgraph OnDemandWorkers["按需启停特权执行域 (停用即销毁 · Tier 2/3 硬熔断)"]
@@ -61,8 +61,8 @@ flowchart TB
 
 | 可执行文件 | 运行完整性级别（IL） | 核心职责 | 静态导入表（IAT）禁区 | 生命周期策略 |
 | :--- | :--- | :--- | :--- | :--- |
-| `Spawn.Host.exe` | `Medium IL (0x2000)` | 主窗口 UI、海报墙、蓝图画布编辑、`spawn.db` 唯一写端、Mod 硬链接与 Junction 事务、存档 `FastCDC` 备份与 `SPPK` 云同步、`0x1000` 进程追踪、WASAPI 会话静音、反作弊守卫 | **严禁**出现 `ReadProcessMemory`、`WriteProcessMemory`、`VirtualAllocEx`、`CreateRemoteThread`、`NtSuspendProcess`、`SetWindowsHookEx`、`SendInput`、`mouse_event` 及任何 Hook/虚拟驱动库 | 随桌面会话常驻或最小化至原生 XAML 系统托盘；支持资源管理器直接拖拽导入 Mod/存档包 |
-| `Spawn.OverlayHost.exe` | `Medium + UIAccess IL (0x2010)` | 游戏内 144Hz 成就解锁弹窗队列渲染、`Alt+Z` 与手柄呼出交互式面板、防穿透遮罩与 `ClipCursor` 光标边界软接管 | 与 `Spawn.Host.exe` 执行同等严格的 CI `PEReader` 黑名单门禁；**严禁向任何游戏进程打开句柄或注入模块** | 游戏运行态按需驻留（无弹窗时零重绘休眠），全部游戏退出后可自动回收释放显存 |
+| `Spawn.Host.exe` | `Medium IL (0x2000)` | 纯自定义无边框 WPF 主窗口 UI（`WindowChrome` + 原生 Win32 托盘）、`spawn.db` Schema v6 唯一写端、存档 `FastCDC` 时间机器与 `SPPK` 云同步、`0x1000` 进程追踪、WASAPI 会话静音、反作弊守卫；`M4`/`M6` 规划扩展 Mod 硬链接与 `Nodify` 蓝图画布编辑 | **严禁**出现 `ReadProcessMemory`、`WriteProcessMemory`、`VirtualAllocEx`、`CreateRemoteThread`、`NtSuspendProcess`、`SetWindowsHookEx`、`SendInput`、`mouse_event` 及任何 Hook/虚拟驱动库 | 随桌面会话常驻或最小化至原生 Win32 系统托盘；支持资源管理器直接拖拽导入游戏/修改器/修改表 |
+| `Spawn.OverlayHost.exe` | 当前每用户 `Medium IL`（`asInvoker` / `uiAccess="false"`）；远期可选 `Medium + UIAccess IL (0x2010)` | 游戏内多主题成就解锁弹窗队列渲染（穿透置顶 `WS_EX_TOPMOST \| WS_EX_TRANSPARENT \| WS_EX_NOACTIVATE \| WS_EX_TOOLWINDOW`）；`M4` 规划扩展 `Alt+Z` 与手柄呼出交互式面板、防穿透遮罩与 `ClipCursor` 光标边界软接管 | 与 `Spawn.Host.exe` 执行同等严格的 CI `PEReader` 黑名单门禁；**严禁向任何游戏进程打开句柄或注入模块** | 游戏运行态按需驻留（无弹窗时零重绘休眠），全部游戏退出后可自动回收释放显存 |
 | `Spawn.BlueprintWorker.exe` | 按 `D-11` 分级按需提权（默认 `Medium IL`，目标管理员游戏时按需拉起 `High IL`；免 UAC 仅限 `LOOP-07`） | 解析执行 `.spbp` 蓝图 AST、异步 Kismet 循环与断点挂起、`WGC` 帧捕获、`OpenCvSharp4` / `PaddleOCR` 推理、`RawInput` 监听及 `L1~L4` 输入动作投递 | 允许引用 `SendInput`、`ViGEmClient` 与视觉推理库；严禁内存篡改 API | 仅在用户激活蓝图运行或调试时拉起；停止脚本或触发 `Tier 2/3` 游戏启动前立即销毁 |
 | `Spawn.TrainerWorker.exe` | 按需 `Medium IL`；修改器需管理员权限时每会话 1 次 `runas` UAC 升为 `High IL (0x3000)`（`D-11`） | 托管 `vault\Sandbox\Trainers\` 内经 SHA-256 复核的外部修改器（`PROC_THREAD_ATTRIBUTE_JOB_LIST` 原子入组 `KILL_ON_JOB_CLOSE` 作业对象）、发送 `MAPVK_VK_TO_VSC_EX` 交错按键代理、显隐修改器原窗口；作为倒置 `NamedPipeJsonRpc` 客户端连入 `Spawn.Host`；`M6` 承载收窄原生修改后端 | `M3` 仅允许作业对象、IOCP、`SendInput` 与只读进程查询，**零跨进程内存读写 API**；`M6` 受控进程内存 API 须经门禁白名单登记 | **仅在 `Tier 0`（或已通过零 AC 硬验票的 `VerifiedOfflineBypass` 混合单机）且全域无 `Tier 2/3` 进程/冷却锁时允许存在**；2 秒急停看门狗、Host 断连或游戏退出时连带销毁整个沙箱作业树 |
 | `Spawn.WorkflowWorker.exe` | 按 `D-11` 分级按需提权（需管理员权限时按需拉起 `High IL 0x3000`；免 UAC 仅限 `LOOP-07`） | 二次元四维资源锁并发 DAG 调度、内嵌 `Maa.Framework` C#、`MAA` 配置预写、`MaaFgo+BBChannel` 双端口桥接、PC 二次元 CLI 统管、RTC 唤醒与战报推送 | 允许调用模拟器 ADB、标准进程 I/O 重定向与电源唤醒 API | 定时收菜计划触发或手动执行流水线时拉起；流水线全部收尾后自动优雅退出 |
@@ -84,8 +84,8 @@ Spawn.sln
 │   ├── Spawn.Modules.Progress/          # Progress 纯净侧逻辑：Ludusavi 规则引擎、存档快照/回滚、云同步后端、FLiNG 检索解析、WASAPI 会话静音控制器
 │   ├── Spawn.Modules.Achievement/       # Achievement 纯净侧逻辑：15+ 模拟器与 GOG/Steam 解析器、四层防漏监听器、gbe_fork 赋能器、Schema 瀑布流
 │   ├── Spawn.Modules.Workflow/          # Workflow 纯净侧逻辑：DAG 编排模型、interface.json 表单元数据映射、蓝图图模型序列化 (.spbp)
-│   ├── Spawn.Host/                      # 主桌面进程 (WPF-UI + Nodify)：聚合上述纯净模块，受 PEReader 红线门禁严格保护
-│   ├── Spawn.OverlayHost/               # 独立图层进程 (DirectComposition + SkiaSharp)：同样受 PEReader 红线门禁严格保护
+│   ├── Spawn.Host/                      # 主桌面进程 (纯自定义无边框 WPF + 原生 Win32 托盘；M6 规划 Nodify)：聚合纯净模块，受 PEReader 红线门禁严格保护
+│   ├── Spawn.OverlayHost/               # 独立图层进程 (当前 asInvoker 纯 WPF 穿透置顶 + SkiaSharp；远期可选 DirectComposition/UIAccess)：同样受 PEReader 红线门禁严格保护
 │   ├── Spawn.BlueprintWorker/           # 独立蓝图执行进程：Kismet VM + WGC/OpenCV/PaddleOCR + L1~L4 输入执行器
 │   ├── Spawn.TrainerWorker/             # 独立修改器沙箱进程：ITrainerBackend (一期 ExternalFlingBackend + 二期 NativeCheatTableBackend)
 │   └── Spawn.WorkflowWorker/            # 独立二次元调度进程：Maa.Framework 绑定 + MaaFgo 双端口客户端 + CLI 适配器 + 战报合成

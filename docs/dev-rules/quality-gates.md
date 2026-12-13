@@ -12,9 +12,9 @@
 
 | 门禁层级 | 当前状态 | 触发运行场景 | 核心执行命令与检查内容 |
 | :--- | :--- | :--- | :--- |
-| **Level 0：文档与公开卫生门禁** | **`M1` 起已启用并强制执行**（本地必跑 + GitHub Actions 必需检查 `repository-quality`） | 任何 `.md` / `.json` / `.github` 修改、每次 `git commit` 前及所有 PR（含纯文档 PR 快路径） | `python -B scripts/check_docs.py`<br/>`git diff --check`<br/>（Python 3.12+ 标准库零依赖，校验注册表、链接锚点、Workflow SHA 钉扎、PR 模板纯列表卫生与零私密/路径泄露） |
+| **Level 0：文档与公开卫生门禁** | **`M1` 起已启用并强制执行**（本地必跑 + GitHub Actions 必需检查 `repository-quality`） | 任何 `.md` / `.json` / `.github` 修改、每次 `git commit` 前及所有 PR（含纯文档 PR 快路径） | `python -B scripts/check_docs.py`<br/>`git diff --check`<br/>（Python 3.12+ 标准库零依赖，校验 Gen-2 目录治理、链接锚点、四项新鲜度守卫、Workflow SHA 钉扎、PR 模板纯列表卫生与零私密/路径/同级仓泄露） |
 | **Tier 1：本地快速门禁与 `pre-push`（Quick Gate）** | **`M2` 起启用，现支持智能自动分级**（`scripts/quick_gate.py`，本机 `.githooks/pre-push` 自动运行） | 每次改动的实现、审查修复与 push 前自检（低优先级静默运行） | `python -B scripts/quick_gate.py`（默认 `auto` 模式）依次静默串联：`check_docs.py` → `test_release.py` → `test_package.py` → `dotnet build Spawn.sln -c Release` → 离线网络绊线 `dotnet test Spawn.sln -c Release --no-build --blame-hang-timeout` → `git diff --check`。<br/>常规代码改动默认跳过 `Category=Installer`（`spawn-dev-test` 打包安装演练）并对 Python 工具套件使用 `--fast` 子集；**始终必跑 P0 `CleanHostArchitectureGateTests`、`MainWindow` 无头 STA 初始化、静态 Pack URI、`TypeScale`、`PlayerLanguage` 与 `ReleaseWorkflowGateTests`**。改动相对 `merge-base origin/main HEAD` 触及 `installer/`、`scripts/package.py`、`scripts/release.py`、`scripts/sign_update.cs`、`assets/icon*`、`release-keys/`、宿主 `.csproj`、`Directory.*.props`、`global.json` 或工作流时自动升级为全量。另支持 `--fast`（显式 Tier 1 快速）、`--inner`（内循环跳过 `Category=Installer` 与 `Category=SlowIntegration`）与 `--full`（整套交付门禁）。 |
-| **Tier 2：PR / Push CI 必需门禁（`repository-quality`）** | **已启用并绑定 `main-protection` 规则集**（`.github/workflows/ci.yml`） | 每个 PR 与 `main` 推送 | 单一必需作业 `repository-quality`（**不设工作流级 `paths` 过滤**）：① 校验 DCO 签名；② 作业内 `scope` 步骤判定纯文档 PR（仅 `.md`、`.github/ISSUE_TEMPLATE/*`、`docs/governance/document-registry.json`、`docs/delivery/*.json`）时跳过 `.NET`/NSIS 步骤，仍强制执行 `check_docs.py` + `git diff --check`；③ 非纯文档 PR 命中 NuGet `actions/cache`，依次运行 `test_release.py`、`test_package.py`、`dotnet restore`、`dotnet build -c Release --no-restore`、`dotnet test --no-build --filter "Category!=Installer" --verbosity minimal --blame-hang-timeout 60s`，随后在 `dotnet test` 之后缓存/获取固定 NSIS `3.13` 并执行 `package.py --check-nsis`（`-WX` 只编译校验，绝不在 PR CI 执行安装器）。 |
+| **Tier 2：PR / Push CI 必需门禁（`repository-quality`）** | **已启用并绑定 `main-protection` 规则集**（`.github/workflows/ci.yml`） | 每个 PR 与 `main` 推送 | 单一必需作业 `repository-quality`（**不设工作流级 `paths` 过滤**）：① 校验 DCO 签名；② 作业内 `scope` 步骤判定纯文档 PR（仅 `.md`、`docs/assets/*.{png,svg}`、`.github/ISSUE_TEMPLATE/*`、`docs/delivery/*.json`）时跳过 `.NET`/NSIS 步骤，仍强制执行 `check_docs.py` + `test_check_docs.py` + `test_workflows.py` + `git diff --check`；③ 非纯文档 PR 命中 NuGet `actions/cache`，依次运行 `test_release.py`、`test_package.py`、`dotnet restore`、`dotnet build -c Release --no-restore`、`dotnet test --no-build --filter "Category!=Installer" --verbosity minimal --blame-hang-timeout 60s`，随后在 `dotnet test` 之后缓存/获取固定 NSIS `3.13` 并执行 `package.py --check-nsis`（`-WX` 只编译校验，绝不在 PR CI 执行安装器）。 |
 | **Tier 3：每周构建校验与整阶段交付门禁（Stage Gate）** | **已启用**（本地 `quick_gate.py --full` + 每周 `.github/workflows/release.yml` Option A） | 发布前、改到打包/安装/更新/签名链路时本地执行 `--full`；每周一 00:00 UTC 与手动 `workflow_dispatch` 运行 `Release Build Check` | 本地 `python -B scripts/quick_gate.py --full` 与每周 `release.yml` 活跃周完整运行：`dotnet list Spawn.sln package --vulnerable --include-transitive` 零已知漏洞审计 + 完整无过滤 `dotnet test`（含 `Category=Installer` 与 `Category=SlowIntegration`）+ 完整 `test_release.py` 与 `SPAWN_RUN_NSIS_RUNTIME_TESTS=1 test_package.py`（含隔离 NSIS 快捷方式重装测试）+ 签名自包含打包与 `spawn-test` 安装演练；`main` 本周无新提交的空闲周仅在 Linux 运行轻量 `audit` 作业（NuGet 漏洞审计 + `check_docs.py` + `git diff --check`）。 |
 
 ---
@@ -23,15 +23,19 @@
 
 `scripts/check_docs.py` 仅使用 Python 3.12 标准库编写，无需安装任何第三方 pip 包（同时兼容本机 Windows PowerShell `python` 与 GitHub Actions Ubuntu/Windows runner），自动执行以下硬性检查：
 
-1. **必需根入口与治理文件齐全性**：断言 `README.md`、`AGENTS.md`、`CLAUDE.md`（且内容严格等于 `@AGENTS.md`）、`CONTRIBUTING.md`、`DESIGN.md`、`REVIEW.md`、`SECURITY.md`、`LESSONS.md`、`LICENSE`、`docs/README.md`、`docs/project-baseline.md`、`docs/governance/documentation-policy.md`、`docs/governance/document-registry.json` 全部存在。
-2. **文档注册表双向无遗漏对齐**：
-   - 校验 `docs/governance/document-registry.json` 结构合法（`schemaVersion == 1`、`currentStage` 属于 `M1`~`M6`、无过期 `retireAfter` 滞留文档）；
-   - 校验每条记录包含合法的 `path`、`kind`、`status`、`owner`、`scope`、`reviewed`（`YYYY-MM-DD`）、`basis`，且磁盘文件真实存在；
-   - 反向扫描全仓所有自有 `.md` 文档（根级、`.github/`、`docs/`）与受管 `.json` 文档（`.github/*.json`、`docs/**/*.json`），任何未登记或重复登记的文件立即报错失败。
+1. **Gen-2 必需根入口与受控 `docs/` 子目录校验**：
+   - 断言 `README.md`、`README.en.md`、`CHANGELOG.md`、`AGENTS.md`、`CLAUDE.md`（且内容严格等于 `@AGENTS.md`）、`CONTRIBUTING.md`、`DESIGN.md`、`REVIEW.md`、`SECURITY.md`、`LESSONS.md`、`LICENSE`、`THIRD-PARTY-NOTICES.txt`、`docs/README.md`、`docs/project-baseline.md`、`docs/governance/documentation-policy.md`、`docs/requirements/product-requirements.md`、`docs/engineering/delivery-plan.md`、`docs/delivery/traceability.json` 与 `scripts/check_docs.py` 全部存在；
+   - 强制 `docs/` 仅允许使用受控白名单子目录（`assets`、`decisions`、`delivery`、`design`、`design-rules`、`dev-rules`、`engineering`、`evidence`、`governance`、`guides`、`modules`、`product-rules`、`reference`、`requirements`、`research`、`templates`），禁止重新引入已退役的手工 JSON 注册表；
+   - 验证 `docs/` 与 `.github/` 下全部 JSON 文件语法合法。
+2. **四项零依赖 CI 机械防漂移守卫**：
+   - **工具链锁文件一致**：读取 `global.json` 锁定的 `.NET` 主版本（`.NET 11`），断言 `README.md` 与 `README.en.md` 精确匹配且无过时主版本引用；
+   - **SQLite Schema 版本守卫**：解析 `src/Spawn.Core/SpawnDatabase.cs` 中的 `CurrentSchemaVersion`（当前 `6`），校验 `README.md`、`README.en.md` 与 `docs/design/data-model.md` 中的现行 `Schema vN` / `SQLite vN` / `CurrentSchemaVersion = N` 引用与代码一致；
+   - **反幽灵依赖守卫**：核对 `Directory.Packages.props`，拦截 `README.md` / `README.en.md` 在非否定/非规划语境下肯定性宣称未安装的 `WPF-UI`、`Nodify` 或 `H.NotifyIcon`；
+   - **双语 `README.md` ↔ `README.en.md` 对齐与 CE 合规守卫**：校验二级标题 `## ` 数量一致、顶部互链切换器、磁盘 `docs/assets/*` 图片集合完全一致、`README.en.md` 中所有纯中文 `docs/` 链接带 `(zh-CN)` 标记，并拦截 `README` 与用户指南中的外部 Cheat Engine 下载 URL。
 3. **全仓 Markdown 相对路径链接与锚点校验**：
    - 剥离围栏代码块后解析所有内联链接 `[...](...)` 与图片引用（禁止使用不易追踪的参考式链接 `[text][ref]`）；
    - 断言所有仓库内相对路径使用正斜杠 `/`、不越界逃逸仓库根目录、目标文件真实存在，且带 `#anchor` 的标题/显式 `<a id="...">` 锚点在目标 Markdown 中真实可定位。
-4. **需求与里程碑追溯一致性**：校验 `docs/delivery/traceability.json` 与当前阶段用例清单 `docs/delivery/<currentStage>-stage-cases.json`（`M3` 为 `m3-stage-cases.json`）中登记的需求编号、设计正本路径、模块规格路径、`AC-*` 验收编号（支持 `AC-12b` 形式的单字母后缀子项）与阶段验收用例引用真实有效、无悬空路径。
+4. **需求与里程碑追溯一致性**：校验 `docs/delivery/traceability.json` 与 `docs/delivery/` 下全部现存阶段用例清单 `m[1-6]-stage-cases.json`（当前为 `m3-stage-cases.json`）中登记的需求编号、设计正本路径、模块规格路径、`AC-*` 验收编号（支持 `AC-12b` 形式的单字母后缀子项）与阶段验收用例引用真实有效、无悬空路径。
 5. **公开卫生、敏感文件与跨项目零泄露扫描**：
    - 拦截任何误入工作区的数据库、密钥或证书文件（`.db`、`.sqlite`、`.sppk`、`.pfx`、`.p12`、`.key`、`.pem`、`.sec`、非示例 `.env`）；
    - 扫描全仓受管文本文件，硬性拦截个人机器绝对路径（如 Windows 用户目录盘符路径、个人代码盘绝对路径、Unix 用户主目录路径）、私钥/API Token 明文以及外部兄弟仓库名称或专属环境变量泄露。

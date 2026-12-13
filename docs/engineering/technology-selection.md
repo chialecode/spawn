@@ -1,6 +1,6 @@
 # SPAWN 工程技术选型、开源参考矩阵与开发环境全表（Technology Selection & Environment）
 
-> **文档状态**：Active（2026-12-06 经 旧记录 109 升级至 `.NET 11` 并解除固定依赖版本锁定；移除 `Reloaded.Memory` 家族，IPC 对齐 `NamedPipeJsonRpc`）
+> **文档状态**：Active（2026-12-12 同步 `Directory.Packages.props` 实装基线含 `SkiaSharp 4.158.0` / `SharpCompress 0.50.12`、新增 `引入状态` 列区分实装与规划依赖，并同步 `旧记录 122` CE 模式 C 前置交付）
 > **适用范围**：38+ 活跃开源项目调研与 `MIT` 许可证合规矩阵、按进程隔离域划分的 `.NET` NuGet 包清单、`CsWin32` 原生 API 映射表、开发本机必备与可选环境安装全表及 `gbe_fork` 资源准备规范
 > **关联文档**：[ADR-0002 UI 技术栈](../decisions/0002-pure-native-wpf-and-nodify-ui-stack.md) · [ADR-0003 反作弊隔离](../decisions/0003-anti-cheat-guard-and-process-isolation.md) · [系统顶层架构](../design/system-architecture.md) · [开源与架构规范](../dev-rules/architecture-and-open-source.md)
 
@@ -11,9 +11,9 @@
 | 技术层次 | 选型 | 目标版本 / 演进规范 | 选型核心理由 |
 | :--- | :--- | :--- | :--- |
 | **运行时与语言** | `.NET 11` + `C# 15`（随 TFM 自动匹配） | `net11.0` / `net11.0-windows`（`global.json` 基线 `11.0.100`，`rollForward: latestMajor`；不再硬编码 `<LangVersion>`） | 与 `.NET 10 LTS` 同为 `2028-11-14` 支持截止期，附带 WPF 自包含/DWM 修复、内置 `Extensions.*.Abstractions`、原生命名管道 ACL、硬件 SIMD（`XxHash3`/`Vector256`/AVX2）与增强动态 PGO |
-| **主桌面 UI 框架** | 原生 WPF + `WPF-UI` + `CommunityToolkit.Mvvm` | `CommunityToolkit.Mvvm`（及按需接入 `WPF-UI`）；版本统一在 `Directory.Packages.props` 维护 | 原生 Windows 11 Fluent 2 + Mica 材质，零 `WebView2` 内存膨胀与空域撕裂 |
-| **类 UE 蓝图画布** | `Nodify` (`miroiu/nodify`) | `7.x`（按需随 `M6` 接入） | 专为 Unreal Kismet 风格打造的高性能虚拟化节点画布，千节点平移缩放稳超 60FPS |
-| **高刷 Overlay 渲染** | `DirectComposition` + `DXGI Flip-Model` + `SkiaSharp` | `SkiaSharp`（以 `Directory.Packages.props` 为准）+ `ZBID_UIACCESS` | 144Hz/240Hz 零掉帧硬件合成透明图层，对目标游戏零注入 |
+| **主桌面 UI 框架** | 纯原生自定义 WPF（`WindowChrome` + `DwmWindowFrameHelper` + 原生 Win32 托盘）+ `CommunityToolkit.Mvvm` | `CommunityToolkit.Mvvm`（版本统一在 `Directory.Packages.props` 维护；当前未引入 `WPF-UI` 或 `H.NotifyIcon`） | 100% 原生无边框三栏布局与清透/极客双主题，零 `WebView2` 内存膨胀与空域撕裂 |
+| **类 UE 蓝图画布** | `Nodify` (`miroiu/nodify`) | `7.x`（规划中，按需随 `M6` 接入，当前未引入） | 专为 Unreal Kismet 风格打造的高性能虚拟化节点画布，千节点平移缩放稳超 60FPS |
+| **高刷 Overlay 渲染** | 纯原生 WPF 穿透置顶 + `SkiaSharp`（远期可选 `DirectComposition` + `ZBID_UIACCESS`） | `SkiaSharp`（以 `Directory.Packages.props` 为准，当前 `4.158.0`）；当前每用户模式为 `asInvoker`（`uiAccess="false"`） | 零注入独立透明弹窗，无本机根证书安装负担；远期可选高权限模式预留硬件合成通道 |
 | **本地元数据库** | SQLite 3 (`Microsoft.Data.Sqlite`) | 随 `.NET` 主版本同步（当前 `11.x`，`WAL` 单写多读模式，底层 `SQLitePCLRaw 3.x` + 原生 `SQLite`） | 零服务部署、微秒级预编译查询、崩溃强一致 |
 | **去重压缩与哈希** | 自研确定性 `FastCDC` + `Blake3` + `ZstdSharp.Port` + `XxHash3` | 以 `Directory.Packages.props` 为准（随上游稳定版演进） | `>1.5 GB/s` 分块与校验吞吐，跨平台无重型 C++ 运行库束缚 |
 | **跨进程 IPC** | 自研零依赖 `NamedPipeJsonRpc`（`src/Spawn.Core/NamedPipeJsonRpc.cs`）+ `MemoryMappedFile` | BCL `System.IO.Pipes` + `System.Text.Json` | 长度前缀 JSON-RPC over Named Pipes（零 TCP、零 Kestrel/gRPC 依赖），当前用户 SID DACL + `Deny NetworkSid`；跨 IL 采用倒置角色（Host 服务端、Worker 客户端，见 [ADR-0006](../decisions/0006-m3-external-trainer-manager-elevation-and-ipc.md)）；三缓冲共享内存 60FPS 零拷贝传图 |
@@ -85,7 +85,7 @@ SPAWN 核心仓库采用 **`MIT`** 开源许可证。所有外部开源项目严
 | :--- | :--- | :--- |
 | `Reloaded.Memory`（`9.x`）/ `Reloaded.Memory.SigScan`（`3.1.7+`）/ `Reloaded.Hooks` | `9.x` 起改为 `GPL-3.0`，`SigScan` 与 `Hooks` 传递依赖 `GPL-3.0` 组件 | `M6` 用 `.NET` BCL `Vector256`/`Avx2` 自研扫描 |
 | `SevenZipExtractor` / `Squid-Box.SevenZipSharp` | 捆绑受 `LGPL-2.1 + unRAR` 限制的原生 `7z.dll`；后者已归档且为 `LGPL-3.0` | `SharpCompress` + 用户本机 `7z.exe` 模式 C |
-| `Keystone` | `GPL-2.0`，6 年无新 Release | `M6` 不做文本汇编，复杂 `.CT` 外部唤起 Cheat Engine |
+| `Keystone` | `GPL-2.0`，6 年无新 Release | `M6` 不做文本汇编；复杂 `.CT` / `.cetrainer` 的 Cheat Engine 模式 C 外部唤起已于 `旧记录 122` 前置交付（严守零外链/零下载引导红线） |
 | `Memory.dll`（`erfg12`）/ `Reloaded.Assembler` | `LGPL`、非 nuget.org 主源或方言不兼容 | 不引入 |
 | `Squalr` | `GPL-3.0` 且偏离路线 | 仅允许用户自行模式 C 使用 |
 
@@ -95,29 +95,30 @@ SPAWN 核心仓库采用 **`MIT`** 开源许可证。所有外部开源项目严
 
 所有 NuGet 包版本统一由仓库根目录 `Directory.Packages.props`（Central Package Management）集中管理，**不再锁定固定旧版本或把补丁号写死在文档与声明门禁中**；Dependabot 每日检查并按 `dotnet`（`.NET` 生态包同步成组）与 `compatible` 分组推送上游稳定版更新（无发布后等待期；许可证与隔离边界仍由 `Spawn.Architecture.GateTests` 强制把关）：
 
-| NuGet 包标识 | `Spawn.Core` | `Spawn.Host` (Clean) | `Spawn.OverlayHost` (Clean) | `BlueprintWorker` | `TrainerWorker` | `WorkflowWorker` | 安全隔离备注 |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| `WPF-UI` | - | **允许** | - | - | - | - | 仅桌面主壳使用 |
-| `Nodify` | - | **允许** | - | - | - | - | 仅承载画布编辑视图 |
-| `CommunityToolkit.Mvvm` | 允许 | **允许** | - | - | - | - | 编译期 MVVM 生成器 |
-| `H.NotifyIcon.Wpf` | - | **允许** | - | - | - | - | 纯原生 XAML 托盘 |
-| `VirtualizingWrapPanel` | - | **允许** | - | - | - | - | 海报墙虚拟化布局 |
-| `Microsoft.Data.Sqlite` | **允许** | 传递引用 | - | - | - | - | 仅 `Spawn.Host` 持有写通道 |
-| `Blake3` / `ZstdSharp.Port` | **允许** | 传递引用 | - | - | - | - | CAS、存档块与 `SPPK` 校验 |
-| `System.IO.Hashing` (`XxHash3`) | **允许** | 传递引用 | - | - | - | - | `MutableCopy` 配置差异秒扫 |
-| `NAudio.Wasapi` | - | **允许** | - | - | 按需（`E_ACCESSDENIED` 回退） | - | `Spawn.Modules.Progress` 外部修改器零注入会话静音（专用 MTA 线程）与成就弹窗音效播放 |
-| `SharpCompress` | - | **允许**（`Spawn.Modules.Progress`） | - | - | - | - | MIT；纯托管解压，零原生 DLL |
-| `AngleSharp` | - | **允许**（`Spawn.Modules.Progress`） | - | - | - | - | MIT；FLiNG 详情页 DOM 解析 |
-| `SkiaSharp` | - | 允许 (离线灰阶图) | **允许 (核心渲染)** | - | - | **允许 (战报长图)** | GPU / 离线位图光栅化 |
-| `NamedPipeJsonRpc`（BCL，`Spawn.Core` 自研） | **实现** | **允许 (Server)** | **允许 (Server)** | 允许 (Client) | **允许 (Client，倒置)** | 允许 (Client) | 纯 Named Pipes 传输，零 TCP；不再规划 `Grpc.*` 依赖 |
-| `Microsoft.Windows.CsWin32` | 受限白名单 | 受限白名单 | 受限白名单 | 扩展集 | 扩展集 | 扩展集 | MIT；`Host`/`Overlay` 受 `PEReader` 门禁审查；`M3` `TrainerWorker` 扩展集不含跨进程内存读写 API |
-| `OpenCvSharp4` + `.runtime.win` | - | **严禁** | **严禁** | **允许** | - | 可选 (看门狗) | 视觉推理物理隔离在 Worker |
-| `Sdcb.PaddleOCR` + `PaddleInference` | - | **严禁** | **严禁** | **允许** | - | - | 大体积推理库按需随 Worker 生命周期释放 |
-| `Nefarius.ViGEm.Client` | - | **严禁** | **严禁** | **允许** | - | - | 虚拟手柄严禁进入 Clean Host |
-| `Maa.Framework` | - | **严禁** | **严禁** | - | - | **允许** | LGPL-3.0 动态绑定隔离于 `WorkflowWorker` |
-| `Iced` | - | **严禁** | **严禁** | - | **允许 (M6)** | - | 严禁出现在 `Tier 0` 沙箱之外任何项目；`Reloaded.Memory` 家族全仓禁止（`D-29`） |
-| `Vortice.XInput` | - | **严禁** | **严禁** | - | 可选（`LOOP-08`） | - | `3.8.3`（MIT）；`M3` 不引入，手柄热键代理顺延 |
-| `xunit` / `FluentAssertions` | - | - | - | - | - | - | 仅 `tests/*` 测试工程使用 |
+| NuGet 包标识 | 引入状态 | `Spawn.Core` | `Spawn.Host` (Clean) | `Spawn.OverlayHost` (Clean) | `BlueprintWorker` | `TrainerWorker` | `WorkflowWorker` | 安全隔离备注 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `WPF-UI` | 未引入（已由纯自定义 WPF 替代） | - | 规划候选 | - | - | - | - | 当前主线采用原生 `WindowChrome` 自研主题，未安装此包 |
+| `Nodify` | 规划中（`M6`） | - | **允许（M6）** | - | - | - | - | 仅用于未来 `M6` 蓝图画布编辑视图，当前未安装 |
+| `CommunityToolkit.Mvvm` | **已引入** | 允许 | **允许** | - | - | - | - | 编译期 MVVM 生成器（版本见 `Directory.Packages.props`） |
+| `H.NotifyIcon.Wpf` | 未引入（已由原生 Win32 托盘替代） | - | 规划候选 | - | - | - | - | 当前主线采用原生 Win32 `Shell_NotifyIcon`，未安装此包 |
+| `VirtualizingWrapPanel` | 规划中（未引入） | - | 允许 | - | - | - | - | 当前以原生 `VirtualizingStackPanel` 回收虚拟化为主 |
+| `Microsoft.Data.Sqlite` | **已引入** | **允许** | 传递引用 | - | - | - | - | 仅 `Spawn.Host` 持有写通道（Schema v6） |
+| `Blake3` / `ZstdSharp.Port` | **已引入** | **允许** | 传递引用 | - | - | - | - | `M4` 存档时间机器 FastCDC 分块、CAS 与 `SPPK` 校验 |
+| `System.IO.Hashing` (`XxHash3`) | **已引入** | **允许** | 传递引用 | - | - | - | - | 高速内容哈希与 `MutableCopy` 配置差异秒扫 |
+| `NAudio.Wasapi` | **已引入** | - | **允许** | **允许** | - | 按需（`E_ACCESSDENIED` 回退） | - | `Spawn.Modules.Progress` 外部修改器零注入会话静音（专用 MTA 线程）与成就弹窗音效播放 |
+| `SharpCompress` | **已引入** | - | **允许**（`Spawn.Modules.Progress`） | - | - | - | - | MIT；纯托管解压（当前 `0.50.12`，见 `Directory.Packages.props`），零原生 DLL |
+| `AngleSharp` | **已引入** | - | **允许**（`Spawn.Modules.Progress`） | - | - | - | - | MIT；FLiNG 详情页 DOM 解析 |
+| `SkiaSharp` | **已引入** | - | 允许 (离线灰阶图与托盘兜底图标) | **允许 (图标渲染)** | - | - | 允许 (战报长图，M5) | MIT；当前 `4.158.0`（见 `Directory.Packages.props`） |
+| `Google.Protobuf` | **已引入** | 允许 | 传递引用 | 传递引用 | - | 传递引用 | - | 强类型序列化基础包（版本见 `Directory.Packages.props`） |
+| `NamedPipeJsonRpc`（BCL，`Spawn.Core` 自研） | **已引入（自研）** | **实现** | **允许 (Server)** | **允许 (Server)** | 允许 (Client) | **允许 (Client，倒置)** | 允许 (Client) | 纯 Named Pipes 传输，零 TCP；不再规划 `Grpc.*` 依赖 |
+| `Microsoft.Windows.CsWin32` | **已引入** | 受限白名单 | 受限白名单 | 受限白名单 | 扩展集 | 扩展集 | 扩展集 | MIT；`Host`/`Overlay` 受 `PEReader` 门禁审查；`TrainerWorker` 不含跨进程内存读写 API |
+| `OpenCvSharp4` + `.runtime.win` | 规划中（`M6`） | - | **严禁** | **严禁** | **允许** | - | 可选 (看门狗) | 视觉推理物理隔离在 Worker，当前未引入 |
+| `Sdcb.PaddleOCR` + `PaddleInference` | 规划中（`M6`） | - | **严禁** | **严禁** | **允许** | - | - | 大体积推理库按需随 Worker 生命周期释放，当前未引入 |
+| `Nefarius.ViGEm.Client` | 规划中（`M6`） | - | **严禁** | **严禁** | **允许** | - | - | 虚拟手柄严禁进入 Clean Host，当前未引入 |
+| `Maa.Framework` | 规划中（`M5`） | - | **严禁** | **严禁** | - | - | **允许** | LGPL-3.0 动态绑定隔离于 `WorkflowWorker`，当前未引入 |
+| `Iced` | 规划中（`M6`） | - | **严禁** | **严禁** | - | **允许 (M6)** | - | 严禁出现在 `Tier 0` 沙箱之外任何项目；`Reloaded.Memory` 家族全仓禁止（`D-29`） |
+| `Vortice.XInput` | 规划中（`LOOP-08`） | - | **严禁** | **严禁** | - | 可选（`LOOP-08`） | - | MIT；当前未引入，手柄热键代理顺延 |
+| `xunit` / `Microsoft.NET.Test.Sdk` | **已引入（仅测试）** | - | - | - | - | - | - | 仅 `tests/*` 测试工程使用（未引入 `FluentAssertions`） |
 
 ---
 
@@ -155,7 +156,7 @@ SPAWN 核心仓库采用 **`MIT`** 开源许可证。所有外部开源项目严
 | **`.NET 11 SDK`** | `11.0.100+`（`global.json` 启用 `rollForward: latestMajor`） | **已就绪（旧记录 109 已升级）**<br>*(实测已安装 `SDK 11.0.100` 及 `.NET 11.0.0` Runtime / Windows Desktop Runtime)* | `winget install --id Microsoft.DotNet.SDK.11 --exact --source winget` | `dotnet --list-sdks` | 编译构建 `Spawn.sln` 全套 `.NET 11` WPF / OverlayHost / Worker / `NamedPipeJsonRpc` / GateTests 工程及单文件签名脚本的核心编译器 |
 | **Windows 10/11 SDK (`signtool.exe`)** | `10.0.22621.0` 及以上 | **已就绪**（`10.0.26100.0` 含 x64 `signtool.exe`） | `winget install --id Microsoft.WindowsSDK.10.0.26100 --exact` | `where.exe signtool` | M2 本地瞬态自签名证书签发 `Spawn.OverlayHost.exe`（`ZBID_UIACCESS`）及原生互操作头文件参考 |
 | **IDE / Build Tools** | VS Code + C# Dev Kit，或 VS 2026 `18.12+` / Build Tools `18` | **已就绪**（VS Code / Build Tools `18`） | `winget install --id Microsoft.VisualStudio.2026.BuildTools --exact`（或使用 VS Code + C# Dev Kit） | `vswhere -latest` | 提供 MSBuild 桌面构建链与 `.NET 11` 工程 IDE 支持（注：Visual Studio 2022 不支持 `.NET 11`） |
-| **Python 3** | `3.12+` | **已就绪**（`Python 3.12.16`） | `winget install --id Python.Python.3.12 --exact` | `python --version` | 运行本地与 CI 一致的文档治理及架构注册表门禁脚本 `python -B scripts/check_docs.py` |
+| **Python 3** | `3.12+` | **已就绪**（`Python 3.12.16`） | `winget install --id Python.Python.3.12 --exact` | `python --version` | 运行本地与 CI 一致的 Gen-2 文档治理、新鲜度守卫与公开卫生门禁脚本 `python -B scripts/check_docs.py` |
 | **Git & GitHub CLI** | `git 2.40+` / `gh 2.50+` | **已就绪**（`git 2.56.0` / `gh 2.103.3`） | `winget install --id Git.Git --exact` / `winget install --id GitHub.cli --exact` | `git --version` / `gh auth status` | DCO 签名提交、issue 与 PR 流程、远端规则集审计 |
 | **NSIS** | `3.13`（固定） | **已就绪**（`scripts/package.py` 首次使用时下载官方 `nsis-3.13.zip`，核对 SHA-256 `ba63dffc…b3d8` 后解压到 Git 忽略的 `.tools/nsis-3.13/`；也可用 `SPAWN_MAKENSIS_PATH` 指向同版本） | 无需安装 | `.tools\nsis-3.13\makensis.exe /VERSION` | 按用户安装包 `installer/spawn.nsi`（[D-35](../decisions/confirmed-decisions.md#d-35)）。许可：存根与 zlib 模块为 zlib/libpng，LZMA 模块为 CPL-1.0（附链接例外），所以各通道都用 zlib 压缩；M6 起还负责 `%ProgramFiles%\spawn\Overlay\` 受保护目录与本地自签名向导（旧记录 27） |
 

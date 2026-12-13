@@ -451,6 +451,8 @@ def main(argv: list[str] | None = None) -> int:
 
         commands: tuple[tuple[str, list[str]], ...] = (
             ("check_docs", [sys.executable, "-B", "scripts/check_docs.py"]),
+            ("test_check_docs", [sys.executable, "-B", "scripts/test_check_docs.py"]),
+            ("test_workflows", [sys.executable, "-B", "scripts/test_workflows.py"]),
             ("test_release", release_cmd),
             ("test_package", package_cmd),
             ("dotnet_build", ["dotnet", "build", "Spawn.sln", "-c", "Release", "-nologo", "-v", "quiet"]),
@@ -479,7 +481,7 @@ def main(argv: list[str] | None = None) -> int:
             shown_cmd = " ".join(cmd if cmd[0] != sys.executable else ["python", *cmd[1:]])
             print(f"[quick-gate] -> {step_name}: {shown_cmd}", flush=True)
 
-            if step_name in {"dotnet_test", "test_release", "test_package"}:
+            if step_name in {"dotnet_test", "test_release", "test_package", "test_check_docs", "test_workflows"}:
                 step_env = build_network_tripwire_env(env)
             elif step_name == "git_diff_check":
                 step_env = _clean_git_env(env)

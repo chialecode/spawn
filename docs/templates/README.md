@@ -1,6 +1,6 @@
 # SPAWN 文档模板索引
 
-按变更复杂度与架构影响范围按需选用以下标准模板，无需为常规局部小修复重复创建全套独立文件。新建正式文档后必须同步登记至 [document-registry.json](../governance/document-registry.json) 并运行 `python scripts/check_docs.py` 验证通过。
+按变更复杂度与架构影响范围按需选用以下标准模板，无需为常规局部小修复重复创建全套独立文件。新建正式文档须放入 [文档治理政策](../governance/documentation-policy.md) 允许的 `docs/` 子目录并运行 `python -B scripts/check_docs.py` 验证通过。
 
 | 标准模板 | 适用触发场景 | 目标落盘位置 |
 | :--- | :--- | :--- |

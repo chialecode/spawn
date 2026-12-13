@@ -22,7 +22,7 @@
 
 | 文件/数据类别 | 标准存放位置 | Git 管控策略与卫生要求 |
 | :--- | :--- | :--- |
-| **治理规则、架构设计、模块规格、源码与合成测试夹具** | 仓库受管目录（根、`docs/`、`src/`、`tests/`、`scripts/`） | 正常纳入 Git 跟踪；所有 `.md`/治理 `.json` 登记入 [document-registry.json](../governance/document-registry.json)；零隐私、零绝对路径 |
+| **治理规则、架构设计、模块规格、源码与合成测试夹具** | 仓库受管目录（根、`docs/`、`src/`、`tests/`、`scripts/`） | 正常纳入 Git 跟踪；遵守 [文档治理政策](../governance/documentation-policy.md) 受控 `docs/` 子目录白名单；零隐私、零绝对路径 |
 | **手工开发调试数据库与本地 Vault 沙箱** | `.local/dev-data/` 与 `.local/dev-vault/`（通过 `SPAWN_DATA_DIR` 指向） | 已被 [`.gitignore`](../../.gitignore) 排除，严禁入库；与用户正式版 `%LOCALAPPDATA%\spawn` 彻底隔离 |
 | **门禁执行原始日志、性能分位数采样与覆盖率产物** | `.local/reports/<阶段小写>/`（如 `.local/reports/m2/`） | 已被 `.gitignore` 排除；仅将脱敏后的统计摘要与退出码写进 PR；需要长期留存的写进 `docs/evidence/<日期>-<主题>.md` |
 | **个人真实存档样本、本地修改器测试包、临时脚本** | `.local/scratch/` 或 `.local/samples/` | 已被 `.gitignore` 排除；自动化单元测试只能使用仓库 `tests/` 下构造的确定性合成样本，不得依赖 `.local/` 私有样本 |

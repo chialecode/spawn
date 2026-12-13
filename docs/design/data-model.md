@@ -1,6 +1,6 @@
 # SPAWN 数据模型与存储格式正本（Data Model & Storage Specification）
 
-> **文档状态**：Active（M1 基线锁定；M3 同步 SQLite Schema `v4` 修改器四表与沙箱布局；M4 存档时间机器轨道同步 Schema `v5` 分支树、FastCDC CAS 与 32MB SPPK 云同步七表；Schema `v6` 一次性复位存量 `overlay.enhance_rare_platinum_sound` 回归配置）
+> **文档状态**：Active（M1 基线锁定；M3 同步 SQLite Schema `v4` 修改器四表与沙箱布局；M4 存档时间机器轨道同步 Schema `v5` 分支树、FastCDC CAS 与 32MB SPPK 云同步九表；Schema `v6` 一次性复位存量 `overlay.enhance_rare_platinum_sound` 回归配置）
 > **适用范围**：`spawn.db` SQLite WAL 数据库契约、核心表结构 DDL、`SPAWN_Vault` 物理目录拓扑、`FastCDC` 分块算法与 `32MB SPPK` 云同步二进制协议
 > **关联文档**：[ADR-0004 存储与 Junction 拓扑](../decisions/0004-cas-fastcdc-storage-and-mod-junction-topology.md) · [系统顶层架构](system-architecture.md) · [存档与修改器规格](../modules/progress-saves-and-trainer.md) · [Mod 与极客工具规格](../modules/nexus-mods-and-utilities.md)
 
@@ -285,7 +285,7 @@ CREATE INDEX IF NOT EXISTS ix_pre_trainer_snapshots_game_created
     ON pre_trainer_snapshots(game_id, created_at_utc DESC);
 ```
 
-以下七表由 `M4` 存档时间机器与分支树轨道（Schema `v5` 幂等迁移，实装于 `src/Spawn.Core/SpawnDatabase.Saves.cs`，全 `snake_case` 命名）统一落库：
+以下九表由 `M4` 存档时间机器与分支树轨道（自 Schema `v5` 引入，实装于 `src/Spawn.Core/SpawnDatabase.Saves.cs`，全 `snake_case` 命名）统一落库；当前源码最新 Schema 版本为 **`CurrentSchemaVersion = 6`**（`v6` 在 `src/Spawn.Core/SpawnDatabase.cs` 执行一次性 `D-24` 弹窗音效默认设置复位，`旧记录 122` Cheat Engine 配置复用既有 `app_settings` 表、零新表与零 Schema 升级）：
 
 ```sql
 CREATE TABLE IF NOT EXISTS save_branches (
@@ -359,10 +359,37 @@ CREATE TABLE IF NOT EXISTS save_game_state (
     include_config_files            INTEGER NOT NULL DEFAULT 0,
     max_rolling_snapshots           INTEGER NOT NULL DEFAULT 30,
     cloud_endpoint_id               TEXT REFERENCES cloud_sync_endpoints(endpoint_id) ON DELETE SET NULL,
+    cloud_game_key                  TEXT,
+    sync_all_branches               INTEGER NOT NULL DEFAULT 0,
     last_synced_at_utc              TEXT,
     has_unresolved_cloud_conflict   INTEGER NOT NULL DEFAULT 0,
     updated_at_utc                  TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS save_synced_snapshots (
+    game_id         TEXT NOT NULL REFERENCES games(game_id) ON DELETE CASCADE,
+    endpoint_id     TEXT NOT NULL,
+    snapshot_id     TEXT NOT NULL REFERENCES save_snapshots(snapshot_id) ON DELETE CASCADE,
+    synced_at_utc   TEXT NOT NULL,
+    PRIMARY KEY (game_id, endpoint_id, snapshot_id)
+);
+
+CREATE INDEX IF NOT EXISTS ix_save_synced_snapshots_game_endpoint
+    ON save_synced_snapshots(game_id, endpoint_id);
+
+CREATE TABLE IF NOT EXISTS save_custom_locations (
+    location_id          TEXT PRIMARY KEY,
+    game_id              TEXT NOT NULL REFERENCES games(game_id) ON DELETE CASCADE,
+    path_or_registry_key TEXT NOT NULL,
+    location_kind        TEXT NOT NULL DEFAULT 'Directory',
+    category             TEXT NOT NULL DEFAULT 'Save',
+    label                TEXT,
+    created_at_utc       TEXT NOT NULL,
+    UNIQUE (game_id, path_or_registry_key COLLATE NOCASE)
+);
+
+CREATE INDEX IF NOT EXISTS ix_save_custom_locations_game
+    ON save_custom_locations(game_id, created_at_utc ASC);
 
 CREATE TABLE IF NOT EXISTS snapshot_files (
     snapshot_id         TEXT NOT NULL REFERENCES save_snapshots(snapshot_id) ON DELETE CASCADE,

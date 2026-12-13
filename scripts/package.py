@@ -519,16 +519,25 @@ def compute_numeric_version(version_str: str) -> str:
 
 
 def resolve_current_stage(repo_root: Path) -> str:
-    reg_path = repo_root / "docs" / "governance" / "document-registry.json"
-    if reg_path.is_file():
+    trace_path = repo_root / "docs" / "delivery" / "traceability.json"
+    if trace_path.is_file():
         try:
-            data = json.loads(reg_path.read_text(encoding="utf-8-sig"))
-            stage = str(data.get("currentStage") or "").strip().lower()
-            if re.fullmatch(r"m[1-9]\d*", stage):
-                return stage
+            data = json.loads(trace_path.read_text(encoding="utf-8-sig"))
+            highest = 0
+            for item in data.get("requirements", []):
+                if not isinstance(item, dict):
+                    continue
+                if item.get("status") not in {"implemented", "verified", "in-progress"}:
+                    continue
+                raw_stage = str(item.get("stage") or item.get("milestone") or "").strip().lower()
+                m = re.fullmatch(r"m([1-9]\d*)", raw_stage)
+                if m:
+                    highest = max(highest, int(m.group(1)))
+            if highest > 0:
+                return f"m{highest}"
         except (OSError, ValueError):
             pass
-    return "m3"
+    return "m4"
 
 
 def resolve_third_party_notices(repo_root: Path) -> Path:

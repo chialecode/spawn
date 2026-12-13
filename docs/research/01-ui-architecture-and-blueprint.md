@@ -1,5 +1,8 @@
 # 01 - SPAWN 纯原生 UI 技术栈评估、类 UE 蓝图可视化脚本引擎与 Anti-Cheat Guard 物理隔离架构
 
+> [!NOTE]
+> **历史调研快照（只读参考）**：本文为 M1 前的上游调研归档，不构成当前实现契约（当前主线已升级 `.NET 11`，采用纯自定义无边框 WPF 与 `NamedPipeJsonRpc`，未引入 `WPF-UI`/`Nodify`/`H.NotifyIcon` 或 `gRPC`）。现行规范以 `docs/design/`、`docs/modules/` 与 `Directory.Packages.props` 为准。
+
 > **所属模块**：`ui-core`（SPAWN 技术底座与安全架构专题）
 > **技术红线**：100% 纯原生 C#（`.NET 8 / .NET 9` Windows Desktop），严禁引入任何 WebView2 / Electron / 前端混合渲染层；兼顾单机极客折腾自由度与国产/国际强内核反作弊网游（ACE / HoYoProtect / EAC）零误封安全红线。
 

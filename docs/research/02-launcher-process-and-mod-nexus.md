@@ -1,5 +1,8 @@
 # SPAWN 专题技术调研报告（02）：游戏启动接管、环境流水线与 Nexus Mod 快照编排
 
+> [!NOTE]
+> **历史调研快照（只读参考）**：本文为 M1 前的上游调研归档，不构成当前实现契约（当前主线已升级 `.NET 11` 并采用 `asInvoker` 每用户 NSIS 3.13，Nexus 模块仍处于规划阶段）。现行规范以 `docs/design/`、`docs/modules/` 与 `Directory.Packages.props` 为准。
+
 > **模块代号**：`spawn-nexus`
 > **技术栈基线**：Windows 10 (1903+) / Windows 11 · 纯原生 C# (`.NET 8 / .NET 9` + `Microsoft.Windows.CsWin32` 源生成 P/Invoke)
 > **架构红线对齐**：严格遵循 **Clean Host（默认普通权限运行、零内存读写/钩子敏感导入表）** 原则；所有可能触碰反作弊边界的能力（如 3DMigoto 视觉注入、单机沙箱 API Hook、`NtSuspendProcess` 挂起）均受 `Anti-Cheat Guard`（见专题 01）统一熔断管控。

@@ -1,5 +1,8 @@
 # 05 - 二次元代肝脚本管理与顶层流程编排（Gacha Workflow Meta-Orchestrator）深度技术调研报告
 
+> [!NOTE]
+> **历史调研快照（只读参考）**：本文为 M1 前的上游调研归档，不构成当前实现契约（当前主线已升级 `.NET 11` 且采用纯自定义无边框 WPF，未引入 `WPF-UI`/`Nodify`；Workflow 模块仍处于 `M5` 规划阶段）。现行规范以 `docs/design/`、`docs/modules/workflow-and-blueprint.md` 与 `Directory.Packages.props` 为准。
+
 > **模块代号**：`Spawn.Workflow`（顶层编排与无人值守基础设施）
 > **目标平台与技术栈**：Windows 10/11 x64 · 纯原生 C# (`.NET 9` + `WPF` + `lepoco/wpfui` + `miroiu/nodify`)
 > **核心架构原则**：**绝不重复造轮子编写游戏内识图与战斗逻辑，专注打造工业级“元编排器（Meta-Orchestrator）”**——向下无感统合 `MaaFramework` 家族、FGO `MaaFgo` + `BBChannel`、米哈游全家桶（`BetterGI` / `March7thAssistant` / `StarRailCopilot` / `ZenlessZoneZero-OneDragon`）及鸣潮（`ok-wuthering-waves`）等成熟脚本生态；向上提供**资源感知型并发 DAG 排班、睡眠唤醒与防锁屏黑屏基础设施、版本预检、看门狗自愈及全渠道战报推送**。

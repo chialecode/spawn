@@ -1,5 +1,8 @@
 # 04 — 全渠道离线/正版成就引擎与游戏内 Overlay 深度技术调研报告
 
+> [!NOTE]
+> **历史调研快照（只读参考）**：本文为 M1 前的上游调研归档，不构成当前实现契约（当前主线已升级 `.NET 11`，`Spawn.OverlayHost` 当前运行于每用户 `asInvoker` / `uiAccess="false"` 纯 WPF 穿透置顶模式，且 `SkiaSharp` 已演进至 `4.158.0`）。现行规范以 `docs/design/`、`docs/modules/achievement-and-overlay.md` 与 `Directory.Packages.props` 为准。
+
 > **所属模块**：`Achievement & In-Game Overlay`（SPAWN 核心极客模块之四）
 > **技术栈约束**：Windows 10/11 纯原生 C#（.NET 8/9），拒绝 WebView2 / Electron 前端套壳，严格遵循 **Anti-Cheat Guard 主从进程物理隔离** 红线。
 > **核心目标**：打通 **Steamrip / 学习版全流派模拟器、GOG 离线安装包、Steam / Epic / Xbox 正版平台** 的统一成就感知、零配置中文元数据（含隐藏成就真相与全球稀有度）刮削、毫秒级多主题仪式感弹窗（Steam / PS5 白金 / Xbox 紫钻 / 原神·星铁定制皮肤）以及 `Alt + Z` 游戏内可交互快捷面板。

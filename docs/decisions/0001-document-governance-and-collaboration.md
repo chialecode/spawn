@@ -1,6 +1,6 @@
 # ADR-0001：文档即契约治理、多智能体并行协作与单阶段单提交规则
 
-- **状态**：Accepted（2026-11-24 部分被 [D-34](confirmed-decisions.md#d-34) 替代：§3.3 的协作分工、保守远端授权与单阶段单提交改为 issue 驱动的小 PR 流程，见[开发流程](../dev-rules/development-workflow.md)；文档即契约、注册表与仓库洁净规则仍有效）
+- **状态**：Accepted（2026-11-24 部分被 [D-34](confirmed-decisions.md#d-34) 替代：§3.3 的协作分工、保守远端授权与单阶段单提交改为 issue 驱动的小 PR 流程，见[开发流程](../dev-rules/development-workflow.md)；手工文档注册表已于 Gen-2 治理收敛退役至 Git 历史，改由 `check_docs.py` 自动化目录与新鲜度门禁替代）
 - **日期**：2026-11-15
 - **决策编号**：`D-13`、`D-14`、`D-15`、`D-16`、`D-17`、`D-18`
 - **关联文档**：[文档治理策略](../governance/documentation-policy.md) · [Git 工作流规范](../dev-rules/git-workflow.md) · [质量门禁规范](../dev-rules/quality-gates.md) · USER-ACTIONS.md
@@ -30,10 +30,10 @@ SPAWN 是一个横跨进程调度、存储去重、离线协议解析、图形�
 2. **阶段分支单提交收敛**：每个里程碑在独立分支（如 `feat/m1-foundation`、`feat/m2-clean-host-and-launcher`）推进；同一阶段内的增量修正与审查闭环统一使用 `git commit --amend -s` 合并至当前阶段的唯一提交，保持“一阶段一分支、一阶段一原子提交”。
 3. **受保护主干合并**：远端 `main` 启用 `main-protection` 规则集（禁止删除、禁止强推、强制线性历史、仅允许 Squash Merge、强制解决全部评审会话并通过必选状态检查；2026-11-24 起唯一的必选检查是 `repository-quality`，见 旧记录 12）。
 
-### 3.2 文档即契约与机械化注册表门禁
-1. 全仓受控文档统一登记在 [document-registry.json](../governance/document-registry.json)，明确主责角色、更新时机与阶段分类。
+### 3.2 文档即契约与机械化治理门禁
+1. 原 M1 阶段采用手工 JSON 文档清单登记，现已收敛至 Gen-2 自动化治理：由 [文档治理政策](../governance/documentation-policy.md) 与 `scripts/check_docs.py` 机械校验必需根入口、`docs/` 受控子目录白名单及工具链/Schema/依赖/双语对齐守卫。
 2. 需求编号（`REQ-*` / `NFR-*`）、设计正本、模块规格与验收判据（`AC-*`）在 [traceability.json](../delivery/traceability.json) 中建立双向机器可读映射。
-3. 本地与 GitHub Actions（`.github/workflows/ci.yml` 的 `repository-quality`）统一运行 `python scripts/check_docs.py`，强制拦截死链、未登记孤儿文档、引用式链接、任何盘符绝对路径（`[A-Za-z]:[\\/]`）以及任何外部无关项目命名残留。
+3. 本地与 GitHub Actions（`.github/workflows/ci.yml` 的 `repository-quality`）统一运行 `python -B scripts/check_docs.py`，强制拦截死链、非受控目录文档、引用式链接、任何盘符绝对路径（`[A-Za-z]:[\\/]`）以及任何外部无关项目命名残留。
 
 ### 3.3 多智能体独占分片与保守远端授权
 1. 并行 Swarm / 双 Agent 协作时严格按目录分片授权写操作，共享契约（如 `Spawn.Contracts`、数据库 DDL、注册表）先对齐接口再落盘，并由无写偏见的独立角色执行全量门禁复核。
@@ -43,7 +43,7 @@ SPAWN 是一个横跨进程调度、存储去重、离线协议解析、图形�
 ## 4. 影响与后果
 
 - **正面收益**：架构边界在 M1 一次性清晰闭环，CI 从第一天起即可自动捕获链接腐化、路径泄漏与 DCO 缺失；Git 主干演进历史清晰如教科书。
-- **工程约束**：新增或重命名任何文档文件时必须同步维护 `document-registry.json`；任何跨阶段需求变更必须同步更新 `product-requirements.md` 与 `traceability.json`。
+- **工程约束**：新增或重命名文档须遵守受控 `docs/` 子目录并同步更新相关索引与双语 README；任何跨阶段需求变更必须同步更新 `product-requirements.md` 与 `traceability.json`。
 
 ## 5. 验证判据
 

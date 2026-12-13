@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "project": "SPAWN",
-  "updatedAt": "2026-11-25",
+  "updatedAt": "2026-12-12",
   "requirements": [
     {
       "id": "REQ-SPW-01",
@@ -318,7 +318,7 @@
       "cases": [
         "M3-A-02"
       ],
-      "notes": "M3 已冻结并验证 ITrainerBackend 契约（M3-A-02）；M6 交付收窄原生后端（D-29）"
+      "notes": "M3 已冻结并验证 ITrainerBackend 契约（M3-A-02）；#122 已前置交付 Cheat Engine 合规模式 C 与本地 .ct/.cetrainer 托管（零外链/零下载引导）；M6 交付收窄原生内存执行后端（D-29）"
     },
     {
       "id": "REQ-PRG-08",
@@ -1122,7 +1122,7 @@
         "M3-A-17",
         "M3-A-21"
       ],
-      "notes": "M1 基线已验证；M3 修订（移除 Reloaded.Memory 家族、禁止移植 GPL/AGPL 参考实现、落盘 THIRD-PARTY-NOTICES.txt、零 Copyleft 传递依赖审计及每周发布工作流 40 位 SHA/Inno 7.1.1 钉扎）已通过 M3-A-01/07/17/21 复验"
+      "notes": "M1 基线已验证；M3/M4 修订（移除 Reloaded.Memory 家族、禁止移植 GPL/AGPL 参考实现、落盘 THIRD-PARTY-NOTICES.txt、零 Copyleft 传递依赖审计及每周只读 Release Build Check 40 位 SHA/NSIS 3.13 钉扎）已通过 M3-A-01/07/17/21 复验"
     },
     {
       "id": "NFR-08",
@@ -1178,7 +1178,7 @@
         "M3-A-22",
         "M3-M-03"
       ],
-      "notes": "M3-W10~W12 自动化用例 M3-A-19/20/21/22 已全绿通过（自包含打包、符号剥离、ECDSA P-256 DER 双端验签、每周发布工作流门禁、应用内更新器离线单测与公钥一致性门禁、零新增 NuGet 包）；合入 main 后真实工作流 dry-run 与首个正式版端到端更新 M3-M-03 / H-005 保持 not-run / pending"
+      "notes": "M3-W10~W12 自动化用例 M3-A-19/20/21/22 已全绿通过（NSIS 3.13 自包含打包、符号剥离、ECDSA P-256 DER 双端验签、只读 Option A 每周 Release Build Check 门禁、应用内更新器离线单测与公钥一致性门禁、零新增 NuGet 包）；首个正式版手动发布与端到端更新 M3-M-03 / H-005 保持 not-run / pending"
     }
   ]
 }

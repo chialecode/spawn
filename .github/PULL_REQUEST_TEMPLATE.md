@@ -14,7 +14,7 @@ Closes #
 
 ## 风险
 
-<!-- 进程隔离与反作弊边界、IPC 契约、spawn.db / Vault 数据兼容、许可证与文档登记表的影响；是否碰了高风险清单（docs/dev-rules/development-workflow.md#high-risk），碰了就加 risk:high 标签。 -->
+<!-- 进程隔离与反作弊边界、IPC 契约、spawn.db / Vault 数据兼容、许可证与文档新鲜度/追溯的影响；是否碰了高风险清单（docs/dev-rules/development-workflow.md#high-risk），碰了就加 risk:high 标签。 -->
 
 风险等级：低风险 / 高风险（选一，删掉另一项；高风险需加 `risk:high` 标签，完成审核前本机 dev 安装并等用户测试后合并）
 

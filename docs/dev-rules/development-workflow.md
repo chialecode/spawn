@@ -32,7 +32,7 @@
 ## 2. 每次改动的流程
 
 1. **开工**：`git status --short --branch`；从最新 `main` 切分支 `<type>/<issue号>-<简短描述>`（`feat`、`fix`、`chore`、`docs`、`refactor`、`test`、`ci`、`build`、`perf`）。跨模块或改公共契约（`Spawn.Contracts`、IPC、`spawn.db` Schema、反作弊联锁）的改动，先在 issue 里写清方案再动手。
-2. **实现**：严守 `Spawn.sln` 项目引用方向与 Clean Host 边界；完整实现正常流程与关键失败恢复路径；同步更新受影响的需求、设计、模块规格、`traceability.json` 与文档登记表。
+2. **实现**：严守 `Spawn.sln` 项目引用方向与 Clean Host 边界；完整实现正常流程与关键失败恢复路径；同步更新受影响的需求、设计、模块规格、`traceability.json` 与双语 `README`。
 3. **验证**：跑[分级快速门禁](quality-gates.md#gate-tiers) `python -B scripts/quick_gate.py`（常规改动默认走 Tier 1 快速子集，改动触及打包/资源/宿主 `.csproj`/发布签名路径时自动升级为全量；另提供 `--inner` 内循环与 `--full` 整套交付门禁）；发布前以及改到打包、安装、更新、签名或发布链路时跑 `python -B scripts/quick_gate.py --full`。
 4. **提交**：Conventional Commits（`feat: …`、`fix(trainer): …`），每个提交 `git commit -s`；用 `git add -u` 或显式路径暂存。一个 PR 只做一件事；PR 合并时 squash 成一个提交，分支里提交几次都可以。
 5. **PR**：push 后建 PR，按模板写关联 issue、做了什么、验证（用普通列表 `- ` 写命令 / 结果 / `not-run`，**不要在 PR 正文使用 `- [ ]` 任务列表复选框**，CI 状态由 GitHub Checks 原生跟踪；若某 PR 确含显式任务项，具备提 PR / 合并授权的 Agent 在收尾前须用 `gh pr edit` 将已完成项勾齐）、风险。碰了高风险清单就加 `risk:high` 标签。
@@ -84,7 +84,7 @@ python -B scripts/package.py --install-dev
 
 1. **一个 Agent 一个 issue 一个分支**：各自用独立工作区（`git worktree` 或独立克隆），互不在对方的分支上提交。
 2. **契约先行**：要并行改的模块共用的契约（`Directory.Packages.props`、`Spawn.Contracts` DTO、`Spawn.Core` 接口签名）先单独做成一个 PR 合并，再开始并行实现，避免各自臆造冲突的接口或包版本。
-3. **不重叠写**：同一时间只有一个进行中的 PR 修改 `Spawn.sln`、`Directory.Packages.props`、`document-registry.json` 或宿主装配入口；后来者等它合并后 rebase。
+3. **不重叠写**：同一时间只有一个进行中的 PR 修改 `Spawn.sln`、`Directory.Packages.props`、`docs/delivery/traceability.json` 或宿主装配入口；后来者等它合并后 rebase。
 4. **审查者只审不改**：审查者把问题写进 PR 评论，由作者修复；不直接改作者的分支。
 
 <a id="mvp-loop"></a>

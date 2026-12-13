@@ -1,5 +1,8 @@
 # 03 - Progress：游戏存档时间机器与可插拔修改器管家深度技术调研报告
 
+> [!NOTE]
+> **历史调研快照（只读参考）**：本文为 M1 前的上游调研归档，不构成当前实现契约（当前主线已升级 `.NET 11`、纯自定义无边框 WPF、零依赖 SigV4/WebDAV 与 `NamedPipeJsonRpc`，未引入 `WPF-UI`/`Minio`/`gRPC` 或 `Reloaded.Memory`）。现行规范以 `docs/design/`、`docs/modules/progress-saves-and-trainer.md` 与 `Directory.Packages.props` 为准。
+
 > **模块代号**：`Progress`（Save Time Machine & Pluggable Trainer Engine）
 > **目标平台**：Windows 10 / 11 x64（纯原生 C# / .NET 9 + WPF `lepoco/wpfui`，零 WebView 依赖，对齐全局技术栈）
 > **核心定位**：

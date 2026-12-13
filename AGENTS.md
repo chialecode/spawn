@@ -1,6 +1,6 @@
 # SPAWN：开发者与 AI Agent 工作入口
 
-本文是本仓库通用工作规则的入口，AI Agent（任何厂商）与程序员同样适用；`CLAUDE.md` 等工具专用文件只引用本文，不另写规则。子目录确有特殊约束时可补充嵌套 `AGENTS.md` 并登记进[文档登记表](docs/governance/document-registry.json)，不得复制根规则或削弱全局安全契约。
+本文是本仓库通用工作规则的入口，AI Agent（任何厂商）与程序员同样适用；`CLAUDE.md` 等工具专用文件只引用本文，不另写规则。子目录确有特殊约束时可补充嵌套 `AGENTS.md` 并纳入[文档治理政策](docs/governance/documentation-policy.md)校验，不得复制根规则或削弱全局安全契约。
 
 ## 开始工作
 
@@ -27,17 +27,17 @@
 | :--- | :--- |
 | 流程、提 PR、审查、合并、与用户交流、依赖与每周维护 | [开发流程](docs/dev-rules/development-workflow.md)、[Git 工作流](docs/dev-rules/git-workflow.md)、[质量门禁](docs/dev-rules/quality-gates.md)、[审查口径](REVIEW.md) |
 | 产品范围、优先级、里程碑验收 | [核心产品原则](docs/product-rules/core-product-principles.md)、[产品需求正本](docs/requirements/product-requirements.md)、[交付路线图](docs/engineering/delivery-plan.md) |
-| 文档增删、ADR 决策、清理、注册表 | [文档治理政策](docs/governance/documentation-policy.md)、[文档注册表](docs/governance/document-registry.json)、[已确认决策](docs/decisions/confirmed-decisions.md) |
+| 文档增删、ADR 决策、清理与机械门禁 | [文档治理政策](docs/governance/documentation-policy.md)、[质量门禁](docs/dev-rules/quality-gates.md)、[已确认决策](docs/decisions/confirmed-decisions.md) |
 | 本地文件、外部参考 | [本地文件与参考](docs/dev-rules/local-files-and-references.md) |
 | 建解决方案、引 NuGet 包、划分子工程依赖、上游风险 | [仓库地图](docs/dev-rules/repo-map.md)、[开源与架构规则](docs/dev-rules/architecture-and-open-source.md)、[技术选型与环境清单](docs/engineering/technology-selection.md)、[上游事项台账](docs/decisions/open-questions.md) |
 | 反作弊隔离、跨权限 IPC、提权、UIAccess 证书 | [IPC 与反作弊安全契约](docs/design/ipc-and-security-contracts.md)、[全景系统架构](docs/design/system-architecture.md)、[安全声明](SECURITY.md) |
 | SQLite `spawn.db`、CAS 仓库、硬链接、NTFS Junction、凭据、安装与更新 | [数据与安全规则](docs/dev-rules/data-and-security.md)、[数据模型与存储契约](docs/design/data-model.md) |
 | 五大业务域具体实现（S.P.A.W.N.） | [模块总览](docs/modules/README.md) 及对应规格：[Spawn 启动](docs/modules/spawn-launcher.md) / [Nexus Mod](docs/modules/nexus-mods-and-utilities.md) / [Progress 存档修改器](docs/modules/progress-saves-and-trainer.md) / [Achievement 成就弹窗](docs/modules/achievement-and-overlay.md) / [Workflow 代肝与蓝图](docs/modules/workflow-and-blueprint.md) |
-| WPF-UI 视觉、Nodify 蓝图画布、Overlay 主题与焦点 | [UI 设计规范](docs/design-rules/DESIGN.md)、[交互与工作流设计](docs/design/interaction-and-workflows.md) |
+| 原生 WPF 视觉、蓝图画布（M6 规划）、Overlay 主题与焦点 | [UI 设计规范](docs/design-rules/DESIGN.md)、[交互与工作流设计](docs/design/interaction-and-workflows.md) |
 
 ## 必须坚守的工程与安全红线
 
-- **100% 纯原生技术栈**：桌面与覆盖层锁定 C# `.NET 11`（`net11.0-windows`，随受支持的 `.NET` 稳定版本演进）+ `WPF` + `lepoco/wpfui` + `miroiu/nodify` + `SkiaSharp` + `DirectComposition`，严禁引入 WebView2、Electron、CEF 或前端混合框架（[ADR-0002](docs/decisions/0002-pure-native-wpf-and-nodify-ui-stack.md)）。
+- **100% 纯原生技术栈**：桌面与覆盖层锁定 C# `.NET 11`（`net11.0-windows`，随受支持的 `.NET` 稳定版本演进）+ 纯原生自定义 `WPF`（`WindowChrome` + `DwmWindowFrameHelper` + 原生 Win32 托盘）+ `CommunityToolkit.Mvvm` + `SkiaSharp`（实际引入依赖统一以 `Directory.Packages.props` 为准；`miroiu/nodify` 仅作 `M6` 蓝图画布规划选型、`DirectComposition` 属未来可选高权限覆盖层通道，当前主线未引入 `WPF-UI`、`Nodify` 或 `H.NotifyIcon`），严禁引入 WebView2、Electron、CEF 或前端混合框架（[ADR-0002](docs/decisions/0002-pure-native-wpf-and-nodify-ui-stack.md)）。
 - **Clean Host 零敏感 API 与反作弊 15s 冷却**：`Spawn.Host.exe` 与 `Spawn.OverlayHost.exe` 严禁直接或传递引用内存读写、远程线程、全局低级钩子或重型机器视觉/修改器库（`OpenCvSharp4`、`Sdcb.PaddleOCR`、`Iced`、`Maa.Framework` 仅限独立 Worker 子工程引用；传递污染 `GPL-3.0` 的 `Reloaded.Memory` 家族全仓禁止，见 [ADR-0006](docs/decisions/0006-m3-external-trainer-manager-elevation-and-ipc.md)），必须通过 `Spawn.Architecture.GateTests` 的 `PEReader` IAT 静态审计；主进程查询进程路径一律使用 `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION = 0x1000)`。`Tier 2/3` 受保护网游启动前强制清场并锁定高敏 Worker，退出后必须确认反作弊守护进程消亡且走完 **15 秒余温冷却窗口** 方可解锁（[ADR-0003](docs/decisions/0003-anti-cheat-guard-and-process-isolation.md)）。
 - **非侵入可逆文件与防丢档**：① `spawn.db`（SQLite WAL）严禁放入网盘同步目录，跨端同步只传不可变 `32MB SPPK Packfile` 与 JSON 清单并按 `ParentSnapshotId` 祖先链防覆盖；② Mod 可变配置严禁走硬链接，必须独立物理副本 + `XxHash3` 退出回收；③ 摘除存档槽 NTFS Directory Junction 时严禁递归删除，必须用非递归 `RemoveDirectoryW` / `DirectoryInfo.Delete(recursive: false)`；④ 游戏追踪 `JobObject` **严禁设置** `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`，而 Worker 托管外部修改器/子脚本的专用 Job **必须设置**该标志。
 - **通道与数据目录隔离**：路径、通道名与凭据命名空间统一用小写 `spawn`（正式版，`%LOCALAPPDATA%\spawn`）与 `spawn-dev`（开发版与源码运行，`%LOCALAPPDATA%\spawn-dev`，可用 `SPAWN_DATA_DIR` 覆盖）。自动化测试与 `quick_gate.py` 必须重定向到临时目录（安装演练身份 `spawn-dev-test` / `spawn-test`），严禁读写正式版或开发版真实数据（[安装与数据隔离](docs/dev-rules/data-and-security.md#install-and-data-locations)）。开发版永不自查更新，由 Agent 在请用户审核 PR 前于 PR 分支预装供实测，并在每次合并进 `main` 后同步本机安装；正式版由只读每周构建校验流水线（`Release Build Check`）验证构建与 7 天产物留存，并由用户授权手动发布及支持应用内签名自动更新（[ADR-0007](docs/decisions/0007-weekly-release-and-signed-in-app-update.md)）。

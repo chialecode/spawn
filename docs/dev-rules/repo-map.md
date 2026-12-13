@@ -14,7 +14,7 @@
 | `docs/requirements/`、`docs/decisions/`、`docs/design/`、`docs/engineering/`、`docs/delivery/`、`docs/evidence/` | `M1`~`M4` 已建立 | 产品需求正本、`ADR-0001~0007` 与 `D-01~D-38` 决策台账、系统架构/数据/IPC 契约、开源选型与环境清单、里程碑路线图、追踪矩阵与阶段验证报告 |
 | `docs/modules/`、`docs/research/` | `M1` 已建立 | S.P.A.W.N. 五大领域模块正式实现规格书（`active`）及 M1 前只读历史技术调研快照（`reference`） |
 | `assets/`、`installer/`、`release-keys/` | `M2`~`M3` 已建立 | 双通道应用图标（`icon.svg`/`icon-dev.svg` 与 `.ico`/`.png`）、NSIS 3.13 按用户免提权安装脚本（`installer/spawn.nsi`，[D-35](../decisions/confirmed-decisions.md#d-35)）及 ECDSA P-256 应用内更新公钥（`release-keys/98ada0750903e1ab.pub.pem`） |
-| `scripts/` | `M1`~`M4` 已建立 | 零外部依赖 Python 3.12+ 门禁、打包与发布脚本：`check_docs.py`、`test_check_docs.py`、`test_workflows.py`、`quick_gate.py`、`generate_icons.py`、`package.py`、`test_package.py`、`release.py`、`sign_update.cs`、`test_release.py` |
+| `scripts/` | `M1`~`M4` 已建立 | 零外部依赖 Python 3.12+ 门禁、打包与发布脚本：`check_docs.py`、`test_check_docs.py`、`test_workflows.py`、`quick_gate.py`、`test_quick_gate.py`、`generate_icons.py`、`test_generate_icons.py`、`fetch_nsis.py`、`test_fetch_nsis.py`、`capture_docs_shots.py`、`package.py`、`test_package.py`、`release.py`、`sign_update.cs`、`test_release.py` |
 | `src/`、`tests/`、`Directory.Build.props`、`Directory.Packages.props`、`global.json`、`Spawn.sln` | `M2` 已建立并按阶段扩充 | 纯原生 `.NET 11` 多进程物理隔离源码树、中央包版本管理（CPM）与 `PEReader` 架构门禁测试 |
 | `.local/`、`SPAWN_Vault/`、`bin/`、`obj/`、`dist/` | `.gitignore` 忽略 | 本地隔离开发数据、门禁测试原始日志、构建中间产物与安装包暂存目录（严禁提交入库） |
 

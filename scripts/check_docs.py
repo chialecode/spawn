@@ -23,6 +23,7 @@ import re
 import subprocess
 import sys
 from urllib.parse import unquote, urlsplit
+import xml.etree.ElementTree as ET
 
 
 EXCLUDED_DIRS = {
@@ -143,6 +144,18 @@ CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
 CE_EXTERNAL_DOWNLOAD_URL_RE = re.compile(
     r"https?://[^\s)\"'>]*(?:cheatengine\.org|github\.com/cheat-engine)",
     re.I,
+)
+BANNED_NUGET_PACKAGE_PREFIXES = (
+    "reloaded",
+    "sevenzipextractor",
+    "sevenzipsharp",
+    "squid-box.sevenzipsharp",
+    "keystone",
+    "keystoneengine",
+    "memory.dll",
+    "minhook",
+    "easyhook",
+    "squalr",
 )
 
 FORBIDDEN_FILE_PATTERNS = (
@@ -795,6 +808,260 @@ def _check_bilingual_readme_parity_and_compliance(
                     )
 
 
+def _check_third_party_notices_coverage(root: Path, errors: list[str]) -> None:
+    """Guard 5: Every NuGet PackageVersion in Directory.Packages.props must be attributed in THIRD-PARTY-NOTICES.txt."""
+    props_path = root / "Directory.Packages.props"
+    notices_path = root / "THIRD-PARTY-NOTICES.txt"
+    if not props_path.is_file() or not notices_path.is_file():
+        return
+    try:
+        props_text = props_path.read_text(encoding="utf-8-sig")
+        notices_text = notices_path.read_text(encoding="utf-8-sig")
+    except OSError as exc:
+        errors.append(f"THIRD-PARTY-NOTICES.txt: unreadable ({exc})")
+        return
+
+    try:
+        xml_root = ET.fromstring(props_text)
+    except ET.ParseError as exc:
+        errors.append(f"Directory.Packages.props: invalid XML ({exc})")
+        return
+
+    declared_packages: list[str] = []
+    seen_lower: set[str] = set()
+    for elem in xml_root.iter():
+        if elem.tag.split("}")[-1] != "PackageVersion":
+            continue
+        pkg_id = (elem.attrib.get("Include") or "").strip()
+        if not pkg_id:
+            continue
+        lower = pkg_id.lower()
+        if lower in seen_lower:
+            continue
+        seen_lower.add(lower)
+        declared_packages.append(pkg_id)
+
+    for pkg_id in declared_packages:
+        lower = pkg_id.lower()
+        if any(lower == pref or lower.startswith(pref + ".") for pref in BANNED_NUGET_PACKAGE_PREFIXES):
+            errors.append(f"Directory.Packages.props: banned copyleft/memory-hook NuGet package '{pkg_id}'")
+        pkg_re = re.compile(rf"(?<![A-Za-z0-9_.-]){re.escape(pkg_id)}(?![A-Za-z0-9_.-])", re.I)
+        if not pkg_re.search(notices_text):
+            errors.append(
+                f"THIRD-PARTY-NOTICES.txt: missing attribution for NuGet package '{pkg_id}' "
+                "declared in Directory.Packages.props"
+            )
+
+
+def _validate_allowed_public_key_pem(rel: str, pem_bytes: bytes, errors: list[str], *, prefix: str = "") -> None:
+    try:
+        pem_text = pem_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        errors.append(f"{prefix}{rel}: failed to read UTF-8 public key PEM ({exc})")
+        return
+    if pem_bytes.startswith(b"\xef\xbb\xbf"):
+        errors.append(f"{prefix}{rel}: public key PEM must not contain UTF-8 BOM")
+    if "\r" in pem_text:
+        errors.append(f"{prefix}{rel}: public key PEM must use LF line endings")
+    if "PRIVATE KEY" in pem_text.upper():
+        errors.append(f"{prefix}{rel}: allowed public key PEM must NEVER contain a private key")
+    if not (
+        pem_text.startswith("-----BEGIN PUBLIC KEY-----\n")
+        and pem_text.rstrip("\n").endswith("-----END PUBLIC KEY-----")
+    ):
+        errors.append(f"{prefix}{rel}: allowed PEM must be a strict SubjectPublicKeyInfo PUBLIC KEY block")
+    elif rel.startswith("release-keys/") and rel.endswith(".pub.pem"):
+        expected_key_id = Path(rel).name.removesuffix(".pub.pem")
+        b64_body = "".join(
+            ln.strip() for ln in pem_text.splitlines() if ln.strip() and not ln.startswith("-----")
+        )
+        try:
+            actual_key_id = hashlib.sha256(base64.b64decode(b64_body, validate=True)).hexdigest()[:16]
+        except ValueError as exc:
+            errors.append(f"{prefix}{rel}: invalid base64 in public key PEM ({exc})")
+        else:
+            if actual_key_id != expected_key_id:
+                errors.append(
+                    f"{prefix}{rel}: public key filename keyId {expected_key_id!r} "
+                    f"does not match SPKI SHA-256 prefix {actual_key_id!r}"
+                )
+
+
+def _is_scannable_text_path(rel: str) -> bool:
+    name = rel.rsplit("/", 1)[-1]
+    suffix = Path(name).suffix.lower()
+    is_named_config = name in {".editorconfig", ".gitattributes", ".gitignore", "LICENSE"}
+    return suffix in TEXT_EXTENSIONS or is_named_config
+
+
+def _scan_text_hygiene(
+    rel: str,
+    raw_content: str,
+    forbidden_terms: list[tuple[str, re.Pattern[str], bool]],
+    errors: list[str],
+    *,
+    prefix: str = "",
+) -> None:
+    if rel == "scripts/check_docs.py":
+        return
+    for label, pattern in HYGIENE_PATTERNS:
+        found_match = pattern.search(raw_content)
+        if found_match:
+            line_no = raw_content.count("\n", 0, found_match.start()) + 1
+            errors.append(f"{prefix}{rel}:{line_no}: forbidden {label}")
+
+    if (rel in {"README.md", "README.en.md"} or rel.startswith("docs/guides/")) and prefix:
+        if CE_EXTERNAL_DOWNLOAD_URL_RE.search(raw_content):
+            errors.append(
+                f"{prefix}{rel}: forbidden external Cheat Engine download/homepage URL (strict Mode C compliance)"
+            )
+
+    if forbidden_terms:
+        stripped_urls_text = EXTERNAL_URL_STRIP_RE.sub(" ", raw_content)
+        stripped_urls_lower = stripped_urls_text.lower()
+        raw_lower = raw_content.lower()
+        for term, term_re, strip_urls in forbidden_terms:
+            haystack_lower = stripped_urls_lower if strip_urls else raw_lower
+            if term.isascii() and term.lower() not in haystack_lower:
+                continue
+            haystack = stripped_urls_text if strip_urls else raw_content
+            found_term = term_re.search(haystack)
+            if found_term:
+                line_no = haystack.count("\n", 0, found_term.start()) + 1
+                errors.append(f"{prefix}{rel}:{line_no}: forbidden reference or sibling repository name ({term})")
+
+
+def _read_git_index_blobs(root: Path, oids: list[str]) -> dict[str, bytes]:
+    """Read staged git blobs in a single batched `git cat-file --batch` invocation (never per-file `git show`)."""
+    unique_oids = list(dict.fromkeys(oids))
+    if not unique_oids:
+        return {}
+    batch_input = ("\n".join(unique_oids) + "\n").encode("ascii")
+    try:
+        proc = subprocess.run(
+            ["git", "cat-file", "--batch"],
+            cwd=root,
+            env=_clean_git_env(),
+            input=batch_input,
+            capture_output=True,
+            creationflags=CREATE_NO_WINDOW,
+            check=False,
+        )
+    except OSError:
+        return {}
+    if proc.returncode != 0 or not proc.stdout:
+        return {}
+
+    buf = proc.stdout
+    pos = 0
+    total_len = len(buf)
+    blobs: dict[str, bytes] = {}
+    while pos < total_len:
+        nl = buf.find(b"\n", pos)
+        if nl < 0:
+            break
+        header = buf[pos:nl].decode("ascii", errors="replace").strip()
+        pos = nl + 1
+        if not header:
+            continue
+        parts = header.split()
+        if len(parts) >= 2 and parts[1] == "missing":
+            continue
+        if len(parts) < 3:
+            break
+        oid, kind, size_str = parts[0], parts[1], parts[2]
+        try:
+            size = int(size_str)
+        except ValueError:
+            break
+        if pos + size > total_len:
+            break
+        payload = buf[pos : pos + size]
+        pos += size
+        if pos < total_len and buf[pos : pos + 1] == b"\n":
+            pos += 1
+        if kind == "blob":
+            blobs[oid] = payload
+    return blobs
+
+
+def _scan_git_index_snapshots(
+    root: Path,
+    forbidden_terms: list[tuple[str, re.Pattern[str], bool]],
+    errors: list[str],
+) -> int:
+    """Scan Git Index staged snapshots in batch so staged-only leaks cannot slip past a clean working tree."""
+    if not (root / ".git").exists():
+        return 0
+    try:
+        proc = subprocess.run(
+            ["git", "ls-files", "--stage", "-z"],
+            cwd=root,
+            env=_clean_git_env(),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            creationflags=CREATE_NO_WINDOW,
+            check=False,
+        )
+    except OSError:
+        return 0
+    if proc.returncode != 0 or not proc.stdout:
+        return 0
+
+    staged_entries: list[tuple[str, str]] = []
+    oids_to_fetch: list[str] = []
+
+    for raw_entry in proc.stdout.split(b"\x00"):
+        if not raw_entry:
+            continue
+        tab_idx = raw_entry.find(b"\t")
+        if tab_idx <= 0:
+            continue
+        meta = raw_entry[:tab_idx].decode("ascii", errors="replace").split()
+        if len(meta) < 3:
+            continue
+        mode, oid = meta[0], meta[1]
+        if mode == "160000":
+            continue
+        rel = raw_entry[tab_idx + 1 :].decode("utf-8", errors="surrogateescape").replace("\\", "/")
+        parts = rel.split("/")
+        if any(part in EXCLUDED_DIRS or part.lower().startswith("benchmarkdotnet") for part in parts[:-1]):
+            continue
+
+        if rel in ALLOWED_PUBLIC_KEY_PEMS:
+            staged_entries.append((rel, oid))
+            oids_to_fetch.append(oid)
+            continue
+
+        for forbidden_pat in FORBIDDEN_FILE_PATTERNS:
+            if forbidden_pat.search(rel):
+                errors.append(f"[staged] {rel}: forbidden sensitive, certificate, or database file in repository")
+                break
+
+        if _is_scannable_text_path(rel) and rel != "scripts/check_docs.py":
+            staged_entries.append((rel, oid))
+            oids_to_fetch.append(oid)
+
+    blobs = _read_git_index_blobs(root, oids_to_fetch)
+    scanned_staged = 0
+    for rel, oid in staged_entries:
+        raw_bytes = blobs.get(oid)
+        if raw_bytes is None:
+            continue
+        if rel in ALLOWED_PUBLIC_KEY_PEMS:
+            _validate_allowed_public_key_pem(rel, raw_bytes, errors, prefix="[staged] ")
+            scanned_staged += 1
+            continue
+        try:
+            raw_content = raw_bytes.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            continue
+        scanned_staged += 1
+        _scan_text_hygiene(rel, raw_content, forbidden_terms, errors, prefix="[staged] ")
+
+    return scanned_staged
+
+
 def check_repository(
     root: Path,
     *,
@@ -1004,11 +1271,12 @@ def check_repository(
                 if not cid or cnt > 1:
                     errors.append(f"{stage_cases_rel}: invalid or duplicate case ID {cid!r}")
 
-    # 4c. Four zero-dep CI mechanical freshness guards.
+    # 4c. Five zero-dep CI mechanical freshness & compliance guards.
     _check_toolchain_parity(root, md_docs, errors)
     _check_schema_version_parity(root, md_docs, errors, require_readme_citation=check_registry)
     _check_anti_ghost_dependencies(root, md_docs, errors)
     _check_bilingual_readme_parity_and_compliance(root, md_docs, errors)
+    _check_third_party_notices_coverage(root, errors)
 
     workflows_dir = root / ".github" / "workflows"
     if workflows_dir.is_dir():
@@ -1035,83 +1303,39 @@ def check_repository(
                 ".github/PULL_REQUEST_TEMPLATE.md: must use plain '-' bullets without '- [ ]' / '- [x]' tasklist checkboxes"
             )
 
-    # 5. Repository file & text hygiene scan.
+    # 5. Repository file & text hygiene scan (working tree + batched Git Index dual-snapshot).
     forbidden_terms, _info_msg = load_forbidden_repo_terms(root, ref_dir_override)
     scanned_text_count = 0
     for rel, fpath in all_files:
         if rel in ALLOWED_PUBLIC_KEY_PEMS:
             try:
                 pem_bytes = fpath.read_bytes()
-                pem_text = pem_bytes.decode("utf-8")
-            except (OSError, UnicodeDecodeError) as exc:
+            except OSError as exc:
                 errors.append(f"{rel}: failed to read UTF-8 public key PEM ({exc})")
             else:
-                if pem_bytes.startswith(b"\xef\xbb\xbf"):
-                    errors.append(f"{rel}: public key PEM must not contain UTF-8 BOM")
-                if "\r" in pem_text:
-                    errors.append(f"{rel}: public key PEM must use LF line endings")
-                if "PRIVATE KEY" in pem_text.upper():
-                    errors.append(f"{rel}: allowed public key PEM must NEVER contain a private key")
-                if not (
-                    pem_text.startswith("-----BEGIN PUBLIC KEY-----\n")
-                    and pem_text.rstrip("\n").endswith("-----END PUBLIC KEY-----")
-                ):
-                    errors.append(f"{rel}: allowed PEM must be a strict SubjectPublicKeyInfo PUBLIC KEY block")
-                elif rel.startswith("release-keys/") and rel.endswith(".pub.pem"):
-                    expected_key_id = Path(rel).name.removesuffix(".pub.pem")
-                    b64_body = "".join(
-                        ln.strip() for ln in pem_text.splitlines() if ln.strip() and not ln.startswith("-----")
-                    )
-                    try:
-                        actual_key_id = hashlib.sha256(base64.b64decode(b64_body, validate=True)).hexdigest()[:16]
-                    except ValueError as exc:
-                        errors.append(f"{rel}: invalid base64 in public key PEM ({exc})")
-                    else:
-                        if actual_key_id != expected_key_id:
-                            errors.append(
-                                f"{rel}: public key filename keyId {expected_key_id!r} does not match SPKI SHA-256 prefix {actual_key_id!r}"
-                            )
+                _validate_allowed_public_key_pem(rel, pem_bytes, errors)
         else:
             for forbidden_pat in FORBIDDEN_FILE_PATTERNS:
                 if forbidden_pat.search(rel):
                     errors.append(f"{rel}: forbidden sensitive, certificate, or database file in repository")
 
-        suffix = fpath.suffix.lower()
-        is_named_config = fpath.name in {".editorconfig", ".gitattributes", ".gitignore", "LICENSE"}
-        if suffix not in TEXT_EXTENSIONS and not is_named_config:
+        if not _is_scannable_text_path(rel):
             continue
         try:
             raw_content = fpath.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError):
             continue
         scanned_text_count += 1
-        if rel == "scripts/check_docs.py":
-            continue
-        for label, pattern in HYGIENE_PATTERNS:
-            found_match = pattern.search(raw_content)
-            if found_match:
-                line_no = raw_content.count("\n", 0, found_match.start()) + 1
-                errors.append(f"{rel}:{line_no}: forbidden {label}")
+        _scan_text_hygiene(rel, raw_content, forbidden_terms, errors)
 
-        if forbidden_terms:
-            stripped_urls_text = EXTERNAL_URL_STRIP_RE.sub(" ", raw_content)
-            stripped_urls_lower = stripped_urls_text.lower()
-            raw_lower = raw_content.lower()
-            for term, term_re, strip_urls in forbidden_terms:
-                haystack_lower = stripped_urls_lower if strip_urls else raw_lower
-                if term.isascii() and term.lower() not in haystack_lower:
-                    continue
-                haystack = stripped_urls_text if strip_urls else raw_content
-                found_term = term_re.search(haystack)
-                if found_term:
-                    line_no = haystack.count("\n", 0, found_term.start()) + 1
-                    errors.append(f"{rel}:{line_no}: forbidden reference or sibling repository name ({term})")
+    staged_scanned_count = _scan_git_index_snapshots(root, forbidden_terms, errors)
 
     stats = {
         "markdown": len(md_docs),
         "json": len(governed_json_paths),
         "requirements": len(set(defined_reqs)),
         "scanned_files": scanned_text_count,
+        "staged_files": staged_scanned_count,
     }
     return errors, stats
 

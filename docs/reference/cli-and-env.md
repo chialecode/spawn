@@ -27,7 +27,7 @@
 
 | 环境变量 | 默认值 / 生效条件 | 作用说明 |
 | :--- | :--- | :--- |
-| `SPAWN_DATA_DIR` | 未设置时按通道落盘 `%LOCALAPPDATA%\<identity>` | 覆盖本地数据根目录；设置后自动切换为隔离模式（默认身份 `spawn-test`），绝不触碰正式版或开发版数据 |
+| `SPAWN_DATA_DIR` | 未设置时依次检查 `<app_root>\.spawn-portable`（便携模式 `<app_root>\data`）或 `%LOCALAPPDATA%\<identity>` | 覆盖本地数据根目录；设置后自动切换为隔离模式（默认身份 `spawn-test`），绝不触碰正式版或开发版数据 |
 | `SPAWN_VAULT_DIR` | 默认 `<DataRoot>\vault` | 单独重定向 `SPAWN_Vault` 内容寻址块仓库、成就图标与修改器沙箱根目录 |
 | `SPAWN_CHANNEL` | 由编译期通道属性决定（`release` / `dev` / `source`） | 供测试与源码运行场景覆盖通道标识（已签名正式版以编译常量为准） |
 | `SPAWN_IDENTITY` | 正式版 `spawn` / 开发与源码 `spawn-dev` | 覆盖默认实例身份名（优先级低于 `--identity` 参数） |
@@ -50,7 +50,7 @@
 | 环境变量 | 作用说明 |
 | :--- | :--- |
 | `SPAWN_REFERENCE_DIR` | 覆盖 `scripts/check_docs.py` 查找只读本地参考索引的目录路径 |
-| `SPAWN_MAKENSIS_PATH` | 显式指定 `makensis.exe` 路径（未设置时 `scripts/package.py` 自动查找锁定版 `.tools/nsis-3.13`） |
+| `SPAWN_MAKENSIS_PATH` | 显式指定 `makensis.exe` 路径（未设置时 `scripts/fetch_nsis.py` 与 `scripts/package.py` 自动查找锁定版 `.tools/nsis-3.13`） |
 | `SPAWN_UPDATE_SIGNING_KEY` | 供正式版发布流程（`scripts/release.py --build`）读取 ECDSA P-256 签名私钥（严禁提交至仓库） |
 
 ---
@@ -62,7 +62,7 @@ SPAWN 采用每用户无提权安装（NSIS 3.13，`RequestExecutionLevel user`�
 | 维度 | 正式版（`spawn`） | 开发版 / 源码运行（`spawn-dev`） | 自动化演练身份 |
 | :--- | :--- | :--- | :--- |
 | **安装目录** | `%LOCALAPPDATA%\Programs\spawn` | `%LOCALAPPDATA%\Programs\spawn-dev` | 临时隔离目录 |
-| **数据根目录** | `%LOCALAPPDATA%\spawn` | `%LOCALAPPDATA%\spawn-dev` | `SPAWN_DATA_DIR` 临时目录 |
+| **数据根目录** | `%LOCALAPPDATA%\spawn`（便携标记 `.spawn-portable` 存在时落 `<app_root>\data`） | `%LOCALAPPDATA%\spawn-dev`（便携标记 `.spawn-portable` 存在时落 `<app_root>\data`） | `SPAWN_DATA_DIR` 临时目录 |
 | **单实例互斥量** | `spawn-instance` | `spawn-dev-instance` | `<identity>-instance` |
 | **控制命名管道** | `spawn-control` | `spawn-dev-control` | `<identity>-control` |
 | **应用内自动更新** | 支持 ECDSA P-256 签名校验与自动更新 | 永不自查更新（由开发流程手动重装） | 关闭 |
@@ -74,6 +74,7 @@ SPAWN 采用每用户无提权安装（NSIS 3.13，`RequestExecutionLevel user`�
 %LOCALAPPDATA%\spawn[-dev]\
 ├── db\spawn.db                      # SQLite WAL Schema v6（严禁放入网盘同步目录）
 ├── config\                          # anticheat-guard-state.json / update-restart-state.json
+├── backups\pre-update\              # 应用内更新前自动原子快照（排除 secrets/credentials、拒绝符号链接逃逸）
 ├── secrets\*.sec                    # Windows DPAPI 绑定通道熵加密的本机凭据（S3/WebDAV/Steam Key）
 ├── artwork\                         # 按游戏分目录缓存的封面与图标
 ├── cache\                           # gbe_fork / trainers / updates 下载与校验缓存
@@ -121,10 +122,11 @@ SPAWN 采用每用户无提权安装（NSIS 3.13，`RequestExecutionLevel user`�
 
 | 命令 | 用途 |
 | :--- | :--- |
-| `python -B scripts/check_docs.py` | Gen-2 文档治理、相对链接/锚点、需求追溯、四项新鲜度守卫与公开卫生（含动态同级仓检测）门禁 |
-| `python -B scripts/quick_gate.py` | 日常分级本地质量门禁（默认 `auto` 按变更路径自动升级；支持 `--fast`、`--inner`、`--full`） |
+| `python -B scripts/check_docs.py` | Gen-2 文档治理、相对链接/锚点、需求追溯、新鲜度与 `THIRD-PARTY-NOTICES.txt` 覆盖守卫、工作区 + Git Index 双快照公开卫生门禁 |
+| `python -B scripts/quick_gate.py` | 日常分级本地质量门禁（默认 `auto` 按变更路径与项目反向依赖裁剪测试；支持 `--fast`、`--inner`、`--full`、`--ci-scope`） |
+| `python -B scripts/fetch_nsis.py` | 独立零第三方依赖 NSIS 3.13 SHA-256 校验拉取器（防 Zip-Slip 原子解压至 `.tools/nsis-3.13`） |
 | `python -B scripts/capture_docs_shots.py` | 使用 100% 合成数据离屏渲染并导出 `docs/assets/*.png`（`--check` 仅在临时目录验图不改工作树） |
-| `python -B scripts/package.py --help` | 构建每用户无 UAC NSIS 3.13 安装包，支持 `--channel`、`--identity`、`--install`、`--uninstall`、`--fetch-nsis`、`--check-nsis` |
+| `python -B scripts/package.py --help` | 构建每用户无 UAC NSIS 3.13 安装包，支持 `--channel`、`--identity`、`--install`、`--uninstall`、`--fetch-nsis`、`--check-nsis`、`--verify-receipt` |
 | `python -B scripts/release.py --help` | 正式版发布规划与签名构建辅助（`--plan` / `--build`） |
 | `python -B scripts/generate_icons.py --check` | 校验双通道品牌图标（正式版 / 琥珀色 `DEV` 版）SVG 与栅格产物一致性 |
 | `python -B -m unittest discover -s scripts -p "test_*.py"` | 运行全部 Python 门禁、工作流契约、打包与发布脚本离线单元测试 |

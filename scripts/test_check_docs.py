@@ -282,6 +282,95 @@ class FreshnessGuardTests(FixtureCase):
         )
         self.assertFlags("forbidden external Cheat Engine download/homepage URL", self.run_check())
 
+    def test_third_party_notices_covers_all_directory_packages_props(self) -> None:
+        self.write(
+            "Directory.Packages.props",
+            (
+                "<Project><ItemGroup>\n"
+                "  <!-- <PackageVersion Include=\"CommentedOutPkg\" Version=\"1.0.0\" /> -->\n"
+                "  <PackageVersion Include=\"SkiaSharp\" Version=\"4.158.0\" />\n"
+                "  <PackageVersion Include=\"Blake3\" Version=\"3.0.2\" />\n"
+                "</ItemGroup></Project>\n"
+            ),
+        )
+        self.write("THIRD-PARTY-NOTICES.txt", "Notices:\n- SkiaSharp (MIT)\n- Blake3 (BSD-2-Clause)\n")
+        self.assertEqual(self.run_check(), [])
+
+        # Removing one attribution must fail the coverage guard.
+        self.write("THIRD-PARTY-NOTICES.txt", "Notices:\n- SkiaSharp (MIT)\n")
+        self.assertFlags("THIRD-PARTY-NOTICES.txt: missing attribution for NuGet package 'Blake3'", self.run_check())
+
+        # Banned copyleft/hook prefix in Directory.Packages.props must also fail.
+        self.write(
+            "Directory.Packages.props",
+            '<Project><ItemGroup><PackageVersion Include="Reloaded.Memory" Version="9.0.0" /></ItemGroup></Project>\n',
+        )
+        self.write("THIRD-PARTY-NOTICES.txt", "Notices:\n- Reloaded.Memory\n")
+        self.assertFlags("banned copyleft/memory-hook NuGet package 'Reloaded.Memory'", self.run_check())
+
+
+class GitIndexDualSnapshotTests(FixtureCase):
+    def test_staged_only_leak_caught_via_batched_cat_file_without_git_show(self) -> None:
+        if not shutil.which("git"):
+            self.skipTest("git executable not available")
+
+        git_env = _clean_git_env()
+
+        def run_git(*args: str) -> None:
+            proc = subprocess.run(
+                ["git", *args],
+                cwd=self.root,
+                env=git_env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=CREATE_NO_WINDOW,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, f"git {args} failed: {proc.stderr}")
+
+        run_git("init", "-b", "main")
+        run_git("config", "user.name", "Fixture User")
+        run_git("config", "user.email", "fixture@example.invalid")
+
+        # Stage a file containing a forbidden Windows user path and a staged forbidden .db path,
+        # then clean the working tree so the leak exists ONLY inside the Git Index.
+        leaked_path = "C:" + "\\Users\\demo\\staged-only.txt"
+        self.write("docs/guide.md", GOOD_GUIDE + f"\nStaged only path: {leaked_path}\n")
+        self.write("README.md", GOOD_README)
+        self.write("scratch/cached.db", "", raw=b"SQLite format 3\x00")
+        run_git("add", "README.md", "docs/guide.md", "scratch/cached.db")
+
+        # Overwrite working tree to be completely clean and remove cached.db from working tree.
+        self.write("docs/guide.md", GOOD_GUIDE)
+        (self.root / "scratch" / "cached.db").unlink()
+
+        invoked_git_cmds: list[list[str]] = []
+        real_run = check_docs.subprocess.run
+
+        def spy_run(cmd, *args, **kwargs):
+            if isinstance(cmd, (list, tuple)) and cmd and cmd[0] == "git":
+                invoked_git_cmds.append([str(part) for part in cmd])
+            return real_run(cmd, *args, **kwargs)
+
+        with mock.patch.object(check_docs.subprocess, "run", side_effect=spy_run):
+            errors, stats = check_docs.check_repository(self.root, check_registry=False)
+
+        self.assertGreaterEqual(stats["staged_files"], 2)
+        self.assertFlags("[staged] docs/guide.md:", errors)
+        self.assertFlags("Windows user profile absolute path", errors)
+        self.assertFlags("[staged] scratch/cached.db: forbidden sensitive, certificate, or database file", errors)
+
+        # Verify batched cat-file --batch was used once and per-file `git show` was NEVER invoked.
+        self.assertFalse(
+            any(len(cmd) >= 2 and cmd[1] == "show" for cmd in invoked_git_cmds),
+            f"per-file git show must never be called, got {invoked_git_cmds!r}",
+        )
+        cat_file_calls = [cmd for cmd in invoked_git_cmds if cmd[:3] == ["git", "cat-file", "--batch"]]
+        self.assertEqual(len(cat_file_calls), 1, f"expected single batched cat-file call, got {invoked_git_cmds!r}")
+
 
 class HygieneTests(FixtureCase):
     def test_windows_user_profile_path(self) -> None:

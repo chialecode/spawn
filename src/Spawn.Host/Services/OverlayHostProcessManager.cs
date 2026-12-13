@@ -15,13 +15,14 @@ public sealed class OverlayHostProcessManager : IAsyncDisposable
     private readonly SpawnPaths _paths;
     private readonly IOverlayIpcClient _rawClient;
     private readonly Func<string?> _overlayExeResolver;
-    private readonly Func<ProcessStartInfo, Process?> _processStarter;
+    private readonly Func<ProcessStartInfo, Process?>? _processStarter;
     private readonly int _maxStartupPingAttempts;
     private readonly int _startupPollIntervalMs;
     private readonly SemaphoreSlim _launchLock = new(1, 1);
     private readonly bool _isHeadless;
 
     private Process? _spawnedProcess;
+    private ManagedChildProcessJob? _managedChildJob;
     private nint _registeredOverlayHwnd;
     private int _registeredOverlayPid;
     private Action<nint, int>? _onOverlayWindowReady;
@@ -74,7 +75,7 @@ public sealed class OverlayHostProcessManager : IAsyncDisposable
         _isHeadless = forceHeadlessOverride
                       ?? string.Equals(Environment.GetEnvironmentVariable("SPAWN_HEADLESS_TEST"), "1", StringComparison.OrdinalIgnoreCase);
         _overlayExeResolver = overlayExeResolver ?? ResolveOverlayExecutablePath;
-        _processStarter = processStarter ?? Process.Start;
+        _processStarter = processStarter;
         _maxStartupPingAttempts = Math.Clamp(maxStartupPingAttempts, 1, 50);
         _startupPollIntervalMs = Math.Clamp(startupPollIntervalMs, 10, 1000);
     }
@@ -139,18 +140,44 @@ public sealed class OverlayHostProcessManager : IAsyncDisposable
             psi.ArgumentList.Add(Environment.ProcessId.ToString());
 
             _spawnedProcess?.Dispose();
-            _spawnedProcess = _processStarter(psi);
-            if (_spawnedProcess is null)
+            _spawnedProcess = null;
+            _managedChildJob?.Dispose();
+            _managedChildJob = null;
+
+            if (_processStarter is not null)
             {
-                LastLaunchError = $"启动 {Path.GetFileName(exePath)} 失败：操作系统未返回有效进程句柄。";
-                return null;
+                _spawnedProcess = _processStarter(psi);
+                if (_spawnedProcess is null)
+                {
+                    LastLaunchError = $"启动 {Path.GetFileName(exePath)} 失败：操作系统未返回有效进程句柄。";
+                    return null;
+                }
+            }
+            else if (OperatingSystem.IsWindows())
+            {
+                string argLine = ManagedChildProcessJob.BuildArgumentString(psi.ArgumentList);
+                _managedChildJob = ManagedChildProcessJob.Launch(
+                    exePath,
+                    argLine,
+                    psi.WorkingDirectory,
+                    createNoWindow: true,
+                    hideWindow: true);
+            }
+            else
+            {
+                _spawnedProcess = Process.Start(psi);
+                if (_spawnedProcess is null)
+                {
+                    LastLaunchError = $"启动 {Path.GetFileName(exePath)} 失败：操作系统未返回有效进程句柄。";
+                    return null;
+                }
             }
 
             for (int attempt = 0; attempt < _maxStartupPingAttempts; attempt++)
             {
                 await Task.Delay(_startupPollIntervalMs, cancellationToken).ConfigureAwait(false);
 
-                if (TryCheckProcessExited(_spawnedProcess, out int exitCode))
+                if (TryCheckLaunchedProcessExited(out int exitCode))
                 {
                     LastLaunchError = $"Spawn.OverlayHost.exe 启动后提前退出（退出码 {exitCode}）。";
                     return null;
@@ -192,6 +219,22 @@ public sealed class OverlayHostProcessManager : IAsyncDisposable
             _registeredOverlayHwnd = (nint)reply.WindowHandle;
             _onOverlayWindowReady?.Invoke(_registeredOverlayHwnd, reply.ProcessId);
         }
+    }
+
+    private bool TryCheckLaunchedProcessExited(out int exitCode)
+    {
+        if (_managedChildJob is not null)
+        {
+            return _managedChildJob.TryCheckExited(out exitCode);
+        }
+
+        if (_spawnedProcess is not null)
+        {
+            return TryCheckProcessExited(_spawnedProcess, out exitCode);
+        }
+
+        exitCode = 0;
+        return false;
     }
 
     private static bool TryCheckProcessExited(Process proc, out int exitCode)
@@ -269,6 +312,8 @@ public sealed class OverlayHostProcessManager : IAsyncDisposable
             // Ignore IPC close race.
         }
 
+        _managedChildJob?.Dispose();
+        _managedChildJob = null;
         _spawnedProcess?.Dispose();
         _launchLock.Dispose();
     }

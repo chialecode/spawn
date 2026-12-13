@@ -87,62 +87,14 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          python - <<'PY'
-          import os
-          import subprocess
-
-          def is_docs_only_path(path: str) -> bool:
-              rel = path.strip().replace("\\", "/")
-              while rel.startswith("./"):
-                  rel = rel[2:]
-              if not rel:
-                  return False
-              if rel.endswith(".md"):
-                  return True
-              if rel.startswith("docs/assets/") and rel.lower().endswith((".png", ".svg")):
-                  return True
-              if rel.startswith(".github/ISSUE_TEMPLATE/"):
-                  return True
-              if rel.startswith("docs/delivery/") and rel.endswith(".json"):
-                  return True
-              return False
-
-          event = os.environ.get("EVENT_NAME", "")
-          base = os.environ.get("BASE_SHA", "")
-          head = os.environ.get("HEAD_SHA", "")
-          docs_only = False
-          reason = f"event={event}"
-
-          if event == "pull_request" and base and head:
-              try:
-                  raw = subprocess.check_output(
-                      ["git", "diff", "--name-only", f"{base}...{head}"],
-                      encoding="utf-8",
-                  )
-                  changed = [ln.strip() for ln in raw.splitlines() if ln.strip()]
-                  if changed and all(is_docs_only_path(p) for p in changed):
-                      docs_only = True
-                      reason = f"docs-only PR ({len(changed)} file(s))"
-                  else:
-                      reason = f"non-docs change detected ({len(changed)} file(s))"
-              except Exception as exc:
-                  docs_only = False
-                  reason = f"fail-open on git diff error: {exc}"
-
-          value = "true" if docs_only else "false"
-          print(f"scope: docs_only={value} ({reason})")
-          gh_out = os.environ.get("GITHUB_OUTPUT", "")
-          if gh_out:
-              with open(gh_out, "a", encoding="utf-8", newline="\n") as fh:
-                  fh.write(f"docs_only={value}\n")
-          PY
+        run: python -B scripts/quick_gate.py --ci-scope
 
       - name: Verify documentation governance and whitespace hygiene
         run: |
           python -B scripts/check_docs.py
           python -B scripts/test_check_docs.py
           python -B scripts/test_workflows.py
+          python -B scripts/test_quick_gate.py
           git diff --check
 
       - name: Set up .NET SDK
@@ -165,9 +117,12 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
         run: python -B scripts/test_release.py
 
-      - name: Packaging tooling unit tests (offline)
+      - name: Packaging, NSIS & icon tooling unit tests (offline)
         if: steps.scope.outputs.docs_only != 'true'
-        run: python -B scripts/test_package.py
+        run: |
+          python -B scripts/test_fetch_nsis.py
+          python -B scripts/test_generate_icons.py
+          python -B scripts/test_package.py
 
       - name: Restore NuGet dependencies
         if: steps.scope.outputs.docs_only != 'true'

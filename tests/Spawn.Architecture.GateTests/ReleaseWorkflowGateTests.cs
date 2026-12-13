@@ -318,10 +318,13 @@ public sealed class ReleaseWorkflowGateTests
         Assert.DoesNotContain("SPAWN_UPDATE_SIGNING_KEY_PEM", workflowText, StringComparison.Ordinal);
         Assert.DoesNotContain("installer/update-signing-public.pem", workflowText, StringComparison.Ordinal);
         Assert.DoesNotContain("innosetup", workflowText, StringComparison.OrdinalIgnoreCase);
+        string fetchNsisPy = File.ReadAllText(Path.Combine(repoRoot, "scripts", "fetch_nsis.py"));
+        Assert.Contains($"NSIS_ZIP_URL = \"{ExpectedNsis313ZipUrl}\"", fetchNsisPy, StringComparison.Ordinal);
+        Assert.Contains($"NSIS_ZIP_SHA256 = \"{ExpectedNsis313ZipSha256}\"", fetchNsisPy, StringComparison.Ordinal);
+        Assert.Contains("hashlib.sha256(data).hexdigest()", fetchNsisPy, StringComparison.Ordinal);
         string packagePy = File.ReadAllText(Path.Combine(repoRoot, "scripts", "package.py"));
-        Assert.Contains($"NSIS_ZIP_URL = \"{ExpectedNsis313ZipUrl}\"", packagePy, StringComparison.Ordinal);
-        Assert.Contains($"NSIS_ZIP_SHA256 = \"{ExpectedNsis313ZipSha256}\"", packagePy, StringComparison.Ordinal);
-        Assert.Contains("hashlib.sha256(data).hexdigest()", packagePy, StringComparison.Ordinal);
+        Assert.Contains("import fetch_nsis", packagePy, StringComparison.Ordinal);
+        Assert.Contains("fetch_nsis.fetch_pinned_nsis", packagePy, StringComparison.Ordinal);
         string nsiText = File.ReadAllText(Path.Combine(repoRoot, "installer", "spawn.nsi"));
         Assert.Contains("!if \"${NSIS_VERSION}\" != \"v3.13\"", nsiText, StringComparison.Ordinal);
 
@@ -442,7 +445,8 @@ public sealed class ReleaseWorkflowGateTests
         //    strictly AFTER dotnet test so CI never executes the installer inside unit tests.
         var steps = job.Steps.ToList();
         int scopeIndex = steps.FindIndex(
-            s => s.RawBlock.Contains("id: scope", StringComparison.Ordinal) && s.RawBlock.Contains("docs_only", StringComparison.Ordinal));
+            s => s.RawBlock.Contains("id: scope", StringComparison.Ordinal)
+                && (s.Run ?? string.Empty).Contains("python -B scripts/quick_gate.py --ci-scope", StringComparison.Ordinal));
         int checkDocsIndex = steps.FindIndex(
             s => (s.Run ?? string.Empty).Contains("python -B scripts/check_docs.py", StringComparison.Ordinal));
         int nugetCacheIndex = steps.FindIndex(

@@ -1,7 +1,10 @@
+using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Spawn.Contracts;
+using Spawn.Core;
 using Spawn.Core.Ipc;
 
 namespace Spawn.Modules.Progress.Runtime;
@@ -42,7 +45,6 @@ public interface ITrainerWorkerLauncher
 /// </summary>
 public sealed partial class Win32TrainerWorkerLauncher : ITrainerWorkerLauncher
 {
-    private const uint CreateNoWindow = 0x08000000;
     private const uint SeeMaskNoCloseProcess = 0x00000040;
     private const uint SeeMaskNoAsync = 0x00000100;
     private const uint SeeMaskFlagNoUi = 0x00000400;
@@ -51,6 +53,7 @@ public sealed partial class Win32TrainerWorkerLauncher : ITrainerWorkerLauncher
 
     private readonly string? _explicitWorkerExecutablePath;
     private readonly string? _testExpectedHostPath;
+    private readonly ConcurrentDictionary<int, ManagedChildProcessJob> _level1ChildJobs = new();
 
     public Win32TrainerWorkerLauncher(
         string? explicitWorkerExecutablePath = null,
@@ -123,6 +126,25 @@ public sealed partial class Win32TrainerWorkerLauncher : ITrainerWorkerLauncher
             return;
         }
 
+        if (_level1ChildJobs.TryRemove(workerProcessId, out ManagedChildProcessJob? managedJob))
+        {
+            try
+            {
+                managedJob.TerminateNow();
+                _ = managedJob.WaitForExit(TimeSpan.FromMilliseconds(1000));
+            }
+            catch
+            {
+                // Best-effort job teardown.
+            }
+            finally
+            {
+                managedJob.Dispose();
+            }
+
+            return;
+        }
+
         try
         {
             using var proc = Process.GetProcessById(workerProcessId);
@@ -156,58 +178,55 @@ public sealed partial class Win32TrainerWorkerLauncher : ITrainerWorkerLauncher
         return baseArgs;
     }
 
-    private static unsafe WorkerProcessLaunchResult LaunchLevel1MediumDirect(
+    private WorkerProcessLaunchResult LaunchLevel1MediumDirect(
         string workerExePath,
         string arguments,
         string workingDirectory)
     {
-        var si = new StartupInfoW
+        PruneExitedLevel1Jobs();
+        try
         {
-            cb = (uint)Marshal.SizeOf<StartupInfoW>(),
-            dwFlags = 0x00000001, // STARTF_USESHOWWINDOW
-            wShowWindow = SwHide,
-        };
-
-        char[] commandLine = $"\"{workerExePath}\" {arguments}\0".ToCharArray();
-
-        bool ok;
-        ProcessInformation pi;
-        fixed (char* pApp = workerExePath)
-        fixed (char* pCmd = commandLine)
-        fixed (char* pDir = workingDirectory)
-        {
-            ok = CreateProcessW(
-                pApp,
-                pCmd,
-                nint.Zero,
-                nint.Zero,
-                bInheritHandles: false,
-                dwCreationFlags: CreateNoWindow,
-                lpEnvironment: nint.Zero,
-                lpCurrentDirectory: pDir,
-                ref si,
-                out pi);
+            ManagedChildProcessJob job = ManagedChildProcessJob.Launch(
+                workerExePath,
+                arguments,
+                workingDirectory,
+                createNoWindow: true,
+                hideWindow: true);
+            _level1ChildJobs[job.ProcessId] = job;
+            return new WorkerProcessLaunchResult(
+                Succeeded: true,
+                WorkerProcessId: job.ProcessId,
+                ElevationLevel: TrainerElevationLevel.Level1MediumIl,
+                WorkerExecutablePath: workerExePath);
         }
-
-        if (!ok)
+        catch (Win32Exception ex)
         {
-            int err = Marshal.GetLastPInvokeError();
             return new WorkerProcessLaunchResult(
                 Succeeded: false,
                 ElevationLevel: TrainerElevationLevel.Level1MediumIl,
                 WorkerExecutablePath: workerExePath,
-                Win32ErrorCode: err,
-                ErrorMessage: $"以 Level 1（Medium IL）启动 Spawn.TrainerWorker 失败（Win32 错误 {err}）。");
+                Win32ErrorCode: ex.NativeErrorCode,
+                ErrorMessage: $"以 Level 1（Medium IL）启动 Spawn.TrainerWorker 失败（Win32 错误 {ex.NativeErrorCode}）。");
         }
+        catch (Exception ex)
+        {
+            return new WorkerProcessLaunchResult(
+                Succeeded: false,
+                ElevationLevel: TrainerElevationLevel.Level1MediumIl,
+                WorkerExecutablePath: workerExePath,
+                ErrorMessage: $"以 Level 1（Medium IL）启动 Spawn.TrainerWorker 失败（{TerminalOutputSanitizer.SanitizeDiagnosticLine(ex.Message)}）。");
+        }
+    }
 
-        _ = CloseHandle(pi.hThread);
-        _ = CloseHandle(pi.hProcess);
-
-        return new WorkerProcessLaunchResult(
-            Succeeded: true,
-            WorkerProcessId: checked((int)pi.dwProcessId),
-            ElevationLevel: TrainerElevationLevel.Level1MediumIl,
-            WorkerExecutablePath: workerExePath);
+    private void PruneExitedLevel1Jobs()
+    {
+        foreach (var (pid, job) in _level1ChildJobs)
+        {
+            if (job.TryCheckExited(out _) && _level1ChildJobs.TryRemove(pid, out ManagedChildProcessJob? removed))
+            {
+                removed.Dispose();
+            }
+        }
     }
 
     private static unsafe WorkerProcessLaunchResult LaunchLevel2RunAsUac(
@@ -293,38 +312,6 @@ public sealed partial class Win32TrainerWorkerLauncher : ITrainerWorkerLauncher
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct StartupInfoW
-    {
-        public uint cb;
-        public nint lpReserved;
-        public nint lpDesktop;
-        public nint lpTitle;
-        public uint dwX;
-        public uint dwY;
-        public uint dwXSize;
-        public uint dwYSize;
-        public uint dwXCountChars;
-        public uint dwYCountChars;
-        public uint dwFillAttribute;
-        public uint dwFlags;
-        public ushort wShowWindow;
-        public ushort cbReserved2;
-        public nint lpReserved2;
-        public nint hStdInput;
-        public nint hStdOutput;
-        public nint hStdError;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ProcessInformation
-    {
-        public nint hProcess;
-        public nint hThread;
-        public uint dwProcessId;
-        public uint dwThreadId;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
     private unsafe struct ShellExecuteInfoW
     {
         public uint cbSize;
@@ -343,20 +330,6 @@ public sealed partial class Win32TrainerWorkerLauncher : ITrainerWorkerLauncher
         public nint hIconOrMonitor;
         public nint hProcess;
     }
-
-    [LibraryImport("kernel32.dll", EntryPoint = "CreateProcessW", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static unsafe partial bool CreateProcessW(
-        char* lpApplicationName,
-        char* lpCommandLine,
-        nint lpProcessAttributes,
-        nint lpThreadAttributes,
-        [MarshalAs(UnmanagedType.Bool)] bool bInheritHandles,
-        uint dwCreationFlags,
-        nint lpEnvironment,
-        char* lpCurrentDirectory,
-        ref StartupInfoW lpStartupInfo,
-        out ProcessInformation lpProcessInformation);
 
     [LibraryImport("shell32.dll", EntryPoint = "ShellExecuteExW", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

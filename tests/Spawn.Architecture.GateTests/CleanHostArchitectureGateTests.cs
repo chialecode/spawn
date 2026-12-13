@@ -566,11 +566,25 @@ public sealed class CleanHostArchitectureGateTests
 
                 foreach (var (label, regex) in forbiddenSourcePatterns)
                 {
+                    // ManagedChildProcessJob is the sole audited helper strictly for SPAWN's own companion/helper
+                    // child processes (NEVER player games); game launcher code is explicitly forbidden from using it.
+                    if (relPath.Equals("src/Spawn.Core/ManagedChildProcessJob.cs", StringComparison.OrdinalIgnoreCase)
+                        && label.StartsWith("Game-killing JobObject flag", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
                     Match m = regex.Match(stripped);
                     if (m.Success)
                     {
                         violations.Add($"{relPath}: forbidden {label} ('{m.Value}')");
                     }
+                }
+
+                if (relPath.StartsWith("src/Spawn.Modules.Launcher/", StringComparison.OrdinalIgnoreCase)
+                    && stripped.Contains("ManagedChildProcessJob", StringComparison.Ordinal))
+                {
+                    violations.Add($"{relPath}: game launcher must NEVER use ManagedChildProcessJob (KILL_ON_JOB_CLOSE is forbidden for games)");
                 }
             }
         }

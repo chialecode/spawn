@@ -15,6 +15,12 @@ import unittest
 
 sys.dont_write_bytecode = True
 
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import quick_gate  # noqa: E402
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
 CI_WORKFLOW = WORKFLOWS_DIR / "ci.yml"
@@ -58,31 +64,6 @@ def _extract_top_level_blocks(lines: list[str]) -> dict[str, list[str]]:
         elif current_key is not None:
             blocks[current_key].append(cleaned)
     return blocks
-
-
-def _extract_inline_is_docs_only_path(ci_text: str):
-    """Compile the inline is_docs_only_path() helper from ci.yml to test path classification directly."""
-    lines = ci_text.splitlines()
-    start_idx = next(
-        (idx for idx, line in enumerate(lines) if "def is_docs_only_path(path: str) -> bool:" in line),
-        None,
-    )
-    if start_idx is None:
-        raise AssertionError("Could not locate inline is_docs_only_path() in .github/workflows/ci.yml")
-    base_indent = len(lines[start_idx]) - len(lines[start_idx].lstrip(" "))
-    collected = [lines[start_idx][base_indent:]]
-    for line in lines[start_idx + 1 :]:
-        if not line.strip():
-            collected.append("")
-            continue
-        indent = len(line) - len(line.lstrip(" "))
-        if indent <= base_indent:
-            break
-        collected.append(line[base_indent:])
-    src = "\n".join(collected) + "\n"
-    namespace: dict[str, object] = {}
-    exec(compile(src, str(CI_WORKFLOW), "exec"), namespace)
-    return namespace["is_docs_only_path"]
 
 
 class WorkflowAndPolicyContractTests(unittest.TestCase):
@@ -166,13 +147,18 @@ class WorkflowAndPolicyContractTests(unittest.TestCase):
         self.assertEqual(perm_lines, ["contents: read"])
 
         self.assertIn("Signed-off-by:", self.ci_text)
+        self.assertIn("python -B scripts/quick_gate.py --ci-scope", self.ci_text)
+        self.assertNotIn("def is_docs_only_path", self.ci_text)
         self.assertIn("python -B scripts/check_docs.py", self.ci_text)
         self.assertIn("python -B scripts/test_check_docs.py", self.ci_text)
         self.assertIn("python -B scripts/test_workflows.py", self.ci_text)
+        self.assertIn("python -B scripts/test_quick_gate.py", self.ci_text)
+        self.assertIn("python -B scripts/test_fetch_nsis.py", self.ci_text)
+        self.assertIn("python -B scripts/test_generate_icons.py", self.ci_text)
         self.assertIn("persist-credentials: false", self.ci_text)
         self.assertIn("fetch-depth: 0", self.ci_text)
 
-        is_docs_only = _extract_inline_is_docs_only_path(self.ci_text)
+        is_docs_only = quick_gate.is_docs_only_path
         for doc_path in (
             "README.md",
             "README.en.md",

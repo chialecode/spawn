@@ -20,7 +20,6 @@ from ctypes import wintypes
 from dataclasses import dataclass
 from datetime import UTC, datetime
 import hashlib
-import io
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -31,9 +30,13 @@ import sys
 import tempfile
 import time
 from typing import Callable
-import urllib.request
-import uuid
 import zipfile
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+import fetch_nsis  # noqa: E402
 
 if os.name == "nt":
     import winreg
@@ -49,11 +52,11 @@ UNINSTALL_REMOVAL_TIMEOUT_SECONDS = 60.0
 REPO_ROOT = Path(__file__).resolve().parents[1]
 APP_ID_PREFIX = "app.desktop."
 UNINSTALL_KEY_PREFIX = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
-NSIS_VERSION = "3.13"
-NSIS_ZIP_URL = "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip"
-NSIS_ZIP_SHA256 = "ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8"
-NSIS_CACHE_DIR = REPO_ROOT / ".tools" / f"nsis-{NSIS_VERSION}"
-NSIS_DOWNLOAD_TIMEOUT_SECONDS = 120.0
+NSIS_VERSION = fetch_nsis.NSIS_VERSION
+NSIS_ZIP_URL = fetch_nsis.NSIS_ZIP_URL
+NSIS_ZIP_SHA256 = fetch_nsis.NSIS_ZIP_SHA256
+NSIS_CACHE_DIR = fetch_nsis.NSIS_CACHE_DIR
+NSIS_DOWNLOAD_TIMEOUT_SECONDS = fetch_nsis.NSIS_DOWNLOAD_TIMEOUT_SECONDS
 # Installer exit codes besides NSIS's own 0 (done), 1 (cancelled) and 2 (aborted); see installer/spawn.nsi.
 INSTALLER_EXIT_REASONS = {
     1: "installer cancelled",
@@ -221,83 +224,24 @@ def find_makensis(
     fetch: bool = True,
     download: Callable[[str], bytes] | None = None,
 ) -> Path:
-    """Return makensis.exe of the pinned NSIS build, fetching the verified archive once if missing.
-
-    SPAWN_MAKENSIS_PATH overrides the location; installer/spawn.nsi itself rejects any version
-    but NSIS_VERSION.
-    """
-    effective_env = env if env is not None else os.environ
-    override = effective_env.get("SPAWN_MAKENSIS_PATH", "").strip()
-    if override:
-        candidate = Path(override)
-        if not candidate.is_file():
-            raise FileNotFoundError(f"SPAWN_MAKENSIS_PATH does not name a file: {override}")
-        return candidate
-
-    target = cache_dir if cache_dir is not None else NSIS_CACHE_DIR
-    makensis = target / "makensis.exe"
-    if makensis.is_file():
-        return makensis
-    if not fetch:
-        raise FileNotFoundError(
-            f"NSIS {NSIS_VERSION} not found at .tools/{target.name}/makensis.exe; "
-            "run scripts/package.py once to fetch it, or set SPAWN_MAKENSIS_PATH"
-        )
-    fetch_pinned_nsis(target, download=download)
-    if not makensis.is_file():
-        raise RuntimeError(f"NSIS {NSIS_VERSION} archive did not contain makensis.exe")
-    return makensis
-
-
-def _download_bytes(url: str) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": "spawn-package-script"})
-    with urllib.request.urlopen(request, timeout=NSIS_DOWNLOAD_TIMEOUT_SECONDS) as response:
-        return response.read()
+    """Delegate to scripts/fetch_nsis.py for SHA-256 verified NSIS 3.13 resolution."""
+    return fetch_nsis.find_makensis(
+        env=env,
+        cache_dir=cache_dir if cache_dir is not None else NSIS_CACHE_DIR,
+        fetch=fetch,
+        download=download,
+        expected_sha256=NSIS_ZIP_SHA256,
+    )
 
 
 def fetch_pinned_nsis(target: Path, *, download: Callable[[str], bytes] | None = None) -> None:
-    """Download the pinned NSIS zip, check its SHA-256 and unpack it into `target` atomically."""
-    print(f"[package] fetching NSIS {NSIS_VERSION} (pinned SHA-256) into .tools/{target.name}...")
-    try:
-        data = (download or _download_bytes)(NSIS_ZIP_URL)
-    except OSError as exc:
-        raise RuntimeError(
-            f"Could not download NSIS {NSIS_VERSION} from {NSIS_ZIP_URL}: {exc}. "
-            "Download it by hand and set SPAWN_MAKENSIS_PATH, or retry when online."
-        ) from exc
-    digest = hashlib.sha256(data).hexdigest()
-    if digest != NSIS_ZIP_SHA256:
-        raise RuntimeError(
-            f"NSIS {NSIS_VERSION} archive SHA-256 mismatch: expected {NSIS_ZIP_SHA256}, got {digest}; not using it"
-        )
-
-    root = f"nsis-{NSIS_VERSION}/"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    staging = target.parent / f".{target.name}.staging-{uuid.uuid4().hex}"
-    try:
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            for info in archive.infolist():
-                name = info.filename.replace("\\", "/")
-                if not name.startswith(root):
-                    raise RuntimeError(f"Unexpected entry in NSIS archive: {info.filename!r}")
-                rel = PurePosixPath(name[len(root):])
-                if not rel.parts:
-                    continue
-                if rel.is_absolute() or any(part == ".." or ":" in part for part in rel.parts):
-                    raise RuntimeError(f"Unsafe path in NSIS archive: {info.filename!r}")
-                dest = staging.joinpath(*rel.parts)
-                if info.is_dir():
-                    dest.mkdir(parents=True, exist_ok=True)
-                    continue
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                with archive.open(info) as src, open(dest, "wb") as dst:
-                    shutil.copyfileobj(src, dst)
-        if target.exists():
-            shutil.rmtree(target)
-        os.replace(staging, target)
-    finally:
-        if staging.exists():
-            shutil.rmtree(staging, ignore_errors=True)
+    """Delegate pinned NSIS zip download, SHA-256 check, and atomic extraction to scripts/fetch_nsis.py."""
+    fetch_nsis.fetch_pinned_nsis(
+        target,
+        download=download,
+        expected_sha256=NSIS_ZIP_SHA256,
+        url=NSIS_ZIP_URL,
+    )
 
 
 def nsis_escape(text: str) -> str:
@@ -502,6 +446,100 @@ def resolve_git_short_sha(repo_root: Path) -> str:
     if proc is not None and proc.returncode == 0 and proc.stdout.strip():
         return proc.stdout.strip()
     return "unknown"
+
+
+def resolve_git_head_sha(repo_root: Path) -> str | None:
+    proc = _run_git_quiet(["rev-parse", "HEAD"], cwd=repo_root)
+    if proc is not None and proc.returncode == 0:
+        sha = proc.stdout.strip().lower()
+        if re.fullmatch(r"[0-9a-f]{40}", sha):
+            return sha
+    return None
+
+
+def resolve_git_dirty(repo_root: Path) -> bool | None:
+    proc = _run_git_quiet(["status", "--porcelain"], cwd=repo_root)
+    if proc is not None and proc.returncode == 0:
+        return bool(proc.stdout.strip())
+    return None
+
+
+_SOURCE_FINGERPRINT_FILES = (
+    "Directory.Build.props",
+    "Directory.Packages.props",
+    "global.json",
+    "Spawn.sln",
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.txt",
+    "scripts/package.py",
+    "scripts/fetch_nsis.py",
+    "scripts/generate_icons.py",
+    "scripts/release.py",
+    "scripts/sign_update.cs",
+)
+_SOURCE_FINGERPRINT_DIRS = ("src", "installer", "assets", "release-keys")
+_SOURCE_FINGERPRINT_SKIP_DIRS = frozenset({"bin", "obj", ".git", "__pycache__", ".vs", ".local"})
+
+
+def compute_source_fingerprint(repo_root: Path) -> str:
+    """Compute a deterministic SHA-256 fingerprint over build/source/packaging inputs."""
+    root = repo_root.resolve()
+    rel_files: list[str] = []
+    for rel in _SOURCE_FINGERPRINT_FILES:
+        candidate = root / rel
+        if candidate.is_file() and not candidate.is_symlink():
+            rel_files.append(rel)
+    for rel_dir in _SOURCE_FINGERPRINT_DIRS:
+        base = root / rel_dir
+        if not base.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+            dirnames[:] = sorted(d for d in dirnames if d not in _SOURCE_FINGERPRINT_SKIP_DIRS)
+            for fname in sorted(filenames):
+                fpath = Path(dirpath) / fname
+                if fpath.is_symlink():
+                    continue
+                rel_files.append(fpath.relative_to(root).as_posix())
+
+    hasher = hashlib.sha256()
+    for rel in sorted(set(rel_files)):
+        fpath = root / rel
+        hasher.update(rel.encode("utf-8"))
+        hasher.update(b"\0")
+        try:
+            data = fpath.read_bytes()
+        except OSError:
+            data = b""
+        hasher.update(str(len(data)).encode("ascii"))
+        hasher.update(b"\0")
+        hasher.update(data)
+        hasher.update(b"\n")
+    return hasher.hexdigest()
+
+
+def verify_receipt_matches_source(receipt: dict[str, object], repo_root: Path) -> tuple[bool, str]:
+    """Verify an install/rehearsal receipt still matches current gitHeadSha and sourceFingerprint."""
+    recorded_sha = receipt.get("gitHeadSha")
+    recorded_fp = receipt.get("sourceFingerprint")
+    if not isinstance(recorded_fp, str) or not re.fullmatch(r"[0-9a-f]{64}", recorded_fp):
+        return False, "receipt is missing a valid 64-hex sourceFingerprint"
+
+    current_sha = resolve_git_head_sha(repo_root)
+    if current_sha is not None:
+        if not isinstance(recorded_sha, str) or recorded_sha.lower() != current_sha:
+            return (
+                False,
+                f"receipt gitHeadSha mismatch: recorded {recorded_sha!r}, current HEAD is {current_sha!r}",
+            )
+
+    current_fp = compute_source_fingerprint(repo_root)
+    if recorded_fp.lower() != current_fp:
+        return (
+            False,
+            f"receipt sourceFingerprint mismatch: recorded {recorded_fp[:16]}..., current tree is {current_fp[:16]}...",
+        )
+
+    return True, f"receipt verified against HEAD {current_sha or 'unknown'} ({current_fp[:16]}...)"
 
 
 def resolve_git_branch(repo_root: Path) -> str | None:
@@ -1647,6 +1685,9 @@ def new_install_receipt(
     *,
     git_branch: str | None = None,
     git_commit: str | None = None,
+    git_head_sha: str | None = None,
+    git_dirty: bool | None = None,
+    source_fingerprint: str | None = None,
 ) -> dict[str, object]:
     """Install receipt with the unified camelCase fields, each present from the start."""
     return {
@@ -1661,6 +1702,9 @@ def new_install_receipt(
         "newVersion": new_version,
         "gitBranch": git_branch,
         "gitCommit": git_commit,
+        "gitHeadSha": git_head_sha,
+        "gitDirty": git_dirty,
+        "sourceFingerprint": source_fingerprint,
         "installLocation": None,
         "wasRunning": False,
         "windowOpen": False,
@@ -1707,6 +1751,9 @@ def install_package(
         expected_version,
         git_branch=resolve_git_branch(repo_root),
         git_commit=resolve_git_short_sha(repo_root),
+        git_head_sha=resolve_git_head_sha(repo_root),
+        git_dirty=resolve_git_dirty(repo_root),
+        source_fingerprint=compute_source_fingerprint(repo_root),
     )
 
     def save_and_return() -> dict[str, object]:
@@ -1950,7 +1997,29 @@ def main() -> int:
         action="store_true",
         help="Compile-check installer/spawn.nsi with -WX for every identity x shortcut mode against a dummy app dir (never runs the installer).",
     )
+    parser.add_argument(
+        "--verify-receipt",
+        type=Path,
+        default=None,
+        help="Verify that an install/rehearsal receipt JSON matches the current git HEAD and source fingerprint.",
+    )
     args = parser.parse_args()
+
+    if args.verify_receipt is not None:
+        try:
+            receipt_data = json.loads(args.verify_receipt.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as exc:
+            print(f"[verify-receipt] FAIL: unreadable receipt ({exc})", file=sys.stderr)
+            return 1
+        if not isinstance(receipt_data, dict):
+            print("[verify-receipt] FAIL: receipt JSON must be an object", file=sys.stderr)
+            return 1
+        ok, message = verify_receipt_matches_source(receipt_data, REPO_ROOT)
+        if not ok:
+            print(f"[verify-receipt] FAIL: {message}", file=sys.stderr)
+            return 1
+        print(f"[verify-receipt] PASS: {message}")
+        return 0
 
     if args.fetch_nsis:
         print(find_makensis())
@@ -1994,6 +2063,9 @@ def main() -> int:
                 version,
                 git_branch=resolve_git_branch(repo_root),
                 git_commit=resolve_git_short_sha(repo_root),
+                git_head_sha=resolve_git_head_sha(repo_root),
+                git_dirty=resolve_git_dirty(repo_root),
+                source_fingerprint=compute_source_fingerprint(repo_root),
             )
             skipped_receipt["skipped"] = True
             skipped_receipt["reason"] = skip_reason

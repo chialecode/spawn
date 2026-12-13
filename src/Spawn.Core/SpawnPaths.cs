@@ -17,6 +17,7 @@ public sealed class SpawnPaths
     public const string VaultDirEnvVar = "SPAWN_VAULT_DIR";
     public const string ChannelEnvVar = "SPAWN_CHANNEL";
     public const string IdentityEnvVar = "SPAWN_IDENTITY";
+    public const string PortableMarkerFileName = ".spawn-portable";
     public const string DevWorkspaceFileName = "dev-workspace.json";
 
     public string DataRoot { get; }
@@ -25,10 +26,13 @@ public sealed class SpawnPaths
     public string Identity { get; }
     public bool IsDevelopment { get; }
     public bool IsIsolatedOverride { get; }
+    public bool IsPortableMode { get; }
 
     public string DbDirectory => Path.Combine(DataRoot, "db");
     public string DatabaseFilePath => Path.Combine(DbDirectory, "spawn.db");
     public string ConfigDirectory => Path.Combine(DataRoot, "config");
+    public string BackupsDirectory => Path.Combine(DataRoot, "backups");
+    public string PreUpdateBackupsDirectory => Path.Combine(BackupsDirectory, "pre-update");
     public string AntiCheatGuardStateFilePath => Path.Combine(ConfigDirectory, "anticheat-guard-state.json");
     public string UpdateRestartStateFilePath => Path.Combine(ConfigDirectory, "update-restart-state.json");
     public string SecretsDirectory => Path.Combine(DataRoot, "secrets");
@@ -60,7 +64,8 @@ public sealed class SpawnPaths
         bool isProduction = false,
         string? workspaceRootHint = null,
         string? explicitIdentity = null,
-        string? explicitVaultDir = null)
+        string? explicitVaultDir = null,
+        string? appRootHint = null)
     {
         string? envDataDir = string.IsNullOrWhiteSpace(explicitDataDir)
             ? Environment.GetEnvironmentVariable(DataDirEnvVar)
@@ -81,6 +86,12 @@ public sealed class SpawnPaths
             isProduction = true;
         }
 
+        string? portableDataRoot = null;
+        if (string.IsNullOrWhiteSpace(explicitDataDir) && string.IsNullOrWhiteSpace(envDataDir))
+        {
+            portableDataRoot = TryResolvePortableDataDirectory(appRootHint);
+        }
+
         if (!string.IsNullOrWhiteSpace(explicitDataDir))
         {
             DataRoot = Path.GetFullPath(explicitDataDir.Trim());
@@ -88,6 +99,7 @@ public sealed class SpawnPaths
             ChannelName = Identity;
             IsDevelopment = !isProduction;
             IsIsolatedOverride = true;
+            IsPortableMode = false;
             VaultDirectory = !string.IsNullOrWhiteSpace(explicitVaultDir)
                 ? Path.GetFullPath(explicitVaultDir.Trim())
                 : Path.Combine(DataRoot, "vault");
@@ -101,11 +113,30 @@ public sealed class SpawnPaths
             ChannelName = Identity;
             IsDevelopment = !isProduction;
             IsIsolatedOverride = true;
+            IsPortableMode = false;
 
             string? envVaultDir = Environment.GetEnvironmentVariable(VaultDirEnvVar);
             VaultDirectory = !string.IsNullOrWhiteSpace(envVaultDir)
                 ? Path.GetFullPath(envVaultDir.Trim())
                 : Path.Combine(DataRoot, "vault");
+        }
+        else if (!string.IsNullOrWhiteSpace(portableDataRoot))
+        {
+            Identity = isProduction
+                ? "spawn"
+                : (string.IsNullOrWhiteSpace(resolvedIdentity) ? "spawn-dev" : resolvedIdentity);
+            ChannelName = Identity;
+            IsDevelopment = !isProduction;
+            IsIsolatedOverride = true;
+            IsPortableMode = true;
+            DataRoot = portableDataRoot;
+
+            string? envVaultDir = Environment.GetEnvironmentVariable(VaultDirEnvVar);
+            VaultDirectory = !string.IsNullOrWhiteSpace(explicitVaultDir)
+                ? Path.GetFullPath(explicitVaultDir.Trim())
+                : (!string.IsNullOrWhiteSpace(envVaultDir)
+                    ? Path.GetFullPath(envVaultDir.Trim())
+                    : Path.Combine(DataRoot, "vault"));
         }
         else
         {
@@ -121,6 +152,7 @@ public sealed class SpawnPaths
             ChannelName = Identity;
             IsDevelopment = !isProduction;
             IsIsolatedOverride = false;
+            IsPortableMode = false;
             DataRoot = Path.GetFullPath(Path.Combine(localAppData, Identity));
 
             string? envVaultDir = Environment.GetEnvironmentVariable(VaultDirEnvVar);
@@ -156,12 +188,45 @@ public sealed class SpawnPaths
     public static SpawnPaths Resolve(
         bool isProduction = false,
         string? workspaceRootHint = null,
-        string? explicitIdentity = null) =>
+        string? explicitIdentity = null,
+        string? appRootHint = null) =>
         new(
             explicitDataDir: null,
             isProduction: isProduction,
             workspaceRootHint: workspaceRootHint,
-            explicitIdentity: explicitIdentity);
+            explicitIdentity: explicitIdentity,
+            appRootHint: appRootHint);
+
+    /// <summary>
+    /// Detects the portable marker file (<c>.spawn-portable</c>) beside the application root
+    /// and returns <c>&lt;app_root&gt;/data</c> when present, bypassing <c>%LOCALAPPDATA%</c>.
+    /// </summary>
+    public static string? TryResolvePortableDataDirectory(string? appRootHint = null)
+    {
+        string baseDir = !string.IsNullOrWhiteSpace(appRootHint)
+            ? appRootHint.Trim()
+            : AppContext.BaseDirectory;
+        if (string.IsNullOrWhiteSpace(baseDir))
+        {
+            return null;
+        }
+
+        try
+        {
+            string fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(baseDir));
+            string markerPath = Path.Combine(fullRoot, PortableMarkerFileName);
+            if (File.Exists(markerPath))
+            {
+                return Path.GetFullPath(Path.Combine(fullRoot, "data"));
+            }
+        }
+        catch
+        {
+            // Ignore invalid path hints.
+        }
+
+        return null;
+    }
 
     public static SpawnPaths CreateIsolated(string rootDirectory, string? workspaceRootHint = null)
     {

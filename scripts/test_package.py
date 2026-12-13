@@ -41,6 +41,9 @@ UNIFIED_RECEIPT_FIELDS = (
     "firstInstall",
     "oldVersion",
     "newVersion",
+    "gitHeadSha",
+    "gitDirty",
+    "sourceFingerprint",
     "installLocation",
     "wasRunning",
     "windowOpen",
@@ -977,6 +980,200 @@ class QuickGateTieringTests(unittest.TestCase):
 
         plan_inner = qg.resolve_gate_plan("inner", ["installer/spawn.nsi"])
         self.assertEqual(plan_inner.dotnet_filter, "Category!=Installer&Category!=SlowIntegration")
+
+
+class JobObjectBreakawayFallbackTests(unittest.TestCase):
+    """P0-4 regression tests for ERROR_ACCESS_DENIED (5) Job Object breakaway fallback."""
+
+    def test_create_process_retries_without_breakaway_on_error_access_denied(self) -> None:
+        if os.name != "nt":
+            self.skipTest("Windows CreateProcessW breakaway fallback only runs on Windows")
+
+        import ctypes
+
+        recorded_flags: list[int] = []
+        closed_handles: list[int] = []
+
+        class FakeKernel32:
+            def CreateProcessW(self, _app, _cmd, _pa, _ta, _inh, flags, _env, _cwd, _si, pi_ref):
+                recorded_flags.append(int(flags))
+                if len(recorded_flags) == 1:
+                    ctypes.set_last_error(pkg.ERROR_ACCESS_DENIED)
+                    return 0
+                pi = pi_ref._obj
+                pi.hProcess = 0x1111
+                pi.hThread = 0x2222
+                pi.dwProcessId = 43210
+                pi.dwThreadId = 43211
+                ctypes.set_last_error(0)
+                return 1
+
+            def IsProcessInJob(self, _hproc, _hjob, out_ref):
+                out_ref._obj.value = 1
+                return 1
+
+            def CloseHandle(self, handle):
+                closed_handles.append(int(handle))
+                return 1
+
+        exe = Path("C:\\Temp\\spawn-dev-test.exe")
+        with (
+            mock.patch.object(pkg, "_get_kernel32", return_value=FakeKernel32()),
+            mock.patch.object(pkg, "is_current_process_in_any_job", return_value=True),
+        ):
+            pid, in_job, via_shell = pkg.launch_detached_background(
+                exe,
+                ["--background"],
+                allow_desktop_shell=False,
+            )
+
+        self.assertEqual(pid, 43210)
+        self.assertTrue(in_job)
+        self.assertFalse(via_shell)
+        self.assertEqual(len(recorded_flags), 2)
+        self.assertNotEqual(recorded_flags[0] & pkg.CREATE_BREAKAWAY_FROM_JOB, 0)
+        self.assertEqual(recorded_flags[1] & pkg.CREATE_BREAKAWAY_FROM_JOB, 0)
+        self.assertEqual(closed_handles, [0x2222, 0x1111])
+
+    def test_create_process_non_access_denied_error_does_not_retry(self) -> None:
+        if os.name != "nt":
+            self.skipTest("Windows CreateProcessW breakaway fallback only runs on Windows")
+
+        import ctypes
+
+        calls = 0
+
+        class FakeKernel32:
+            def CreateProcessW(self, *_args):
+                nonlocal calls
+                calls += 1
+                ctypes.set_last_error(2)  # ERROR_FILE_NOT_FOUND
+                return 0
+
+        exe = Path("C:\\Temp\\missing.exe")
+        with (
+            mock.patch.object(pkg, "_get_kernel32", return_value=FakeKernel32()),
+            mock.patch.object(pkg, "is_current_process_in_any_job", return_value=True),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "lastError=2"):
+                pkg.launch_detached_background(exe, ["--background"], allow_desktop_shell=False)
+        self.assertEqual(calls, 1)
+
+    def test_desktop_shell_failure_falls_back_through_breakaway_and_access_denied(self) -> None:
+        if os.name != "nt":
+            self.skipTest("Windows CreateProcessW breakaway fallback only runs on Windows")
+
+        import ctypes
+
+        recorded_flags: list[int] = []
+
+        class FakeKernel32:
+            def CreateProcessW(self, _app, _cmd, _pa, _ta, _inh, flags, _env, _cwd, _si, pi_ref):
+                recorded_flags.append(int(flags))
+                if len(recorded_flags) == 1:
+                    ctypes.set_last_error(pkg.ERROR_ACCESS_DENIED)
+                    return 0
+                pi = pi_ref._obj
+                pi.hProcess = 0x3333
+                pi.hThread = 0x4444
+                pi.dwProcessId = 54321
+                pi.dwThreadId = 54322
+                ctypes.set_last_error(0)
+                return 1
+
+            def IsProcessInJob(self, _hproc, _hjob, out_ref):
+                out_ref._obj.value = 0
+                return 1
+
+            def CloseHandle(self, _handle):
+                return 1
+
+        exe = Path("C:\\Temp\\spawn-dev.exe")
+        failed_shell = subprocess.CompletedProcess(args=["powershell"], returncode=2, stdout="", stderr="no desktop")
+        with (
+            mock.patch.object(pkg, "_get_kernel32", return_value=FakeKernel32()),
+            mock.patch.object(pkg, "is_current_process_in_any_job", return_value=True),
+            mock.patch.object(pkg, "find_running_processes_by_exe", return_value=[]),
+            mock.patch.object(pkg, "_run_quiet", return_value=failed_shell),
+        ):
+            pid, in_job, via_shell = pkg.launch_detached_background(
+                exe,
+                ["--background"],
+                allow_desktop_shell=True,
+            )
+
+        self.assertEqual(pid, 54321)
+        self.assertFalse(in_job)
+        self.assertFalse(via_shell)
+        self.assertEqual(len(recorded_flags), 2)
+        self.assertNotEqual(recorded_flags[0] & pkg.CREATE_BREAKAWAY_FROM_JOB, 0)
+        self.assertEqual(recorded_flags[1] & pkg.CREATE_BREAKAWAY_FROM_JOB, 0)
+
+
+class ReceiptSourceFingerprintTests(unittest.TestCase):
+    """P1-5 regression tests binding install/rehearsal receipts to gitHeadSha and sourceFingerprint."""
+
+    def test_receipt_matches_clean_repo_and_rejects_source_edit_or_new_commit(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="spawn-receipt-fp-") as td:
+            repo = Path(td)
+            (repo / "src" / "Spawn.Core").mkdir(parents=True)
+            (repo / "src" / "Spawn.Core" / "Sample.cs").write_text("class Sample {}\n", encoding="utf-8", newline="\n")
+            (repo / "Directory.Packages.props").write_text("<Project />\n", encoding="utf-8", newline="\n")
+
+            git_env = pkg._clean_git_env()
+            flags = pkg.CREATE_NO_WINDOW if os.name == "nt" else 0
+
+            def git(*args: str) -> None:
+                proc = subprocess.run(
+                    ["git", *args],
+                    cwd=repo,
+                    env=git_env,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    creationflags=flags,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, f"git {args} failed: {proc.stderr}")
+
+            git("init", "-b", "main")
+            git("config", "user.name", "Fixture")
+            git("config", "user.email", "fixture@example.invalid")
+            git("add", "src/Spawn.Core/Sample.cs", "Directory.Packages.props")
+            git("commit", "-m", "chore: seed")
+
+            head_sha = pkg.resolve_git_head_sha(repo)
+            self.assertIsNotNone(head_sha)
+            self.assertRegex(head_sha or "", r"^[0-9a-f]{40}$")
+            fp = pkg.compute_source_fingerprint(repo)
+            self.assertRegex(fp, r"^[0-9a-f]{64}$")
+
+            receipt = pkg.new_install_receipt(
+                pkg.IDENTITY_PROFILES["spawn-dev"],
+                "0.1.1-dev.1",
+                git_branch=pkg.resolve_git_branch(repo),
+                git_commit=pkg.resolve_git_short_sha(repo),
+                git_head_sha=head_sha,
+                git_dirty=pkg.resolve_git_dirty(repo),
+                source_fingerprint=fp,
+            )
+            ok, msg = pkg.verify_receipt_matches_source(receipt, repo)
+            self.assertTrue(ok, msg)
+
+            # Mutating source file invalidates sourceFingerprint even before committing.
+            (repo / "src" / "Spawn.Core" / "Sample.cs").write_text("class Sample { int X; }\n", encoding="utf-8", newline="\n")
+            ok_dirty, reason_dirty = pkg.verify_receipt_matches_source(receipt, repo)
+            self.assertFalse(ok_dirty)
+            self.assertIn("sourceFingerprint mismatch", reason_dirty)
+
+            # Committing advances HEAD and invalidates gitHeadSha too.
+            git("add", "src/Spawn.Core/Sample.cs")
+            git("commit", "-m", "feat: edit")
+            ok_head, reason_head = pkg.verify_receipt_matches_source(receipt, repo)
+            self.assertFalse(ok_head)
+            self.assertIn("gitHeadSha mismatch", reason_head)
 
 
 if __name__ == "__main__":

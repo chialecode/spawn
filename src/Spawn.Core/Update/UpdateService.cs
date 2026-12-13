@@ -21,6 +21,7 @@ public sealed class UpdateService : IUpdateService
     private readonly IUpdateIdleEvaluator _idleEvaluator;
     private readonly IUpdateQuitCoordinator _quitCoordinator;
     private readonly IUpdateInstallerLauncher _installerLauncher;
+    private readonly IPreUpdateBackupService _preUpdateBackupService;
     private readonly TimeProvider _timeProvider;
     private readonly UpdateServiceOptions _options;
     private readonly HttpMessageHandler? _httpMessageHandler;
@@ -83,7 +84,8 @@ public sealed class UpdateService : IUpdateService
         TimeProvider timeProvider,
         UpdateServiceOptions? options = null,
         HttpMessageHandler? httpMessageHandler = null,
-        ILogger<UpdateService>? logger = null)
+        ILogger<UpdateService>? logger = null,
+        IPreUpdateBackupService? preUpdateBackupService = null)
     {
         _paths = paths ?? throw new ArgumentNullException(nameof(paths));
         _database = database ?? throw new ArgumentNullException(nameof(database));
@@ -91,6 +93,7 @@ public sealed class UpdateService : IUpdateService
         _quitCoordinator = quitCoordinator ?? throw new ArgumentNullException(nameof(quitCoordinator));
         _installerLauncher = installerLauncher ?? throw new ArgumentNullException(nameof(installerLauncher));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        _preUpdateBackupService = preUpdateBackupService ?? new PreUpdateBackupService(_paths, _database, _timeProvider);
         _options = options ?? new UpdateServiceOptions();
         _httpMessageHandler = httpMessageHandler;
         _logger = logger ?? NullLogger<UpdateService>.Instance;
@@ -1018,6 +1021,26 @@ public sealed class UpdateService : IUpdateService
                     trigger,
                     "安装前 TOCTOU SHA-256 复核未通过（安装包可能已被篡改），已中止安装。",
                     cancellationToken).ConfigureAwait(false);
+            }
+
+            // Step 0 (handle still open!): create atomic pre-update data snapshot (excluding secrets/credentials
+            // and rejecting symlink/junction escapes) before quitting or launching the silent installer.
+            PreUpdateBackupResult preBackup = await _preUpdateBackupService.CreatePreUpdateSnapshotAsync(
+                _effectiveVersion,
+                ready.Version,
+                cancellationToken).ConfigureAwait(false);
+            if (!preBackup.Succeeded)
+            {
+                await lockStream.DisposeAsync().ConfigureAwait(false);
+                lockStream = null;
+
+                string code = preBackup.ErrorCode ?? PreUpdateBackupResult.ErrorCodeBackupFailed;
+                string sanitizedErr = TerminalOutputSanitizer.SanitizeDiagnosticLine(preBackup.ErrorMessage);
+                string detail = string.IsNullOrWhiteSpace(sanitizedErr)
+                    ? $"更新前数据快照备份失败（{code}），已中止安装。"
+                    : $"更新前数据快照备份失败（{code}）：{sanitizedErr}";
+                return await RecordInstallFailureAsync(ready.Version, trigger, detail, cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             _state = UpdateServiceState.Installing;

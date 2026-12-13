@@ -188,18 +188,28 @@ class FreshnessGuardTests(FixtureCase):
 
     def test_schema_version_guard_across_readmes_and_data_model(self) -> None:
         self.write("src/Spawn.Core/SpawnDatabase.cs", "public sealed class SpawnDatabase { public const int CurrentSchemaVersion = 6; }\n")
-        self.write("README.md", "# SPAWN\n\nSQLite WAL Schema v6 [English](README.en.md)\n\n## 概览\n\nText.\n")
-        self.write("README.en.md", "# SPAWN\n\nSQLite WAL Schema v6 [简体中文](README.md)\n\n## Overview\n\nText.\n")
+        # User-facing READMEs need not mention raw internal Schema vN tokens.
+        self.write("README.md", "# SPAWN\n\n[English](README.en.md)\n\n## 概览\n\nText.\n")
+        self.write("README.en.md", "# SPAWN\n\n[简体中文](README.md)\n\n## Overview\n\nText.\n")
         self.write(
             "docs/design/data-model.md",
             "# Data Model\n\nM3 Schema v4 迁移；当前 CurrentSchemaVersion = 6（Schema v6）。\n",
         )
+        self.write("docs/design/system-architecture.md", "# Architecture\n\nUses Schema v6.\n")
         self.assertEqual(self.run_check(), [])
 
-        # Stale README schema version fails.
+        # Stale README schema version still fails closed.
         self.write("README.md", "# SPAWN\n\nSQLite WAL Schema v4 [English](README.en.md)\n\n## 概览\n\nText.\n")
         self.assertFlags("README.md: SQLite Schema version mismatch (v4 != live CurrentSchemaVersion=6)", self.run_check())
-        self.write("README.md", "# SPAWN\n\nSQLite WAL Schema v6 [English](README.en.md)\n\n## 概览\n\nText.\n")
+        self.write("README.md", "# SPAWN\n\n[English](README.en.md)\n\n## 概览\n\nText.\n")
+
+        # Stale non-historical reference/design doc schema version fails closed.
+        self.write("docs/design/system-architecture.md", "# Architecture\n\nUses Schema v5.\n")
+        self.assertFlags(
+            "docs/design/system-architecture.md:3: SQLite Schema version mismatch (v5 != live CurrentSchemaVersion=6)",
+            self.run_check(),
+        )
+        self.write("docs/design/system-architecture.md", "# Architecture\n\nUses Schema v6.\n")
 
         # Stale data-model CurrentSchemaVersion or non-historical Schema v5 fails.
         self.write("docs/design/data-model.md", "# Data Model\n\nCurrentSchemaVersion = 5, SQLite v5.\n")

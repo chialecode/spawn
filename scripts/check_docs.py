@@ -614,9 +614,9 @@ def _check_schema_version_parity(
     md_docs: dict[str, str],
     errors: list[str],
     *,
-    require_readme_citation: bool,
+    require_design_citation: bool,
 ) -> None:
-    """Guard 2: Live CurrentSchemaVersion from SpawnDatabase.cs matches READMEs and docs/design/data-model.md."""
+    """Guard 2: Live CurrentSchemaVersion from SpawnDatabase.cs matches docs/design/data-model.md and never drifts in READMEs/design/reference."""
     db_cs = root / "src" / "Spawn.Core" / "SpawnDatabase.cs"
     if not db_cs.is_file():
         return
@@ -631,6 +631,8 @@ def _check_schema_version_parity(
         return
     live_ver = int(m.group(1))
 
+    # User-facing READMEs need not expose raw internal schema versions,
+    # but any schema version cited there must still match live CurrentSchemaVersion.
     for readme in ("README.md", "README.en.md"):
         text = md_docs.get(readme)
         if text is None:
@@ -638,10 +640,6 @@ def _check_schema_version_parity(
         prose = strip_fenced_blocks(text)
         cited = [int(v) for v in DOC_SCHEMA_VER_RE.findall(prose)]
         cited.extend(int(v) for v in DOC_SCHEMA_CONST_RE.findall(prose))
-        if (require_readme_citation or cited) and live_ver not in cited:
-            errors.append(
-                f"{readme}: missing live SQLite Schema v{live_ver} (CurrentSchemaVersion = {live_ver})"
-            )
         for ver in sorted(set(cited)):
             if ver != live_ver:
                 errors.append(
@@ -649,7 +647,12 @@ def _check_schema_version_parity(
                 )
 
     data_model = md_docs.get("docs/design/data-model.md")
-    if data_model is not None:
+    if data_model is None:
+        if require_design_citation:
+            errors.append(
+                f"docs/design/data-model.md: missing file for live CurrentSchemaVersion = {live_ver}"
+            )
+    else:
         dm_prose = strip_fenced_blocks(data_model)
         const_hits = [int(v) for v in DOC_SCHEMA_CONST_RE.findall(dm_prose)]
         if live_ver not in const_hits:
@@ -679,6 +682,27 @@ def _check_schema_version_parity(
                 f"docs/design/data-model.md: highest referenced Schema v{max(all_schema_vers)} "
                 f"!= live CurrentSchemaVersion={live_ver}"
             )
+
+    # Other active design/reference docs must not cite stale non-historical schema versions.
+    for rel, text in sorted(md_docs.items()):
+        if rel == "docs/design/data-model.md" or not rel.startswith(("docs/design/", "docs/reference/")):
+            continue
+        doc_prose = strip_fenced_blocks(text)
+        for ver in sorted(set(int(v) for v in DOC_SCHEMA_CONST_RE.findall(doc_prose))):
+            if ver != live_ver:
+                errors.append(
+                    f"{rel}: CurrentSchemaVersion mismatch ({ver} != live {live_ver})"
+                )
+        for lineno, line in enumerate(doc_prose.splitlines(), start=1):
+            for clause in re.split(r"[；;。]", line):
+                is_historical = bool(HISTORICAL_SCHEMA_CUE_RE.search(clause))
+                for ver_str in DOC_SCHEMA_VER_RE.findall(clause):
+                    ver = int(ver_str)
+                    if ver != live_ver and not (is_historical and ver < live_ver):
+                        errors.append(
+                            f"{rel}:{lineno}: SQLite Schema version mismatch "
+                            f"(v{ver} != live CurrentSchemaVersion={live_ver})"
+                        )
 
 
 def _check_anti_ghost_dependencies(root: Path, md_docs: dict[str, str], errors: list[str]) -> None:
@@ -1273,7 +1297,7 @@ def check_repository(
 
     # 4c. Five zero-dep CI mechanical freshness & compliance guards.
     _check_toolchain_parity(root, md_docs, errors)
-    _check_schema_version_parity(root, md_docs, errors, require_readme_citation=check_registry)
+    _check_schema_version_parity(root, md_docs, errors, require_design_citation=check_registry)
     _check_anti_ghost_dependencies(root, md_docs, errors)
     _check_bilingual_readme_parity_and_compliance(root, md_docs, errors)
     _check_third_party_notices_coverage(root, errors)

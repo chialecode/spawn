@@ -44,6 +44,6 @@
 - **测试与开发命令前台静音**：自动化测试、门禁脚本与后台子进程静默低优先级运行（`CREATE_NO_WINDOW`、`BELOW_NORMAL_PRIORITY_CLASS`），不抢前台焦点、不弹错误对话框、不发声、不自动打开浏览器或资源管理器（[前台无干扰约束](docs/dev-rules/quality-gates.md#foreground-quiet)）。
 - **真实门禁与诚实证据**：日常用分级快速门禁 `python -B scripts/quick_gate.py`（默认自动按变更路径升级打包/发布重测，支持 `--fast` / `--inner` / `--full`）；发布前以及改到打包、安装、更新、签名或发布链路时跑整套交付门禁（[三级门禁](docs/dev-rules/quality-gates.md#gate-tiers)）。未安装的环境、未连接的外部硬件或未跑的实机检查如实标记 `not-run`，不靠删除或弱化测试制造通过。
 - **公开内容卫生**：不提交真实密钥、令牌、`.env`、数据库、签名私钥、本机绝对路径、参考项目名或同级仓库名；测试只用合成样本与仓库内无害夹具。
-- **远端**：push 与建 PR 长期授权；合并按上面的规则；改远端设置、规则集、签名密钥、发布正式版与改写远端历史需要用户对具体动作授权。
+- **远端**：push 与建 PR 长期授权；合并按上面的规则；改远端设置、规则集、签名密钥、发布正式版与改写远端历史需要用户对具体动作授权。GitHub 请求串行、低频、有上限，不轮询，遇到限流立即停止（[GitHub 请求频率](docs/dev-rules/git-workflow.md#github-requests)）。
 
 冲突裁决见[文档治理政策](docs/governance/documentation-policy.md#conflicts)。

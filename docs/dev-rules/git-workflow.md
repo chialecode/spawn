@@ -35,7 +35,18 @@ git log --format="%H | %s | %(trailers:key=Signed-off-by,valueonly)" origin/main
 
 - **Actions**：只允许镜像 [`.github/actions-policy.json`](../../.github/actions-policy.json) 列出的官方 action（`checkout`、`setup-dotnet`、`upload-artifact`、`download-artifact`、`cache`），远端强制固定完整 40 位 SHA 并注明版本；token 默认只读。
 - **Dependabot**（[`.github/dependabot.yml`](../../.github/dependabot.yml)）：每日检查 NuGet 与 GitHub Actions 新版本（无发布后等待期），版本更新 PR 可随时尽快处理或并入[每周维护](development-workflow.md#weekly)，NuGet 兼容更新按低风险，主版本与 Actions 更新按高风险；安全修复随时尽快处理。
-- **低频调用**：优先单次 `gh api` / `gh pr view` 获取所需字段，不写高频轮询，遇 `403` / `429` 限流不暴力重试。
+
+<a id="github-requests"></a>
+### 3.1 GitHub 请求频率
+
+`gh` 命令、GitHub API、网页操作，以及对 GitHub 远端的 `git fetch`、`pull`、`push`，都记在同一个 GitHub 账号上，所有仓库、所有 Agent 共用。为降低被 GitHub 限流、标记或暂停的风险，按下面执行：
+
+- **串行**：同一时间只发一个 GitHub 请求；不并行调用，不用 `&`、`xargs -P` 或并行工具调用批量发。
+- **写操作有间隔、有上限**：建、改、关 issue 或 PR，评论、打标签、合并、重跑 CI、发版都算写操作。相邻两次至少间隔 10 秒，一个任务累计不超过 20 次；一次要处理 10 个以上 issue 或 PR 的批量整理，先征得用户同意再分批做。不自动循环开关 PR、刷标签或发相同评论。
+- **不轮询**：不运行 `gh pr checks --watch`、`gh run watch` 等长挂命令，不写循环查询，不建定时查询 GitHub 的任务。查同一个 PR 的 CI 状态，相邻至少间隔 5 分钟，等待期间先做别的事；超过 1 小时仍没有结果，停止查询并告知用户。
+- **读请求合并、复用**：一次 `--json` 取齐所需字段；本地 Git 或已有输出里有的信息不再查远端；列表查询加 `--limit`，不用 `--paginate` 遍历全部 issue、PR 或 Actions 记录。
+- **Git 远端**：`git fetch`、`pull` 只在开工、合并前、合并后按需各做一次；本地验证完再一次性 push 有效进展，不循环 fetch 或 push，不为每个小改动单独 push。
+- **出错即停**：遇到 403、429、`rate limit`、`secondary rate limit`、`abuse`，或账号被标记、暂停的提示，立即停止全部 GitHub 请求，不自动重试，不换账号或令牌绕过，把发生时间和错误信息报告给用户。
 
 ## 4. 正式版每周构建校验流水线（`release.yml`）
 

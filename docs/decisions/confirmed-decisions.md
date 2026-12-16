@@ -3,11 +3,11 @@
 > **文档状态**：Active（M3 v1.0 规划定稿更新）
 > **关联文档**：[ADR 索引](README.md) · [上游事项台账](open-questions.md) · [产品需求规格正本](../requirements/product-requirements.md) · [系统顶层架构](../design/system-architecture.md)
 
-本文件汇总 SPAWN 项目已完成技术验证并正式锁定的 **38 项核心决策（`D-01` ~ `D-38`）** 与 **6 项可逆工程默认策略（`A-01` ~ `A-06`）**。后续编码实现必须严格遵照本表执行，禁止在未立项新 ADR 或未同步本表的情况下引入偏离方案。
+本文件汇总 SPAWN 项目已完成技术验证并正式锁定的 **39 项核心决策（`D-01` ~ `D-39`）** 与 **6 项可逆工程默认策略（`A-01` ~ `A-06`）**。后续编码实现必须严格遵照本表执行，禁止在未立项新 ADR 或未同步本表的情况下引入偏离方案。
 
 ---
 
-## 1. 已锁定核心决策（`D-01` ~ `D-38`）
+## 1. 已锁定核心决策（`D-01` ~ `D-39`）
 
 | 编号 | 决策主题 | 已锁定结论 | 依据与对应 ADR / 规格 |
 | :--- | :--- | :--- | :--- |
@@ -49,6 +49,7 @@
 | <a id="d-36"></a>`D-36` | **每周发布工作流收敛为只读 `Release Build Check`（保留 7 天构建产物，2026-12-06 增补 Option A `HEAD` 变更门控）**（2026-11-29 用户授权决定，2026-12-06 修订） | ① `.github/workflows/release.yml` 更名为 `Release Build Check`，并发组固定为 `release-build-check`（`cancel-in-progress: false`），仅支持 `schedule: "0 0 * * 1"` 与无参数 `workflow_dispatch:`（移除 `inputs` 与 `publish` 输入）；② 顶层 `permissions: {}`，Option A 四任务图 `plan`（`contents: read` + `actions: read`）→ 空闲周 Linux `audit`（`run_heavy != 'true'`）| 活跃周/手动触发 Windows `check` → `build`（`run_heavy == 'true'`）全部以 `if: github.ref == 'refs/heads/main'` 守卫且零 `write` 权限，`plan` 比对 `main` 最近一次成功运行 `head_sha`（`workflow_dispatch` 强制 `run_heavy=true`，空历史/API 异常 fail-open 为 `run_heavy=true`）；③ 空闲周 `audit` 在 Linux 运行 NuGet `--vulnerable` 漏洞审计 + `check_docs.py` + `git diff --check`；活跃周 `check` 接入 NuGet/NSIS 缓存并运行 `--vulnerable`、无过滤全量 `dotnet test`（含 `Category=Installer`）与隔离 NSIS 重装测试，`build` 保留 `environment: release` 下的钉扎 NSIS `3.13`、`UPDATE_SIGNING_KEY_PEM` 最小作用域签名与 `finally` 清理、隔离 `spawn-test` 安装演练、8 件包完整性复核及 7 天 `actions/upload-artifact`（`retention-days: 7`、`if-no-files-found: error`、`overwrite: true`）；④ 彻底移除 `publish` 作业、`actions/download-artifact`、`gh release` 与 `vars.RELEASE_PUBLISH`（远端变量已删除），不再由 CI 自动创建 GitHub Release；本机手动打包签名工具（`scripts/release.py`）与应用内签名更新链路保持不变 | 用户 2026-11-29 授权（旧记录 77）及 2026-12-06 批准确认 Option A；修订 `D-30` 与 [ADR-0007](0007-weekly-release-and-signed-in-app-update.md) §3.2；规则正本见 [Git 工作流 §4](../dev-rules/git-workflow.md#weekly-release) 与 [质量门禁 §5](../dev-rules/quality-gates.md#release-workflow-gate) |
 | <a id="d-37"></a>`D-37` | **界面面向普通单机玩家：玩家用语默认、技术细节按需显示，修改器来源说明首次确认一次**（2026-12-05 用户决定） | ① 默认界面面向普通单机玩家，只说结果与下一步，用词以 [界面文案规范与术语表](../design-rules/ui-copy-and-glossary.md) 为准；② 设置 → 外观与显示提供「显示技术细节」开关（默认关闭，持久化键 `ui.show_technical_details`），打开后才显示哈希、内部路径、进程隔离与存储结构等技术信息，技术细节里使用程序员用语；③ 视图字号收敛为 `22 / 18 / 16 / 14 / 13 / 12` 六档（中文句子不小于 `13`），次要与弱提示文字对比度 `≥ 4.5:1`；④ 修改器来源说明（SPAWN 不内置、不编写、不托管修改器，外部网站仅在用户触发时直连）改为第一次在线搜索或导入修改器前确认一次并记住，之后可在设置中查看，不再在页面上重复展示长段说明；每张修改器卡片保留「外部网站 / 本地导入」短来源标签 | 用户 2026-12-05 决定（旧记录 82、旧记录 83、旧记录 84）；规则正本见 [UI 设计规范 §1.3](../design-rules/DESIGN.md#typography) 与 [界面文案规范与术语表](../design-rules/ui-copy-and-glossary.md) |
 | <a id="d-38"></a>`D-38` | **默认成就弹窗采用 Steam Windows 桌面原版视觉与动效规格**（2026-12-06 用户决定） | 默认 `OverlayThemeKind.Steam`（界面显示「Steam 原版样式」）原地对齐 Steam Windows 桌面客户端原版成就通知：`283×70` DIP 直角无边框卡片、左上 `#23262E → #0E141B` 径向渐变与右侧 `Opacity="0.05"` SPAWN 原创徽标水印（严禁嵌入 Valve 商标图形）、四周 `10px` 内边距、`44×44` 直角图标（`< 10%` 稀有成就采用图标后方动态金色旋转光环替代文字胶囊）、仅保留标题与描述两块 `12px` / 行高 `16px` 文本并执行动态 3 行（`48px`）限高预算、`0px` 贴边定位、`300ms` 边缘裁切线性垂直滑入/滑出及默认 `5000ms` 停留；完整保留 `Ps5Trophy`（含 100% 白金连发）与 `XboxRare` 原有 `424×132` DIP 胶囊卡片、`18 DIP` 边距与动画。 | 与 `D-24` 音效原版口径对齐（旧记录 100）；规则正本见 [UI 设计规范 §2](../design-rules/DESIGN.md) |
+| <a id="d-39"></a>`D-39` | **GitHub 请求限频**（2026-12-16 用户跨项目决定） | 所有 GitHub 请求（`gh`、API、网页、对 GitHub 远端的 fetch/pull/push）串行发送；写操作相邻至少间隔 10 秒、每个任务不超过 20 次，10 个以上 issue 或 PR 的批量整理先征得用户同意；不轮询，同一 PR 的 CI 状态相邻查询至少间隔 5 分钟、超过 1 小时停止；遇到限流或账号异常立即停止、不重试、不换账号绕过 | 用户 2026-12-16 跨项目指示，适用于全部 Agent 与人工的 GitHub 操作；规则正本见 [Git 工作流 §3.1](../dev-rules/git-workflow.md#github-requests) |
 
 ---
 

@@ -4,7 +4,7 @@
   "stage": "M3",
   "planVersion": "1.1",
   "branch": "feat/m3-trainer",
-  "baseCommit": "5bcd04c26372602d89d5d4e9eb541cec8b526193",
+  "baseCommit": "7a6cf76a198bf990ef8a7ab9febad920e4d02f6b",
   "cases": [
     {
       "id": "M3-A-00",

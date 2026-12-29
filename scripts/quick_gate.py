@@ -314,7 +314,7 @@ def _normalize_repo_path(raw: str) -> str:
 
 
 def collect_changed_paths(repo_root: Path, env: dict[str, str] | None = None) -> list[str] | None:
-    """Return normalized paths changed vs merge-base (local~1, origin/main or main) plus working-tree changes.
+    """Return normalized paths changed vs merge-base (main~1, origin/main or main) plus working-tree changes.
 
     Returns None when git state cannot be determined (shallow clone, missing main ref, git error)
     so callers fail safe by escalating to full checks.
@@ -333,8 +333,8 @@ def collect_changed_paths(repo_root: Path, env: dict[str, str] | None = None) ->
         )
 
     merge_base: str | None = None
-    # Include the latest integrated commit as well as work on any branch based on local.
-    for base_ref in ("refs/heads/local~1", "origin/main", "main"):
+    # Include the latest integrated commit as well as work on any branch based on main.
+    for base_ref in ("refs/heads/main~1", "origin/main", "main"):
         proc = run_git("merge-base", base_ref, "HEAD")
         if proc.returncode == 0:
             candidate = decode_child_output(proc.stdout).strip()

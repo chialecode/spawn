@@ -21,11 +21,11 @@
 <a id="mvp-loop-handoff"></a>
 ## 2. 每次改动的流程
 
-1. 核对 `git status --short --branch`、工作记录和当前安装来源。`local` 串联本机已交付的功能。小改动在该分支完成，独立任务用 `git switch -c <类型>/<主题> local`。有并行工作时每个任务各用一棵工作树。
+1. 核对 `git status --short --branch`、工作记录和当前安装来源。`main` 串联本机已交付的功能。小改动在该分支完成，独立任务用 `git switch -c <类型>/<主题> main`。有并行工作时每个任务各用一棵工作树。
 2. 从用户操作追到数据写入和恢复路径，先明确验收办法。按改动范围执行本地门禁，日常入口 `python -B scripts/quick_gate.py`，发布与安装链路变动执行完整门禁。用 `git diff --check` 核对差异，按路径暂存，使用 Conventional Commits 和 `git commit -s`。
-3. 按 [REVIEW](../../REVIEW.md) 实看改动与证据。高风险变更保留独立审查与用户把关，预览只在隔离环境进行。普通任务先整合最新 `local`，复验后快进或正常合并，保留已经安装过的提交。
+3. 按 [REVIEW](../../REVIEW.md) 实看改动与证据。高风险变更保留独立审查与用户把关，预览只在隔离环境进行。普通任务先整合最新 `main`，复验后快进或正常合并，保留已经安装过的提交。
 4. 交付前检查新提交是否包含上次成功安装的提交，数据库版本是否可读。核对迁移内容和顺序，同号分叉须解决冲突，用旧样本演练升级、二次启动和失败恢复，备好一致快照。单个版本号或 Git 祖先关系各自都不能证明兼容。
-5. 只在交付桌面变更时从干净的 `local` 执行 `python scripts/local_install.py install`。失败或跳过时以最后成功的安装和现场核对为准。已迁移的资料使用前向修复，必要时将匹配的程序和备份在隔离目录配对恢复。
+5. 只在交付桌面变更时从干净的 `main` 执行 `python scripts/local_install.py install`。失败或跳过时以最后成功的安装和现场核对为准。已迁移的资料使用前向修复，必要时将匹配的程序和备份在隔离目录配对恢复。
 
 <a id="high-risk"></a>
 ### 2.1 高风险清单
@@ -48,8 +48,8 @@
 
 交付入口调用 `python -B scripts/package.py --install-dev`。开发版、正式版与安装演练使用独立身份。
 
-1. **安全无损与快捷方式规则**：脚本先在 `dist/.staging-*/` 编译 `spawn-dev.exe`、`Spawn.OverlayHost.exe`、`Workers\Trainer\Spawn.TrainerWorker.exe` 与免 UAC 按用户 NSIS 安装包并原子替换到 `dist/spawn-dev/`（[D-35](../decisions/confirmed-decisions.md#d-35)）；支持在干净的 `local` 上运行；只读写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\app.desktop.spawn-dev`，没有这个卸载项就是首次安装，同样静默完成；从不碰正式版。快捷方式策略：首次安装创建开始菜单与桌面快捷方式（测试身份 `--no-shortcuts` 除外）；**静默覆盖重装永不创建、覆写或删除开始菜单快捷方式**（用户已删则保持缺失，仍保留则保持原样与原 `LastWriteTime` 不动），开发版静默重装仍可安装/保留桌面快捷方式（正式版静默更新不重建已删桌面快捷方式）；交互式向导与完整卸载行为不变。
-2. **窗口开着时推迟**：已安装的 `spawn-dev.exe` 有可见的顶层窗口（最小化也算，隐藏到托盘不算）时说明用户正在使用，每 2 秒检查一次，最多等 10 分钟；仍开着就跳过这次安装（跳过不算失败），回执记 `reason=window_open` 。关窗后从 `local` 重试 `python scripts/local_install.py install`。窗口按已安装的 `spawn-dev.exe` 路径匹配：用 `dotnet run` 从源码运行的副本共用同一个单实例互斥量，却不算“窗口开着”，安装时同样会被请求保存退出。只在托盘运行时经 `--quit-for-update` 命名管道请其保存退出（最多 30 秒，从不强杀），装完一律以 `--background` 静默回到托盘、不弹出窗口（`StartupWindowPolicy` 对 `dev-install` 重启只进托盘，`D-23`）。
+1. **安全无损与快捷方式规则**：脚本先在 `dist/.staging-*/` 编译 `spawn-dev.exe`、`Spawn.OverlayHost.exe`、`Workers\Trainer\Spawn.TrainerWorker.exe` 与免 UAC 按用户 NSIS 安装包并原子替换到 `dist/spawn-dev/`（[D-35](../decisions/confirmed-decisions.md#d-35)）；支持在干净的 `main` 上运行；只读写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\app.desktop.spawn-dev`，没有这个卸载项就是首次安装，同样静默完成；从不碰正式版。快捷方式策略：首次安装创建开始菜单与桌面快捷方式（测试身份 `--no-shortcuts` 除外）；**静默覆盖重装永不创建、覆写或删除开始菜单快捷方式**（用户已删则保持缺失，仍保留则保持原样与原 `LastWriteTime` 不动），开发版静默重装仍可安装/保留桌面快捷方式（正式版静默更新不重建已删桌面快捷方式）；交互式向导与完整卸载行为不变。
+2. **窗口开着时推迟**：已安装的 `spawn-dev.exe` 有可见的顶层窗口（最小化也算，隐藏到托盘不算）时说明用户正在使用，每 2 秒检查一次，最多等 10 分钟；仍开着就跳过这次安装（跳过不算失败），回执记 `reason=window_open` 。关窗后从 `main` 重试 `python scripts/local_install.py install`。窗口按已安装的 `spawn-dev.exe` 路径匹配：用 `dotnet run` 从源码运行的副本共用同一个单实例互斥量，却不算“窗口开着”，安装时同样会被请求保存退出。只在托盘运行时经 `--quit-for-update` 命名管道请其保存退出（最多 30 秒，从不强杀），装完一律以 `--background` 静默回到托盘、不弹出窗口（`StartupWindowPolicy` 对 `dev-install` 重启只进托盘，`D-23`）。
 3. **回执**：写 `.local/reports/<阶段>/install-dev.json`，字段统一为 camelCase：`identity`、`installed`、`skipped`、`reason`、`error`、`firstInstall`、`oldVersion`、`newVersion`、`installLocation`、`wasRunning`、`windowOpen`、`deferred`、`deferMs`、`quitMs`、`relaunched`、`background`、`inJob`、`guidance`、`elapsedMs`、`at`，另有 `displayName`、`gitBranch`、`gitCommit`、`installedExe`、`installedTrainerWorker`、`installedNotices`、`viaShell`、`pid` 等。
 4. **隔离边界**：`SPAWN_DEV_AUTO_INSTALL=0` 或 `CI=true` 时跳过；`quick_gate.py` 与单元测试严禁调用 `--install-dev` 触碰 `spawn` 或 `spawn-dev`（安装包测试用隔离身份 `--identity spawn-dev-test --no-shortcuts --no-relaunch`，或使用隔离临时快捷方式目录的 `*-test` 演练）。
 5. 在本地反馈版本、提交与安装回执，失败、跳过和未验证项目分别说明。

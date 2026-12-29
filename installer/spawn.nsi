@@ -347,7 +347,6 @@ Section "-Install"
   WriteRegStr HKCU "${SPAWN_UNINSTALL_KEY}" "DisplayVersion" "${SPAWN_VERSION}"
   WriteRegStr HKCU "${SPAWN_UNINSTALL_KEY}" "DisplayIcon" '"$INSTDIR\${SPAWN_EXE}"'
   WriteRegStr HKCU "${SPAWN_UNINSTALL_KEY}" "Publisher" "SPAWN Contributors"
-  WriteRegStr HKCU "${SPAWN_UNINSTALL_KEY}" "URLInfoAbout" "https://spawn.invalid"
   WriteRegStr HKCU "${SPAWN_UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${SPAWN_UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "${SPAWN_UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'

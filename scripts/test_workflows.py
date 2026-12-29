@@ -131,13 +131,9 @@ class WorkflowAndPolicyContractTests(unittest.TestCase):
         self.assertEqual(self.ruleset["bypass_actors"], [])
         self.assertEqual(self.ruleset["conditions"]["ref_name"]["include"], ["refs/heads/main"])
 
-        status_rule = next(r for r in self.ruleset["rules"] if r["type"] == "required_status_checks")
         self.assertEqual(
-            status_rule["parameters"]["required_status_checks"],
-            [{"context": "repository-quality", "integration_id": 15368}],
+            self.ruleset["rules"], [{"type": "deletion"}, {"type": "non_fast_forward"}]
         )
-        pr_rule = next(r for r in self.ruleset["rules"] if r["type"] == "pull_request")
-        self.assertEqual(pr_rule["parameters"]["allowed_merge_methods"], ["squash"])
 
         self.assertEqual(self.ci_blocks["on"][1:], ["  workflow_dispatch:"])
 
@@ -198,6 +194,9 @@ class WorkflowAndPolicyContractTests(unittest.TestCase):
 
     def test_repository_settings_dependabot_and_pr_template(self) -> None:
         self.assertEqual(self.settings["default_branch"], "main")
+        self.assertFalse(self.settings["has_issues"])
+        self.assertFalse(self.settings["has_discussions"])
+        self.assertFalse(self.settings["allow_auto_merge"])
         self.assertTrue(self.settings["allow_squash_merge"])
         self.assertFalse(self.settings["allow_merge_commit"])
         self.assertFalse(self.settings["allow_rebase_merge"])
@@ -209,7 +208,8 @@ class WorkflowAndPolicyContractTests(unittest.TestCase):
         dep_text = DEPENDABOT_CONFIG.read_text(encoding="utf-8")
         self.assertIn("package-ecosystem: github-actions", dep_text)
         self.assertIn("package-ecosystem: nuget", dep_text)
-        self.assertEqual(dep_text.count("interval: daily"), 2)
+        self.assertEqual(dep_text.count("interval: monthly"), 2)
+        self.assertEqual(dep_text.count("open-pull-requests-limit: 1"), 2)
         self.assertNotIn("default-days:", dep_text)
 
         pr_raw = PR_TEMPLATE.read_bytes()

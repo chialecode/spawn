@@ -32,7 +32,7 @@ public static partial class FlingUrlPolicy
     /// <summary>
     /// Honest, transparent client User-Agent (never spoofs a desktop browser).
     /// </summary>
-    public const string HonestUserAgent = "SPAWN-TrainerCatalog/1.0 (+https://spawn.invalid)";
+    public const string HonestUserAgent = "SPAWN-TrainerCatalog/1.0 (+https://api.github.com/repositories/1516789605)";
 
     public const string DefaultAcceptHeader = "*/*";
     public const string HtmlAcceptHeader = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";

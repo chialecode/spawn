@@ -41,7 +41,7 @@ public static class ProgressServiceCollectionExtensions
         services.AddHttpClient(CatalogHttpClientName, client =>
         {
             client.Timeout = TimeSpan.FromSeconds(15);
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("SpawnProgress/1.0 (+https://spawn.invalid)");
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("SpawnProgress/1.0 (+https://api.github.com/repositories/1516789605)");
         });
 
         // 1. Catalog: canonical title waterfall, clean-room FLiNG discovery, manual-redirect downloader, archive extractor
@@ -154,7 +154,7 @@ public static class ProgressServiceCollectionExtensions
         services.AddHttpClient(CloudSyncHttpClientName, client =>
         {
             client.Timeout = TimeSpan.FromSeconds(60);
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("SpawnCloudSync/1.0 (+https://spawn.invalid)");
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("SpawnCloudSync/1.0 (+https://api.github.com/repositories/1516789605)");
         });
 
         services.TryAddSingleton<IKnownFolderProvider>(sp => new WindowsKnownFolderResolver(

@@ -392,6 +392,7 @@ class ManifestSigningAndChecksumsTests(unittest.TestCase):
     def test_manifest_fields_and_url_prefix_validation(self) -> None:
         sha = "a" * 64
         manifest = rel.build_update_manifest(
+            repo_url="https://github.com/release-owner/spawn",
             version="0.1.5",
             installer_name="spawn-setup-0.1.5-x64.exe",
             installer_size=12345678,
@@ -415,6 +416,7 @@ class ManifestSigningAndChecksumsTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             rel.build_update_manifest(
+                repo_url="https://github.com/release-owner/spawn",
                 version="0.1.5",
                 installer_name="wrong.exe",
                 installer_size=100,
@@ -423,6 +425,7 @@ class ManifestSigningAndChecksumsTests(unittest.TestCase):
             )
         with self.assertRaises(ValueError):
             rel.build_update_manifest(
+                repo_url="https://github.com/release-owner/spawn",
                 version="0.1.5-dev.1",
                 installer_name="spawn-setup-0.1.5-dev.1-x64.exe",
                 installer_size=100,
@@ -502,6 +505,7 @@ class ManifestSigningAndChecksumsTests(unittest.TestCase):
                 sign_env["APPDATA"] = str(appdata_dir)
 
                 assembled = rel.assemble_release_from_package(
+                    repo_url="https://github.com/release-owner/spawn",
                     REPO_ROOT,
                     version=version,
                     package_dir=pkg_dir,

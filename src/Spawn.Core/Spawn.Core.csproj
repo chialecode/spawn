@@ -8,6 +8,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="AntiCheat\areweanticheatyet-index.json" />
+    <AssemblyMetadata Include="ReleaseRepository" Value="$(GITHUB_REPOSITORY)"
+                      Condition="'$(GITHUB_REPOSITORY)' != ''" />
   </ItemGroup>
 
   <ItemGroup>

@@ -16,6 +16,16 @@ namespace Spawn.Core.UnitTests;
 /// </summary>
 public sealed class UpdateServiceTests
 {
+    private const string FixtureBase = "https://github.com/release-owner/spawn/releases/";
+    private const string ManifestUrl = FixtureBase + "latest/download/update-windows-x64.json";
+    private const string SignatureUrl = ManifestUrl + ".sig";
+    private static readonly UpdateServiceOptions FixtureOptions = new()
+    {
+        ManifestUri = new Uri(ManifestUrl),
+        SignatureUri = new Uri(SignatureUrl),
+        InstallerUrlPrefixTemplate = FixtureBase + "download/v{0}/",
+    };
+
     [Fact]
     public void CompiledInPublicKey_HasValidEcdsaP256CurveAndExactFrozenFingerprints()
     {
@@ -57,7 +67,7 @@ public sealed class UpdateServiceTests
         {
             requests.Add(req);
             string url = req.RequestUri!.AbsoluteUri;
-            if (url == UpdateServiceOptions.DefaultManifestUrl)
+            if (url == ManifestUrl)
             {
                 return Redirect(HttpStatusCode.Found, "https://objects.githubusercontent.com/r/manifest.json");
             }
@@ -67,7 +77,7 @@ public sealed class UpdateServiceTests
                 return OkBytes(manifestBytes);
             }
 
-            if (url == UpdateServiceOptions.DefaultSignatureUrl)
+            if (url == SignatureUrl)
             {
                 return OkBytes(sigBytes);
             }
@@ -151,8 +161,8 @@ public sealed class UpdateServiceTests
         var tamperedHandler = new StubHttpMessageHandler(req =>
         {
             string url = req.RequestUri!.AbsoluteUri;
-            if (url == UpdateServiceOptions.DefaultManifestUrl) return OkBytes(tamperedManifest);
-            if (url == UpdateServiceOptions.DefaultSignatureUrl) return OkBytes(validSig);
+            if (url == ManifestUrl) return OkBytes(tamperedManifest);
+            if (url == SignatureUrl) return OkBytes(validSig);
             installerRequests++;
             return OkBytes(installerBytes);
         });
@@ -171,8 +181,8 @@ public sealed class UpdateServiceTests
         var wrongKeyHandler = new StubHttpMessageHandler(req =>
         {
             string url = req.RequestUri!.AbsoluteUri;
-            if (url == UpdateServiceOptions.DefaultManifestUrl) return OkBytes(attackerManifest);
-            if (url == UpdateServiceOptions.DefaultSignatureUrl) return OkBytes(attackerSig);
+            if (url == ManifestUrl) return OkBytes(attackerManifest);
+            if (url == SignatureUrl) return OkBytes(attackerSig);
             installerRequests++;
             return OkBytes(installerBytes);
         });
@@ -200,8 +210,8 @@ public sealed class UpdateServiceTests
             (byte[] manifest, byte[] sig) = BuildSignedManifest(key, "0.1.1", installerBytes);
             var handler = new StubHttpMessageHandler(req =>
             {
-                if (req.RequestUri!.AbsoluteUri == UpdateServiceOptions.DefaultManifestUrl) return OkBytes(manifest);
-                if (req.RequestUri.AbsoluteUri == UpdateServiceOptions.DefaultSignatureUrl) return OkBytes(sig);
+                if (req.RequestUri!.AbsoluteUri == ManifestUrl) return OkBytes(manifest);
+                if (req.RequestUri.AbsoluteUri == SignatureUrl) return OkBytes(sig);
                 downloadCalls++;
                 return OkBytes(installerBytes);
             });
@@ -219,8 +229,8 @@ public sealed class UpdateServiceTests
             (byte[] manifest, byte[] sig) = BuildSignedManifest(key, "0.1.2", installerBytes);
             var handler = new StubHttpMessageHandler(req =>
             {
-                if (req.RequestUri!.AbsoluteUri == UpdateServiceOptions.DefaultManifestUrl) return OkBytes(manifest);
-                if (req.RequestUri.AbsoluteUri == UpdateServiceOptions.DefaultSignatureUrl) return OkBytes(sig);
+                if (req.RequestUri!.AbsoluteUri == ManifestUrl) return OkBytes(manifest);
+                if (req.RequestUri.AbsoluteUri == SignatureUrl) return OkBytes(sig);
                 downloadCalls++;
                 return OkBytes(installerBytes);
             });
@@ -240,7 +250,7 @@ public sealed class UpdateServiceTests
                 sig,
                 key.PublicKeyPem,
                 currentVersion: "0.1.2",
-                new UpdateServiceOptions());
+                FixtureOptions);
             Assert.Equal(ManifestVerificationStatus.ValidNewerVersion, verified.Status);
             Assert.Equal(new UpdateSemanticVersion(0, 1, 10), verified.ParsedVersion);
         }
@@ -261,7 +271,7 @@ public sealed class UpdateServiceTests
             return OkBytes("{}"u8.ToArray());
         });
 
-        using var fetcher = new UpdateHttpFetcher(new UpdateServiceOptions(), "0.1.1", handler);
+        using var fetcher = new UpdateHttpFetcher(FixtureOptions, "0.1.1", handler);
         await Assert.ThrowsAsync<UpdatePolicyViolationException>(
             () => fetcher.DownloadBytesAsync(new Uri(badInitialUrl), maxBytes: 4096));
         Assert.Equal(0, calls);
@@ -277,7 +287,7 @@ public sealed class UpdateServiceTests
         var handler = new StubHttpMessageHandler(req =>
         {
             calls++;
-            if (req.RequestUri!.AbsoluteUri == UpdateServiceOptions.DefaultManifestUrl)
+            if (req.RequestUri!.AbsoluteUri == ManifestUrl)
             {
                 return Redirect(HttpStatusCode.Found, badRedirectTarget);
             }
@@ -285,9 +295,9 @@ public sealed class UpdateServiceTests
             return OkBytes("{}"u8.ToArray());
         });
 
-        using var fetcher = new UpdateHttpFetcher(new UpdateServiceOptions(), "0.1.1", handler);
+        using var fetcher = new UpdateHttpFetcher(FixtureOptions, "0.1.1", handler);
         await Assert.ThrowsAsync<UpdatePolicyViolationException>(
-            () => fetcher.DownloadBytesAsync(new Uri(UpdateServiceOptions.DefaultManifestUrl), maxBytes: 4096));
+            () => fetcher.DownloadBytesAsync(new Uri(ManifestUrl), maxBytes: 4096));
         Assert.Equal(1, calls); // Only the initial request was sent; redirect target was never contacted!
     }
 
@@ -298,7 +308,7 @@ public sealed class UpdateServiceTests
             new(req =>
             {
                 string url = req.RequestUri!.AbsoluteUri;
-                if (url == UpdateServiceOptions.DefaultManifestUrl)
+                if (url == ManifestUrl)
                 {
                     return Redirect(HttpStatusCode.Found, "https://objects.githubusercontent.com/hop/1");
                 }
@@ -322,7 +332,7 @@ public sealed class UpdateServiceTests
         // Exactly 5 redirects -> succeeds.
         using (var okFetcher = new UpdateHttpFetcher(new UpdateServiceOptions { MaxRedirects = 5 }, "0.1.1", BuildRedirectChain(5)))
         {
-            byte[] payload = await okFetcher.DownloadBytesAsync(new Uri(UpdateServiceOptions.DefaultManifestUrl), maxBytes: 4096);
+            byte[] payload = await okFetcher.DownloadBytesAsync(new Uri(ManifestUrl), maxBytes: 4096);
             Assert.Equal("ok", Encoding.UTF8.GetString(payload));
         }
 
@@ -330,7 +340,7 @@ public sealed class UpdateServiceTests
         using (var failFetcher = new UpdateHttpFetcher(new UpdateServiceOptions { MaxRedirects = 5 }, "0.1.1", BuildRedirectChain(6)))
         {
             await Assert.ThrowsAsync<UpdatePolicyViolationException>(
-                () => failFetcher.DownloadBytesAsync(new Uri(UpdateServiceOptions.DefaultManifestUrl), maxBytes: 4096));
+                () => failFetcher.DownloadBytesAsync(new Uri(ManifestUrl), maxBytes: 4096));
         }
     }
 
@@ -359,7 +369,7 @@ public sealed class UpdateServiceTests
         // 2. Signature > 4 KiB.
         byte[] oversizedSig = new byte[(4 * 1024) + 1];
         var sigTooBigHandler = new StubHttpMessageHandler(req =>
-            req.RequestUri!.AbsoluteUri == UpdateServiceOptions.DefaultManifestUrl
+            req.RequestUri!.AbsoluteUri == ManifestUrl
                 ? OkBytes("{}"u8.ToArray())
                 : new HttpResponseMessage(HttpStatusCode.OK) { Content = new UnboundedStreamContent(oversizedSig) });
 
@@ -381,7 +391,7 @@ public sealed class UpdateServiceTests
             bigSig,
             key.PublicKeyPem,
             "0.1.1",
-            new UpdateServiceOptions());
+            FixtureOptions);
         Assert.Equal(ManifestVerificationStatus.InstallerSizeExceedsCap, verRes.Status);
 
         // 3b. Streaming installer download exceeding configured cap rejected & .partial deleted!
@@ -391,12 +401,12 @@ public sealed class UpdateServiceTests
         var installerCapHandler = new StubHttpMessageHandler(req =>
         {
             string url = req.RequestUri!.AbsoluteUri;
-            if (url == UpdateServiceOptions.DefaultManifestUrl) return OkBytes(capManifest);
-            if (url == UpdateServiceOptions.DefaultSignatureUrl) return OkBytes(capSig);
+            if (url == ManifestUrl) return OkBytes(capManifest);
+            if (url == SignatureUrl) return OkBytes(capSig);
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new UnboundedStreamContent(oversizedStreamBody) };
         });
 
-        var tightCapOptions = new UpdateServiceOptions
+        var tightCapOptions = FixtureOptions with
         {
             ChannelOverride = "release",
             CurrentVersionOverride = "0.1.1",
@@ -443,7 +453,7 @@ public sealed class UpdateServiceTests
             sig,
             key.PublicKeyPem,
             "0.1.1",
-            new UpdateServiceOptions());
+            FixtureOptions);
 
         Assert.False(result.IsEligibleForDownload);
         Assert.True(
@@ -465,8 +475,8 @@ public sealed class UpdateServiceTests
         byte[] truncatedBody = expectedBody[..512];
         var truncatedHandler = new StubHttpMessageHandler(req =>
         {
-            if (req.RequestUri!.AbsoluteUri == UpdateServiceOptions.DefaultManifestUrl) return OkBytes(manifest);
-            if (req.RequestUri.AbsoluteUri == UpdateServiceOptions.DefaultSignatureUrl) return OkBytes(sig);
+            if (req.RequestUri!.AbsoluteUri == ManifestUrl) return OkBytes(manifest);
+            if (req.RequestUri.AbsoluteUri == SignatureUrl) return OkBytes(sig);
             return OkBytes(truncatedBody);
         });
 
@@ -484,8 +494,8 @@ public sealed class UpdateServiceTests
         corruptedBody[128] ^= 0xFF;
         var corruptedHandler = new StubHttpMessageHandler(req =>
         {
-            if (req.RequestUri!.AbsoluteUri == UpdateServiceOptions.DefaultManifestUrl) return OkBytes(manifest);
-            if (req.RequestUri.AbsoluteUri == UpdateServiceOptions.DefaultSignatureUrl) return OkBytes(sig);
+            if (req.RequestUri!.AbsoluteUri == ManifestUrl) return OkBytes(manifest);
+            if (req.RequestUri.AbsoluteUri == SignatureUrl) return OkBytes(sig);
             return OkBytes(corruptedBody);
         });
 
@@ -1143,8 +1153,8 @@ public sealed class UpdateServiceTests
         var handler = new HangingHttpMessageHandler(req =>
         {
             string url = req.RequestUri!.AbsoluteUri;
-            if (url == UpdateServiceOptions.DefaultManifestUrl) return OkBytes(manifestBytes);
-            if (url == UpdateServiceOptions.DefaultSignatureUrl) return OkBytes(sigBytes);
+            if (url == ManifestUrl) return OkBytes(manifestBytes);
+            if (url == SignatureUrl) return OkBytes(sigBytes);
             if (url == installerUrl)
             {
                 // Headers arrive immediately; the body streams a 1 KiB prefix then stalls until cancelled.
@@ -1228,8 +1238,8 @@ public sealed class UpdateServiceTests
                 case 2:
                     return serving012.Respond(req);
                 default:
-                    if (url == UpdateServiceOptions.DefaultManifestUrl) return OkBytes(manifest013);
-                    if (url == UpdateServiceOptions.DefaultSignatureUrl) return OkBytes(sig013);
+                    if (url == ManifestUrl) return OkBytes(manifest013);
+                    if (url == SignatureUrl) return OkBytes(sig013);
                     if (url == installer013Url)
                     {
                         return new HttpResponseMessage(HttpStatusCode.OK)
@@ -1318,7 +1328,7 @@ public sealed class UpdateServiceTests
         TimeSpan? httpRequestTimeout = null,
         TimeSpan? downloadTimeout = null)
     {
-        var options = new UpdateServiceOptions
+        var options = FixtureOptions with
         {
             ChannelOverride = channel,
             CurrentVersionOverride = currentVersion,
@@ -1425,8 +1435,8 @@ public sealed class UpdateServiceTests
         return new StubHttpMessageHandler(req =>
         {
             string url = req.RequestUri!.AbsoluteUri;
-            if (url == UpdateServiceOptions.DefaultManifestUrl) return OkBytes(manifestBytes);
-            if (url == UpdateServiceOptions.DefaultSignatureUrl) return OkBytes(sigBytes);
+            if (url == ManifestUrl) return OkBytes(manifestBytes);
+            if (url == SignatureUrl) return OkBytes(sigBytes);
             if (url == installerUrl) return OkBytes(installerBytes);
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         });

@@ -34,8 +34,8 @@ SPAWN 面向 **Windows 10 (21H1, Build 19043+) / Windows 11 x64** 开发与运�
 
 完整规则见 [Git 工作流规范](docs/dev-rules/git-workflow.md)：
 
-- **不可变根提交**：`main` 分支第一提交 `初始化节点` 为不可变锚点，严禁改写。
-- **分支与提交** 从本机 `local` 开始，使用 Conventional Commits。
+- **不可变根提交**：`main` 分支第一提交  为不可变锚点，严禁改写。
+- **分支与提交** 从本机 `main` 开始，使用 Conventional Commits。
 - **强制 DCO 签名**：所有提交必须包含与提交者身份一致的 `Signed-off-by` 尾注（使用 `-s` 参数）；`main-protection` 规则集要求 PR 仅允许 Squash 合并（使用 `PR_TITLE` 与 `PR_BODY`），仓库开启了网页提交签名要求，squash 合并时 GitHub 会给合并提交补上 `Signed-off-by`，PR 正文不用手写。
 - **精确暂存**：一律使用 `git add -u` 或显式文件相对路径暂存，严禁使用 `git add .`。
 

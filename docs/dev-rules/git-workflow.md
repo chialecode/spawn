@@ -4,13 +4,13 @@
 
 ## 1. 第一提交与 `main` 保护
 
-- **第一提交**：`初始化节点`（`chore: initialize repository with empty README`，0 字节 `README.md`，带 DCO 签名）永久保留，不改写；已推送到 `main` 的历史一律不 `amend`、`rebase` 或强推。
+- **第一提交**：（`chore: initialize repository with empty README`，0 字节 `README.md`，带 DCO 签名）永久保留，不改写；已推送到 `main` 的历史一律不 `amend`、`rebase` 或强推。
 
 <a id="single-stage-commit"></a>
 <a id="dco"></a>
 ## 2. 分支、提交与 DCO
 
-本机主线为 `local`。从这里开始任务，按[开发流程](development-workflow.md#change-loop)整合和验证。`main` 与 `develop` 仅作为已有历史或显式同步目标。提交前按路径暂存，检查差异和 `git diff --cached --check`。本机用 `git commit -s`，作者、提交者、签署行统一使用项目身份。
+本机主线为 `main`。从这里开始任务，按[开发流程](development-workflow.md#change-loop)整合和验证。提交前按路径暂存，检查差异和 `git diff --cached --check`。本机用 `git commit -s`，作者、提交者、签署行统一使用项目身份。
 
 ```sh
 git config --local user.name "SPAWN"
@@ -25,7 +25,7 @@ git config --local core.hooksPath .githooks
 
 本地记录任务和审查结果。远端仅按用户指定展示快照或发布，重新添加远端本身不授权同步。展示时明确核对目标、分支、提交范围及公开内容，逐次显式指定目标。私密资料留在仓外。历史规则集和仓库设置记录供迁移参考，恢复远端时先核对是否适用。禁止默认推送全部分支、镜像推送或改写共享历史。
 
-[CI](../../.github/workflows/ci.yml) 和 [Release Build Check](../../.github/workflows/release.yml) 只接受无参数 `workflow_dispatch`。日常验收以本地命令为准。远端构建演练保留 `main` 限制、只读权限、签名隔离与产物验证，正式发布需单独授权。[Dependabot](../../.github/dependabot.yml) 的版本更新 PR 上限为 0。安全审计仍按项目的本地命令执行。
+[CI](../../.github/workflows/ci.yml) 和 [Release Build Check](../../.github/workflows/release.yml) 只接受无参数 `workflow_dispatch`。日常验收以本地命令为准。远端构建演练保留 `main` 限制、只读权限、签名隔离与产物验证，正式发布需单独授权。[Dependabot](../../.github/dependabot.yml) 按月分组更新，普通更新 PR 每个生态上限为 1，安全更新独立开启。安全审计仍按项目的本地命令执行。
 
 <a id="github-requests"></a>
 ### 3.1 GitHub 请求频率

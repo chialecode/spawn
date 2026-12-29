@@ -1,3 +1,5 @@
+using System.Reflection;
+
 namespace Spawn.Core.Update;
 
 /// <summary>
@@ -6,14 +8,20 @@ namespace Spawn.Core.Update;
 /// </summary>
 public sealed record UpdateServiceOptions
 {
-    public const string DefaultManifestUrl =
-        "https://github.com/release-owner/spawn/releases/latest/download/update-windows-x64.json";
+    // Local development has no publisher. Only a release build can supply its repository.
+    private static string ReleaseBaseUrl()
+    {
+        string? slug = typeof(UpdateServiceOptions).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .FirstOrDefault(attribute => attribute.Key == "ReleaseRepository")?.Value;
+        if (slug is null || !System.Text.RegularExpressions.Regex.IsMatch(slug, @"\A[A-Za-z0-9-]{1,39}/spawn\z"))
+            return "https://unconfigured.invalid";
+        return "https://github.com/" + slug;
+    }
 
-    public const string DefaultSignatureUrl =
-        "https://github.com/release-owner/spawn/releases/latest/download/update-windows-x64.json.sig";
-
-    public const string DefaultInstallerUrlPrefixTemplate =
-        "https://github.com/release-owner/spawn/releases/download/v{0}/";
+    private static readonly string ReleaseBase = ReleaseBaseUrl();
+    public static readonly string DefaultManifestUrl = ReleaseBase + "/releases/latest/download/update-windows-x64.json";
+    public static readonly string DefaultSignatureUrl = DefaultManifestUrl + ".sig";
+    public static readonly string DefaultInstallerUrlPrefixTemplate = ReleaseBase + "/releases/download/v{0}/";
 
     /// <summary>NSIS installer (installer/spawn.nsi): <c>/S</c> silent, <c>/RELAUNCH</c> starts SPAWN with
     /// <c>--after-update</c> once the update is in place.</summary>

@@ -29,7 +29,8 @@ import tempfile
 import zipfile
 
 DEFAULT_BASE_VERSION = "0.1.1"
-DEFAULT_REPO_URL = "https://spawn.invalid"
+REPOSITORY = os.getenv("GITHUB_REPOSITORY", "")
+DEFAULT_REPO_URL = f"https://github.com/{REPOSITORY}" if REPOSITORY else ""
 SIGNING_KEY_ENV_VAR = "SPAWN_UPDATE_SIGNING_KEY"
 DEFAULT_PUBLIC_KEY_ID = "98ada0750903e1ab"
 DEFAULT_PUBLIC_KEY_REL = Path("release-keys") / f"{DEFAULT_PUBLIC_KEY_ID}.pub.pem"
@@ -254,6 +255,8 @@ def build_update_manifest(
         raise ValueError(f"Invalid lowercase SHA-256 hex digest: {installer_sha256!r}")
 
     base_url = repo_url.rstrip("/")
+    if not re.fullmatch(r"https://github\.com/[A-Za-z0-9-]{1,39}/spawn", base_url):
+        raise ValueError("Set GITHUB_REPOSITORY to owner/spawn or pass --repo-url")
     return {
         "schemaVersion": 1,
         "channel": "release",

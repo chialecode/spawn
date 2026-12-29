@@ -35,4 +35,4 @@
   1. **实现与自检状态**：`ready-for-review` / `completed`
   2. **集中技术审查结论**：`reviewed` / `changes-requested`
   3. **产品实机验收状态**：`pending`（列明顺延的 `H-*` / `ACT-*` 编号）
-- **唯一推荐下一步**：指向下一个 issue，或需要用户处理的 `needs-user` issue。
+- **唯一推荐下一步**：指向下一项待办，或需要用户处理的 工作记录。

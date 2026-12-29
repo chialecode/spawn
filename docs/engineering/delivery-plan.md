@@ -27,7 +27,7 @@ flowchart LR
 - **核心目标**：在写下第一行 C# 业务代码前，100% 消除架构模糊地带，完成远端 GitHub 保护规则配置、全套需求/ADR/顶层设计/五大模块规格与自动化文档追踪门禁建设，并确认本机 `.NET SDK` 构建环境就位。
 - **核心交付物**：
   - 远端不可变初始提交基线（`初始化节点`）与激活态 `main-protection` 规则集；
-  - 根治理套件（`README.md`、`AGENTS.md`、`CONTRIBUTING.md`、`REVIEW.md`、`SECURITY.md`、`DESIGN.md`、`LICENSE`，注：原 `USER-ACTIONS.md` 已按 [D-34](../decisions/confirmed-decisions.md#d-34) 退役并转为 `needs-user` GitHub Issues，根目录后续补齐 `CHANGELOG.md`）；
+  - 根治理套件（`README.md`、`AGENTS.md`、`CONTRIBUTING.md`、`REVIEW.md`、`SECURITY.md`、`DESIGN.md`、`LICENSE`，注：原 `USER-ACTIONS.md` 已按 [D-34](../decisions/confirmed-decisions.md#d-34) 退役并转入本仓工作记录，根目录后续补齐 `CHANGELOG.md`）；
   - 全套 `docs/requirements/`、`docs/decisions/`、`docs/design/`、`docs/modules/`、`docs/engineering/`、`docs/delivery/`、`docs/governance/`、`docs/dev-rules/` 正本与 `docs/research/` 归档；
   - `scripts/check_docs.py` 与 `.github/workflows/docs.yml` CI 门禁（2026-11-24 并入 `ci.yml` 的 `repository-quality`，见 旧记录 12）。
 - **准出标准**：满足 `AC-01`，本地 `feat/m1-foundation` 形成唯一带 DCO 签名的原子提交并通过独立审查。

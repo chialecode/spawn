@@ -505,8 +505,8 @@ class ManifestSigningAndChecksumsTests(unittest.TestCase):
                 sign_env["APPDATA"] = str(appdata_dir)
 
                 assembled = rel.assemble_release_from_package(
-                    repo_url="https://github.com/release-owner/spawn",
                     REPO_ROOT,
+                    repo_url="https://github.com/release-owner/spawn",
                     version=version,
                     package_dir=pkg_dir,
                     output_dir=out_dir,

@@ -1,11 +1,11 @@
-"""Per-user NSIS 3.13 packager and automatic SPAWN Dev installer.
+"""Per-user NSIS 3.13 packager and automatic SPAWN installer.
 
 Requires Python 3.12+ standard library only (zero pip dependencies) + .NET SDK (per global.json). The pinned
 NSIS 3.13 build is fetched on first use (SHA-256 checked) into the Git-ignored .tools/nsis-3.13/.
 
 Usage examples:
-  python -B scripts/package.py --channel dev
-  python -B scripts/package.py --install-dev
+  python -B scripts/package.py --channel release
+  python -B scripts/package.py --install
   python -B scripts/package.py --check-nsis
   python -B scripts/package.py --identity spawn-dev-test --install --no-relaunch
   python -B scripts/package.py --identity spawn-dev-test --uninstall
@@ -682,7 +682,7 @@ def compute_dev_version(
 def should_skip_dev_auto_install(env: dict[str, str] | None = None) -> str | None:
     """Return skip reason when D-32 local dev auto-install must be skipped, else None."""
     source = os.environ if env is None else env
-    if source.get("SPAWN_DEV_AUTO_INSTALL", "").strip() == "0":
+    if source.get("SPAWN_AUTO_INSTALL", source.get("SPAWN_DEV_AUTO_INSTALL", "")).strip() == "0":
         return "SPAWN_DEV_AUTO_INSTALL=0: skipped local auto-install"
     if source.get("CI", "").strip().lower() == "true":
         return "CI=true: skipped local auto-install on CI runner"
@@ -1772,7 +1772,7 @@ def install_package(
         if skip_reason is not None:
             receipt["skipped"] = True
             receipt["reason"] = skip_reason
-            print(f"[install-dev] {skip_reason}")
+            print(f"[install] {skip_reason}")
             return save_and_return()
 
     if os.name != "nt":
@@ -1798,7 +1798,7 @@ def install_package(
         probe_exe = current_loc / f"{profile.identity}.exe"
 
         if effective_dev_auto:
-            # An open window means the user is working in SPAWN Dev: wait for it to close or hide
+            # An open window means the user is working in SPAWN: wait for it to close or hide
             # to the tray, bounded, before asking it to quit.
             was_open, still_open, waited_ms = wait_while_window_open(probe_exe)
             if was_open:
@@ -1811,9 +1811,9 @@ def install_package(
                 receipt["guidance"] = (
                     f"The {profile.display_name} window stayed open for {int(WINDOW_DEFER_TIMEOUT_SECONDS)}s, "
                     "so this build was not installed. Close the window (or hide it to the tray) and run "
-                    "`python -B scripts/package.py --install-dev --install-only` again."
+                    "`python -B scripts/package.py --install-only` again."
                 )
-                print(f"[install-dev] skipped: {receipt['guidance']}")
+                print(f"[install] skipped: {receipt['guidance']}")
                 return save_and_return()
 
         clean_app_env = build_clean_app_env(profile)
@@ -1827,7 +1827,7 @@ def install_package(
             receipt["retiredLockedFiles"] = retired_files
 
         setup_cmd = build_silent_install_command(setup_exe, install_dir_override)
-        print(f"[install-dev] silently installing {profile.display_name} {expected_version}...")
+        print(f"[install] silently installing {profile.display_name} {expected_version}...")
         proc = _run_quiet(setup_cmd, cwd=repo_root, base_env=clean_app_env, timeout=180.0)
         if proc.returncode != 0:
             receipt["reason"] = f"installer_failed_exit_{proc.returncode}"
@@ -1894,11 +1894,11 @@ def install_package(
             if pid is not None:
                 receipt["pid"] = pid
             print(
-                f"[install-dev] {profile.display_name} {expected_version} installed & running in tray "
+                f"[install] {profile.display_name} {expected_version} installed & running in tray "
                 f"(pid={pid}, viaShell={via_shell}, inJob={in_job})"
             )
         else:
-            print(f"[install-dev] {profile.display_name} {expected_version} installed (relaunch skipped).")
+            print(f"[install] {profile.display_name} {expected_version} installed (relaunch skipped).")
 
         return save_and_return()
     except Exception as exc:
@@ -1965,14 +1965,9 @@ def find_existing_installer(repo_root: Path, profile: IdentityProfile) -> tuple[
 def main() -> int:
     _configure_windows_quiet_mode()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--channel", choices=("dev", "release"), default="dev")
-    parser.add_argument("--identity", choices=tuple(IDENTITY_PROFILES.keys()), default=None)
+    parser.add_argument("--channel", choices=("release",), default="release")
+    parser.add_argument("--identity", choices=("spawn", "spawn-test", "spawn-dev-test"), default=None)
     parser.add_argument("--version", default=None, help="Explicit package version override.")
-    parser.add_argument(
-        "--install-dev",
-        action="store_true",
-        help="Build and silently install/update SPAWN Dev (works on both clean PR branches for pre-review testing and main).",
-    )
     parser.add_argument("--install", action="store_true", help="Silently install the selected --identity.")
     parser.add_argument("--install-only", action="store_true", help="Install existing dist/<identity> package without rebuilding.")
     parser.add_argument("--uninstall", action="store_true", help="Silently uninstall the selected --identity.")
@@ -1984,7 +1979,7 @@ def main() -> int:
         "--self-contained",
         action=argparse.BooleanOptionalAction,
         default=None,
-        help="Publish self-contained win-x64 runtime (default: true for release, false for dev).",
+        help="Publish self-contained win-x64 runtime (default: true for release).",
     )
     parser.add_argument("--receipt-path", type=Path, default=None)
     parser.add_argument(
@@ -2032,13 +2027,7 @@ def main() -> int:
 
     repo_root = REPO_ROOT
 
-    if args.install_dev and args.identity is None:
-        identity_key = "spawn-dev"
-    elif args.identity is not None:
-        identity_key = args.identity
-    else:
-        identity_key = "spawn-dev" if args.channel == "dev" else "spawn"
-
+    identity_key = args.identity or "spawn"
     profile = IDENTITY_PROFILES[identity_key]
 
     if args.uninstall:
@@ -2049,13 +2038,18 @@ def main() -> int:
     elif profile.dev_like:
         version = compute_dev_version(repo_root)
     else:
-        version = resolve_next_release_version(repo_root)
+        version = (repo_root / "VERSION").read_text(encoding="utf-8").strip()
 
-    default_receipt_name = "install-dev.json" if profile.identity == "spawn-dev" else f"install-{profile.identity}.json"
-    stage_dir_name = resolve_current_stage(repo_root)
-    receipt_path = args.receipt_path or (repo_root / ".local" / "reports" / stage_dir_name / default_receipt_name)
-
-    if args.install_dev:
+    installing = args.install or args.install_only
+    local_release = profile.identity == "spawn" and installing
+    reports = repo_root / ".local" / "reports"
+    default_receipt = reports / "install.json" if profile.identity == "spawn" else (
+        reports / resolve_current_stage(repo_root) / f"install-{profile.identity}.json"
+    )
+    receipt_path = args.receipt_path or default_receipt
+    if profile.identity == "spawn" and not re.fullmatch(r"0[.]1[.][1-9][0-9]*", version):
+        parser.error("Expected a stable SPAWN version 0.1.N")
+    if local_release:
         skip_reason = should_skip_dev_auto_install()
         if skip_reason is not None:
             skipped_receipt = new_install_receipt(
@@ -2075,7 +2069,7 @@ def main() -> int:
                 encoding="utf-8",
                 newline="\n",
             )
-            print(f"[install-dev] {skip_reason}")
+            print(f"[install] {skip_reason}")
             return 0
 
     create_shortcuts = profile.default_shortcuts and (not args.no_shortcuts)
@@ -2092,7 +2086,21 @@ def main() -> int:
             self_contained=self_contained,
         )
 
-    if args.install_dev or args.install or args.install_only:
+    if local_release:
+        metadata = dict(
+            line.split("=", 1) for line in (setup_exe.parent / "VERSION.txt").read_text(encoding="utf-8").splitlines()
+            if "=" in line
+        )
+        checksums = (setup_exe.parent / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
+        if (
+            f"{sha256_file(setup_exe)}  {setup_exe.name}" not in checksums
+            or resolve_git_branch(repo_root) != "main" or resolve_git_dirty(repo_root) is not False
+            or metadata.get("identity") != profile.identity or metadata.get("channel") != "release"
+            or metadata.get("commit") != resolve_git_short_sha(repo_root)
+            or version != (repo_root / "VERSION").read_text(encoding="utf-8").strip()
+        ):
+            parser.error("Rebuild the release from this clean main commit and VERSION")
+    if installing:
         install_package(
             repo_root,
             profile,
@@ -2102,7 +2110,7 @@ def main() -> int:
             install_dir_override=args.install_dir.resolve() if args.install_dir else None,
             relaunch_background=(not args.no_relaunch),
             receipt_path=receipt_path,
-            is_dev_auto_install=(args.install_dev or profile.identity == "spawn-dev"),
+            is_dev_auto_install=local_release,
         )
 
     return 0

@@ -1,12 +1,12 @@
 # 命令、环境变量与运维参考
 
-本文汇总 SPAWN 当前主线中真实生效的命令行启动参数、`SPAWN_*` 环境变量、双通道目录布局、主界面快捷键、整库在线备份与仓库脚本入口。所有条目均以源码实现为准。
+本文汇总 SPAWN 当前主线中真实生效的命令行启动参数、`SPAWN_*` 环境变量、正式版与测试目录布局、主界面快捷键、整库在线备份与仓库脚本入口。所有条目均以源码实现为准。
 
 ---
 
 ## 1. 桌面端命令行参数（`Spawn.Host`）
 
-以下参数由 [`SingleInstanceCoordinator.cs`](../../src/Spawn.Core/SingleInstanceCoordinator.cs) 与 [`App.xaml.cs`](../../src/Spawn.Host/App.xaml.cs) 解析，同时适用于已安装的 `spawn.exe` / `spawn-dev.exe` 与源码运行 `dotnet run --project src/Spawn.Host -- <参数>`：
+以下参数由 [`SingleInstanceCoordinator.cs`](../../src/Spawn.Core/SingleInstanceCoordinator.cs) 与 [`App.xaml.cs`](../../src/Spawn.Host/App.xaml.cs) 解析，同时适用于已安装的 `spawn.exe` / `spawn-sandbox.exe` 与源码运行 `dotnet run --project src/Spawn.Host -- <参数>`：
 
 | 参数 | 作用与默认行为 |
 | :--- | :--- |
@@ -27,10 +27,10 @@
 
 | 环境变量 | 默认值 / 生效条件 | 作用说明 |
 | :--- | :--- | :--- |
-| `SPAWN_DATA_DIR` | 未设置时依次检查 `<app_root>\.spawn-portable`（便携模式 `<app_root>\data`）或 `%LOCALAPPDATA%\<identity>` | 覆盖本地数据根目录；设置后自动切换为隔离模式（默认身份 `spawn-test`），绝不触碰正式版或开发版数据 |
+| `SPAWN_DATA_DIR` | 未设置时依次检查 `<app_root>\.spawn-portable`（便携模式 `<app_root>\data`）或 `%LOCALAPPDATA%\<identity>` | 覆盖本地数据根目录；设置后自动切换为隔离模式（默认身份 `spawn-test`），绝不触碰正式版数据 |
 | `SPAWN_VAULT_DIR` | 默认 `<DataRoot>\vault` | 单独重定向 `SPAWN_Vault` 内容寻址块仓库、成就图标与修改器沙箱根目录 |
 | `SPAWN_CHANNEL` | 由编译期通道属性决定（`release` / `dev` / `source`） | 供测试与源码运行场景覆盖通道标识（已签名正式版以编译常量为准） |
-| `SPAWN_IDENTITY` | 正式版 `spawn` / 开发与源码 `spawn-dev` | 覆盖默认实例身份名（优先级低于 `--identity` 参数） |
+| `SPAWN_IDENTITY` | 正式版 `spawn` / 开发与源码 `spawn-sandbox` | 覆盖默认实例身份名（优先级低于 `--identity` 参数） |
 
 ### 2.2 静音、无头测试与文档截图导出
 
@@ -55,16 +55,16 @@
 
 ---
 
-## 3. 双通道与本地目录布局
+## 3. 安装与本地目录布局
 
-SPAWN 采用每用户无提权安装（NSIS 3.13，`RequestExecutionLevel user`），正式版与开发版从二进制、目录、注册表到 IPC 管道完全物理隔离：
+Windows 日常只安装 SPAWN 正式版。程序位于 `%LOCALAPPDATA%\Programs\spawn`，数据位于 `%LOCALAPPDATA%\spawn`。卸载项标识为 `app.desktop.spawn`。源码运行使用 `%LOCALAPPDATA%\spawn-sandbox`，自动化演练使用临时资料和独立身份。
 
-| 维度 | 正式版（`spawn`） | 开发版 / 源码运行（`spawn-dev`） | 自动化演练身份 |
+| 维度 | 正式版（`spawn`） | 源码沙箱 | 自动化演练身份 |
 | :--- | :--- | :--- | :--- |
-| **安装目录** | `%LOCALAPPDATA%\Programs\spawn` | `%LOCALAPPDATA%\Programs\spawn-dev` | 临时隔离目录 |
-| **数据根目录** | `%LOCALAPPDATA%\spawn`（便携标记 `.spawn-portable` 存在时落 `<app_root>\data`） | `%LOCALAPPDATA%\spawn-dev`（便携标记 `.spawn-portable` 存在时落 `<app_root>\data`） | `SPAWN_DATA_DIR` 临时目录 |
-| **单实例互斥量** | `spawn-instance` | `spawn-dev-instance` | `<identity>-instance` |
-| **控制命名管道** | `spawn-control` | `spawn-dev-control` | `<identity>-control` |
+| **安装目录** | `%LOCALAPPDATA%\Programs\spawn` | `%LOCALAPPDATA%\Programs\spawn-sandbox` | 临时隔离目录 |
+| **数据根目录** | `%LOCALAPPDATA%\spawn`（便携标记 `.spawn-portable` 存在时落 `<app_root>\data`） | `%LOCALAPPDATA%\spawn-sandbox`（便携标记 `.spawn-portable` 存在时落 `<app_root>\data`） | `SPAWN_DATA_DIR` 临时目录 |
+| **单实例互斥量** | `spawn-instance` | `spawn-sandbox-instance` | `<identity>-instance` |
+| **控制命名管道** | `spawn-control` | `spawn-sandbox-control` | `<identity>-control` |
 | **应用内自动更新** | 支持 ECDSA P-256 签名校验与自动更新 | 永不自查更新（由开发流程手动重装） | 关闭 |
 | **任务栏 / 托盘图标** | 标准深灰白 `S` 图标 | 右下角带琥珀色 `DEV` 角标 | 带 `DEV` 角标 |
 
@@ -126,7 +126,7 @@ SPAWN 采用每用户无提权安装（NSIS 3.13，`RequestExecutionLevel user`�
 | `python -B scripts/quick_gate.py` | 日常分级本地质量门禁（默认 `auto` 按变更路径与项目反向依赖裁剪测试；支持 `--fast`、`--inner`、`--full`、`--ci-scope`） |
 | `python -B scripts/fetch_nsis.py` | 独立零第三方依赖 NSIS 3.13 SHA-256 校验拉取器（防 Zip-Slip 原子解压至 `.tools/nsis-3.13`） |
 | `python -B scripts/capture_docs_shots.py` | 使用 100% 合成数据离屏渲染并导出 `docs/assets/*.png`（`--check` 仅在临时目录验图不改工作树） |
-| `python -B scripts/package.py --help` | 构建每用户无 UAC NSIS 3.13 安装包，支持 `--channel`、`--identity`、`--install`、`--uninstall`、`--fetch-nsis`、`--check-nsis`、`--verify-receipt` |
+| `python scripts/local_install.py install` | 检查已装基线，构建并安装正式版，核验新回执 |
 | `python -B scripts/release.py --help` | 正式版发布规划与签名构建辅助（`--plan` / `--build`） |
-| `python -B scripts/generate_icons.py --check` | 校验双通道品牌图标（正式版 / 琥珀色 `DEV` 版）SVG 与栅格产物一致性 |
+| `python -B scripts/generate_icons.py --check` | 校验正式版与测试品牌图标（正式版 / 琥珀色 `DEV` 版）SVG 与栅格产物一致性 |
 | `python -B -m unittest discover -s scripts -p "test_*.py"` | 运行全部 Python 门禁、工作流契约、打包与发布脚本离线单元测试 |

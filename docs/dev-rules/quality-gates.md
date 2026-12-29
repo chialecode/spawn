@@ -66,7 +66,7 @@
 | 潜在干扰源 | 强制工程约束 |
 | :--- | :--- |
 | **命令行黑框闪烁** | `scripts/quick_gate.py` 与产品进程拉起子进程时必须显式设置 `CreateNoWindow = true` / `UseShellExecute = false`（Python `subprocess` 在 Windows 下附带 `CREATE_NO_WINDOW` 标志） |
-| **抢夺窗口焦点或弹窗** | `tests/Spawn.Core.UnitTests` 全部在无头（Headless）纯内存与独立临时目录（`%TEMP%\spawn-tests-*`）执行，绝不读写 `%LOCALAPPDATA%\spawn` 或 `%LOCALAPPDATA%\spawn-dev`（安装包静默安装/卸载演练仅限使用独立身份 `spawn-dev-test` / `spawn-test`，且不触碰用户真实桌面与开始菜单），也绝不启动外部游戏 EXE 抢占用户桌面焦点；仅在本机主线交付时按[开发版自动安装](development-workflow.md#dev-install-at-handoff)执行 `python -B scripts/package.py --install-dev` 静默驻留托盘 |
+| **抢夺窗口焦点或弹窗** | `tests/Spawn.Core.UnitTests` 全部在无头（Headless）纯内存与独立临时目录（`%TEMP%\spawn-tests-*`）执行，绝不读写 `%LOCALAPPDATA%\spawn` 或 `%LOCALAPPDATA%\spawn-sandbox`（安装包静默安装/卸载演练仅限使用独立身份 `spawn-dev-test` / `spawn-test`，且不触碰用户真实桌面与开始菜单），也绝不启动外部游戏 EXE 抢占用户桌面焦点；仅在本机主线交付时按[正式版自动安装](development-workflow.md#dev-install-at-handoff)执行 `python scripts/local_install.py install` 静默驻留托盘 |
 | **系统错误框与防火墙弹窗** | 门禁入口设置无错误弹窗模式；Named Pipe IPC 测试走本地唯一随机测试管道名，GOG Comet 协议测试严格仅绑定 `127.0.0.1` 随机空闲回环端口，严禁绑定 `0.0.0.0` 触发 Windows 防火墙弹窗 |
 | **音频外放与系统提示音** | 测试期间严禁向物理扬声器播放成就解锁音效或触发终端响铃符 `\x07`；弹窗音效引擎在测试态或静音配置下保持 0 发声 |
 | **自动打开外部应用** | 开发与测试命令严禁调用 `explorer.exe`、`Start-Process <url>` 或 `gh ... --web` 自动打开浏览器或资源管理器 |
@@ -87,7 +87,7 @@
 
 <a id="release-workflow-gate"></a>
 
-`tests/Spawn.Architecture.GateTests/ReleaseWorkflowGateTests.cs` 属于 `Spawn.Architecture.GateTests` 的常驻自动化门禁（随 `python -B scripts/quick_gate.py` 与 `dotnet test tests/Spawn.Architecture.GateTests -c Release --filter ReleaseWorkflow` 执行，对应 `M3-A-21`、[ADR-0007](../decisions/0007-weekly-release-and-signed-in-app-update.md) §3.2 与 [D-36](../decisions/confirmed-decisions.md#d-36)），仅使用 `.NET` BCL 解析 [`.github/workflows/release.yml`](../../.github/workflows/release.yml) 与 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)（**零新增 NuGet 依赖**），强制校验以下不可退化红线：
+`tests/Spawn.Architecture.GateTests/ReleaseWorkflowGateTests.cs` 属于 `Spawn.Architecture.GateTests` 的常驻自动化门禁（随 `python -B scripts/quick_gate.py` 与 `dotnet test tests/Spawn.Architecture.GateTests -c Release --filter ReleaseWorkflow` 执行，对应 `M3-A-21`、[ADR-0007](../decisions/0007-weekly-release-and-signed-in-app-update.md) `3.2 与 [D-36](../decisions/confirmed-decisions.md#d-36)），仅使用 `.NET` BCL 解析 [`.github/workflows/release.yml`](../../.github/workflows/release.yml) 与 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)（**零新增 NuGet 依赖**），强制校验以下不可退化红线：
 
 1. **命名、触发与并发** 断言 `name: Release Build Check`，仅允许无参数 `workflow_dispatch`。构建检查串行执行。
 2. **Option A 四任务图、`HEAD` 变更门控与全只读权限边界**：断言任务集合严格为 `plan`（`ubuntu-24.04`）→ `audit`（`ubuntu-24.04`，`needs: plan`，空闲周 `run_heavy != 'true'`）| `check`（`windows-2025`，`needs: plan`，手动触发 `run_heavy == 'true'`）→ `build`（`windows-2025`，`needs: [plan, check]`，手动触发 `run_heavy == 'true'` 且绑定 `environment: release`），四者均强制守卫 `github.ref == 'refs/heads/main'` 且绝不使用 `needs.plan.outputs.release`；`plan` 通过 GitHub API 比对 `main` 最近一次成功运行的 `head_sha`（排除当前 `GITHUB_RUN_ID`，`workflow_dispatch` 强制 `run_heavy=true`，空历史或 API 失败 fail-open 为 `run_heavy=true`）；严禁存在 `publish` 任务，`plan` 严格仅声明 `contents: read` + `actions: read`，`audit`/`check`/`build` 严格仅声明 `contents: read`，全文件零任何 `write` 权限。
@@ -106,7 +106,7 @@
 
 <a id="readability-gate"></a>
 
-`tests/Spawn.Architecture.GateTests/TypeScaleAndReadabilityGateTests.cs` 随快速门禁运行（[D-37](../decisions/confirmed-decisions.md#d-37)、[UI 设计规范 §1.3](../design-rules/DESIGN.md#typography)）：
+`tests/Spawn.Architecture.GateTests/TypeScaleAndReadabilityGateTests.cs` 随快速门禁运行（[D-37](../decisions/confirmed-decisions.md#d-37)、[UI 设计规范 `1.3](../design-rules/DESIGN.md#typography)）：
 
 1. `src/Spawn.Host` 的 XAML 不得出现字面字号（`FontSize="13"` 或样式 `Setter` 字面值），只能引用 `FontSizeDisplay` / `Title` / `Section` / `Body` / `Caption` / `Meta` 六个资源；C# 不得写字面 `FontSize = 13`，只能用 `Helpers/TypeScale`。
 2. `Themes/Controls.xaml` 中六个字号资源与 `TypeScale` 常量一一相等，`Caption` 不小于 `13`。

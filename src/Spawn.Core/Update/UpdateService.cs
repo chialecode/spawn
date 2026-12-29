@@ -14,7 +14,7 @@ namespace Spawn.Core.Update;
 /// </summary>
 public sealed class UpdateService : IUpdateService
 {
-    public const string DevChannelStatusMessage = "开发版由本机打包自动重装";
+    public const string DevChannelStatusMessage = "本机安装包由本机更新";
 
     private readonly SpawnPaths _paths;
     private readonly SpawnDatabase _database;
@@ -107,7 +107,8 @@ public sealed class UpdateService : IUpdateService
         _effectiveCommitSha = string.IsNullOrWhiteSpace(_options.CommitShaOverride)
             ? SpawnBuildInfo.CommitSha
             : _options.CommitShaOverride.Trim();
-        _isReleaseChannel = string.Equals(_effectiveChannel, "release", StringComparison.OrdinalIgnoreCase);
+        _isReleaseChannel = string.Equals(_effectiveChannel, "release", StringComparison.OrdinalIgnoreCase)
+            && _options.ManifestUri.Host != "unconfigured.invalid";
 
         if (_isReleaseChannel)
         {

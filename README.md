@@ -47,7 +47,7 @@
 dotnet run --project src/Spawn.Host
 ```
 
-<sub>需要 Windows 10（21H1+）或 Windows 11（64 位）以及 `.NET 11` SDK（由 `global.json` 锁定基线）。源码运行默认将数据隔离保存在 `%LOCALAPPDATA%\spawn-dev`（也可通过 `SPAWN_DATA_DIR` 或在程序目录放置 `.spawn-portable` 启用便携模式），绝不触碰正式版 `%LOCALAPPDATA%\spawn`。本地每用户免提权打包说明见 [参考文档](docs/reference/cli-and-env.md)；卸载仅移除程序文件，你的游戏库与存档默认完整保留。</sub>
+<sub>需要 Windows 10（21H1+）或 Windows 11（64 位）以及 `.NET 11` SDK（由 `global.json` 锁定基线）。源码运行默认将数据隔离保存在 `%LOCALAPPDATA%\spawn-sandbox`（也可通过 `SPAWN_DATA_DIR` 或在程序目录放置 `.spawn-portable` 启用便携模式），绝不触碰正式版 `%LOCALAPPDATA%\spawn`。本地每用户免提权打包说明见 [参考文档](docs/reference/cli-and-env.md)；卸载仅移除程序文件，你的游戏库与存档默认完整保留。</sub>
 
 **2 · 纳管游戏库**。打开 SPAWN，自动识别本机 Steam、GOG 游戏库，或直接将免安装单机文件夹拖进窗口。
 
@@ -107,8 +107,8 @@ dotnet run --project src/Spawn.Host
 
 ### 还有
 
-- **安静驻留托盘**：支持静默驻留系统托盘与无损升级退出，开发版图标自带琥珀色 `DEV` 角标，与正式版一眼区分。
-- **签名更新校验**：正式版支持应用内签名更新校验，开发版永不后台自查更新。
+- **托盘运行**。更新前会等待窗口关闭，保存退出后在托盘中重新启动。
+- **签名校验**。配置正式发布来源后，程序会在安装在线更新前验证签名。
 - **规划与开发中**：启动前后显示与环境自动调节（HDR / 分辨率 / 转区）、游戏内 `Alt+Z` 大面板、非侵入式 Mod 资产管理以及可视化自动化工作流正在推进中，详见 [交付路线图](docs/engineering/delivery-plan.md)。
 
 ## 文档
@@ -123,7 +123,7 @@ dotnet run --project src/Spawn.Host
 
 ## 隐私与数据
 
-正式版的所有游戏库记录与存档数据都保存在本机 `%LOCALAPPDATA%\spawn`，源码运行隔离在 `%LOCALAPPDATA%\spawn-dev`，两者互不干扰。SPAWN 没有云端账号，不收集或上传你的游戏库、游玩时长、存档或硬件指纹；所有网络请求只会在你明确点击刮削封面、同步云存档、检查更新或查找修改器时直连目标服务。S3 / WebDAV 密钥与可选的 Steam Web API Key 均通过当前 Windows 用户的系统加密保护存放，绝不明文落盘或写入日志；安全边界与漏洞私密上报请见 [`SECURITY.md`](SECURITY.md)。
+正式版的所有游戏库记录与存档数据都保存在本机 `%LOCALAPPDATA%\spawn`，源码运行隔离在 `%LOCALAPPDATA%\spawn-sandbox`，两者互不干扰。SPAWN 没有云端账号，不收集或上传你的游戏库、游玩时长、存档或硬件指纹；所有网络请求只会在你明确点击刮削封面、同步云存档、检查更新或查找修改器时直连目标服务。S3 / WebDAV 密钥与可选的 Steam Web API Key 均通过当前 Windows 用户的系统加密保护存放，绝不明文落盘或写入日志；安全边界与漏洞私密上报请见 [`SECURITY.md`](SECURITY.md)。
 
 ## 社区与许可证
 

@@ -32,7 +32,7 @@
 
 下列任一项按高风险处理，进行独立审查并由用户确认后合入本机交付线。
 
-- 安装包、安装与卸载行为、开发版自动安装（`scripts/package.py`、`installer/`、卸载项）；
+- 安装包、安装与卸载行为、正式版自动安装（`scripts/package.py`、`installer/`、卸载项）；
 - 更新、签名、发布流程与密钥（应用内更新与验签、`scripts/release.py`、`release.yml`、`release-keys/`）；
 - 反作弊联锁与进程隔离（`AntiCheatTier`、15 秒冷却、Clean Host 引用与 IAT 门禁白名单、`JobObject` 标志、提权与 UAC、跨完整性级别 IPC ACL）；
 - `spawn.db` Schema 与迁移、`SPAWN_Vault` / 硬链接 / Junction 部署、存档备份与回滚、凭据存储；
@@ -44,15 +44,13 @@
 其余（功能、界面、修复、文档、依赖小版本、重构）都是低风险。拿不准就按高风险处理。
 
 <a id="dev-install-at-handoff"></a>
-### 2.2 开发版自动安装
+### 2.2 正式版自动安装
 
-交付入口调用 `python -B scripts/package.py --install-dev`。开发版、正式版与安装演练使用独立身份。
+Windows 日常只安装 SPAWN 正式版。程序位于 `%LOCALAPPDATA%\Programs\spawn`，数据位于 `%LOCALAPPDATA%\spawn`。卸载项标识为 `app.desktop.spawn`。源码运行使用 `%LOCALAPPDATA%\spawn-sandbox`，自动化演练使用临时资料和独立身份。
 
-1. **安全无损与快捷方式规则**：脚本先在 `dist/.staging-*/` 编译 `spawn-dev.exe`、`Spawn.OverlayHost.exe`、`Workers\Trainer\Spawn.TrainerWorker.exe` 与免 UAC 按用户 NSIS 安装包并原子替换到 `dist/spawn-dev/`（[D-35](../decisions/confirmed-decisions.md#d-35)）；支持在干净的 `main` 上运行；只读写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\app.desktop.spawn-dev`，没有这个卸载项就是首次安装，同样静默完成；从不碰正式版。快捷方式策略：首次安装创建开始菜单与桌面快捷方式（测试身份 `--no-shortcuts` 除外）；**静默覆盖重装永不创建、覆写或删除开始菜单快捷方式**（用户已删则保持缺失，仍保留则保持原样与原 `LastWriteTime` 不动），开发版静默重装仍可安装/保留桌面快捷方式（正式版静默更新不重建已删桌面快捷方式）；交互式向导与完整卸载行为不变。
-2. **窗口开着时推迟**：已安装的 `spawn-dev.exe` 有可见的顶层窗口（最小化也算，隐藏到托盘不算）时说明用户正在使用，每 2 秒检查一次，最多等 10 分钟；仍开着就跳过这次安装（跳过不算失败），回执记 `reason=window_open` 。关窗后从 `main` 重试 `python scripts/local_install.py install`。窗口按已安装的 `spawn-dev.exe` 路径匹配：用 `dotnet run` 从源码运行的副本共用同一个单实例互斥量，却不算“窗口开着”，安装时同样会被请求保存退出。只在托盘运行时经 `--quit-for-update` 命名管道请其保存退出（最多 30 秒，从不强杀），装完一律以 `--background` 静默回到托盘、不弹出窗口（`StartupWindowPolicy` 对 `dev-install` 重启只进托盘，`D-23`）。
-3. **回执**：写 `.local/reports/<阶段>/install-dev.json`，字段统一为 camelCase：`identity`、`installed`、`skipped`、`reason`、`error`、`firstInstall`、`oldVersion`、`newVersion`、`installLocation`、`wasRunning`、`windowOpen`、`deferred`、`deferMs`、`quitMs`、`relaunched`、`background`、`inJob`、`guidance`、`elapsedMs`、`at`，另有 `displayName`、`gitBranch`、`gitCommit`、`installedExe`、`installedTrainerWorker`、`installedNotices`、`viaShell`、`pid` 等。
-4. **隔离边界**：`SPAWN_DEV_AUTO_INSTALL=0` 或 `CI=true` 时跳过；`quick_gate.py` 与单元测试严禁调用 `--install-dev` 触碰 `spawn` 或 `spawn-dev`（安装包测试用隔离身份 `--identity spawn-dev-test --no-shortcuts --no-relaunch`，或使用隔离临时快捷方式目录的 `*-test` 演练）。
-5. 在本地反馈版本、提交与安装回执，失败、跳过和未验证项目分别说明。
+在干净的 `main` 上递增根目录 `VERSION` 中的 `0.1.N` 版本号。先运行 `python scripts/local_install.py check`，通过本次变更的本地验证后运行 `python scripts/local_install.py install`。安装前核对提交继承、实际资料版本与构建来源。窗口占用或程序忙时等待保存退出，遇到跳过或失败保持上次成功基线。核对重新启动、已装程序版本与 `.local/reports/install.json` 后再更新基线。
+
+全新电脑首次安装前检查既有数据与安装目录。在本仓干净的 `main` 上运行 `python -B scripts/package.py --install`。核对安装结果，用 `python scripts/local_install.py init` 建立本机基线。
 
 <a id="next-step"></a>
 ### 2.3 收尾报告

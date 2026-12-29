@@ -47,7 +47,7 @@ Supports Windows 10 (21H1+) and Windows 11 (64-bit) with non-elevated per-user i
 dotnet run --project src/Spawn.Host
 ```
 
-<sub>Requires Windows 10 (21H1+) or Windows 11 (64-bit) and the `.NET 11` SDK (pinned in `global.json`). Source runs keep data isolated in `%LOCALAPPDATA%\spawn-dev` (or point to a custom folder via `SPAWN_DATA_DIR`, or place `.spawn-portable` next to the app for portable mode) and never touch release data in `%LOCALAPPDATA%\spawn`. See the [Reference (zh-CN)](docs/reference/cli-and-env.md) to build a local per-user installer; uninstalling removes only program files and preserves your library and saves by default.</sub>
+<sub>Requires Windows 10 (21H1+) or Windows 11 (64-bit) and the `.NET 11` SDK (pinned in `global.json`). Source runs keep data isolated in `%LOCALAPPDATA%\spawn-sandbox` (or point to a custom folder via `SPAWN_DATA_DIR`, or place `.spawn-portable` next to the app for portable mode) and never touch release data in `%LOCALAPPDATA%\spawn`. See the [Reference (zh-CN)](docs/reference/cli-and-env.md) to build a local per-user installer; uninstalling removes only program files and preserves your library and saves by default.</sub>
 
 **2 · Add your games**. Open SPAWN to auto-detect local Steam and GOG libraries, or drag and drop standalone game folders straight into the window.
 
@@ -107,8 +107,8 @@ Track achievements across Steam, GOG offline installers, and standalone single-p
 
 ### Also
 
-- **Quiet tray residency**: Supports silent system tray mode and graceful exit during upgrades; dev builds wear an amber `DEV` badge so you never confuse channels.
-- **Signed release updates**: Release builds verify update signatures before installing; dev and source builds never check for updates in the background.
+- **Quiet tray operation** with graceful shutdown and restart during upgrades.
+- **Signed updates** are verified before installation when a publisher is configured.
 - **In progress**: Pre/post-launch display and locale automation (HDR, resolution, system locale), an in-game `Alt+Z` dashboard, non-invasive mod management, and visual automation workflows are planned — see the [Delivery Roadmap (zh-CN)](docs/engineering/delivery-plan.md).
 
 ## Documentation
@@ -123,7 +123,7 @@ Track achievements across Steam, GOG offline installers, and standalone single-p
 
 ## Privacy & Data
 
-Release library records and save backups live locally under `%LOCALAPPDATA%\spawn`, while source runs stay isolated in `%LOCALAPPDATA%\spawn-dev` so neither touches the other. SPAWN has no cloud accounts and never collects or uploads your library, playtime, saves, or hardware identifiers; network connections happen only when you explicitly scrape metadata, sync saves to your own storage, check for updates, or browse trainers. Cloud sync keys and optional Steam Web API keys are encrypted locally per Windows user via built-in Windows data protection and are never logged in plaintext; see [`SECURITY.md`](SECURITY.md) for security boundaries and private vulnerability reporting.
+Release library records and save backups live locally under `%LOCALAPPDATA%\spawn`, while source runs stay isolated in `%LOCALAPPDATA%\spawn-sandbox` so neither touches the other. SPAWN has no cloud accounts and never collects or uploads your library, playtime, saves, or hardware identifiers; network connections happen only when you explicitly scrape metadata, sync saves to your own storage, check for updates, or browse trainers. Cloud sync keys and optional Steam Web API keys are encrypted locally per Windows user via built-in Windows data protection and are never logged in plaintext; see [`SECURITY.md`](SECURITY.md) for security boundaries and private vulnerability reporting.
 
 ## Community & License
 

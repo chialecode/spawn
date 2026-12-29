@@ -59,7 +59,7 @@ public static class SpawnBuildInfo
                 return "spawn";
             }
 
-            return GetMetadataValue("SpawnIdentity", IsReleaseChannel ? "spawn" : "spawn-dev");
+            return GetMetadataValue("SpawnIdentity", IsReleaseChannel ? "spawn" : "spawn-sandbox");
         }
     }
 

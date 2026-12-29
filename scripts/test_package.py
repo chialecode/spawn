@@ -248,23 +248,22 @@ class InstallerScriptTests(unittest.TestCase):
                 out_file.write_bytes(b"MZ-setup")
                 return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
 
-            for prod_identity in ("spawn", "spawn-dev"):
-                with self.assertRaisesRegex(ValueError, "isolated \\*-test"):
-                    pkg.compile_nsis_installer(
-                        root / "makensis.exe",
-                        REPO_ROOT / "installer" / "spawn.nsi",
-                        profile=pkg.IDENTITY_PROFILES[prod_identity],
-                        version="0.1.1",
-                        numeric_version="0.1.1.0",
-                        icon_file=REPO_ROOT / "assets" / "icon.ico",
-                        app_dir=app_dir,
-                        out_file=out_file,
-                        work_dir=work_dir,
-                        create_shortcuts=True,
-                        fast_compression=True,
-                        cwd=REPO_ROOT,
-                        start_menu_dir=root / "sm",
-                    )
+            with self.assertRaisesRegex(ValueError, "isolated \\*-test"):
+                pkg.compile_nsis_installer(
+                    root / "makensis.exe",
+                    REPO_ROOT / "installer" / "spawn.nsi",
+                    profile=pkg.IDENTITY_PROFILES["spawn"],
+                    version="0.1.1",
+                    numeric_version="0.1.1.0",
+                    icon_file=REPO_ROOT / "assets" / "icon.ico",
+                    app_dir=app_dir,
+                    out_file=out_file,
+                    work_dir=work_dir,
+                    create_shortcuts=True,
+                    fast_compression=True,
+                    cwd=REPO_ROOT,
+                    start_menu_dir=root / "sm",
+                )
 
             with mock.patch.object(pkg, "_run_quiet", side_effect=fake_run):
                 pkg.compile_nsis_installer(
@@ -289,11 +288,12 @@ class InstallerScriptTests(unittest.TestCase):
             self.assertIn(f"-DSPAWN_DESKTOP_DIR={root / 'dt'}", recorded_cmds[0])
 
     def test_profiles_use_the_shared_uninstall_key(self) -> None:
+        self.assertNotIn("spawn-dev", pkg.IDENTITY_PROFILES)
         for identity, profile in pkg.IDENTITY_PROFILES.items():
             self.assertEqual(profile.app_id, f"app.desktop.{identity}")
         self.assertEqual(
-            pkg.UNINSTALL_KEY_PREFIX + pkg.IDENTITY_PROFILES["spawn-dev"].app_id,
-            "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\app.desktop.spawn-dev",
+            pkg.UNINSTALL_KEY_PREFIX + pkg.IDENTITY_PROFILES["spawn"].app_id,
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\app.desktop.spawn",
         )
 
     def test_compile_nsis_installer_passes_wx_and_fails_on_nonzero_exit(self) -> None:
@@ -405,10 +405,10 @@ class InstallerScriptTests(unittest.TestCase):
 
         expected = {
             (identity, create_shortcuts)
-            for identity in ("spawn", "spawn-dev", "spawn-test", "spawn-dev-test")
+            for identity in ("spawn", "spawn-test", "spawn-dev-test")
             for create_shortcuts in (False, True)
         }
-        self.assertEqual(len(checked), 8)
+        self.assertEqual(len(checked), 6)
         self.assertEqual(set(checked), expected)
         self.assertEqual({(c["identity"], c["create_shortcuts"]) for c in calls}, expected)
         for app_dir in observed_app_dirs:
@@ -425,7 +425,7 @@ class InstallerScriptTests(unittest.TestCase):
         out = io.StringIO()
         with mock.patch("sys.stdout", out):
             checked = pkg.check_nsis_script(REPO_ROOT, makensis_exe=makensis)
-        self.assertEqual(len(checked), 8)
+        self.assertEqual(len(checked), 6)
 
         with tempfile.TemporaryDirectory(prefix="spawn-nsis-warn-") as tmp:
             bad_nsi = Path(tmp) / "spawn-warn.nsi"
@@ -516,8 +516,8 @@ class InstallDecisionTests(unittest.TestCase):
             mock.patch.object(pkg, "_run_quiet", side_effect=run_quiet),
             mock.patch.object(pkg, "request_graceful_quit_and_wait", return_value=(False, 0)),
             mock.patch.object(pkg, "retire_locked_binaries", return_value=0),
-            mock.patch.object(pkg, "write_dev_workspace_bridge", return_value=None),
-            mock.patch.object(pkg, "should_skip_dev_auto_install", return_value=None),
+            mock.patch.object(pkg, "write_test_workspace_bridge", return_value=None),
+            mock.patch.object(pkg, "should_skip_local_install", return_value=None),
             mock.patch.object(pkg, "launch_detached_background", side_effect=AssertionError("no relaunch in tests")),
         ]
         for patch in patches:
@@ -537,7 +537,7 @@ class InstallDecisionTests(unittest.TestCase):
                 install_dir_override=self.install_dir,
                 relaunch_background=False,
                 receipt_path=self.receipt_path,
-                is_dev_auto_install=True,
+                is_local_install=True,
             )
 
     def test_first_install_is_automatic_and_the_receipt_is_unified(self) -> None:
@@ -589,7 +589,7 @@ class InstallDecisionTests(unittest.TestCase):
         self.assertIn("gitBranch", receipt)
         self.assertIn("gitCommit", receipt)
 
-    def test_dev_auto_install_allows_clean_pr_branch_and_records_git_metadata(self) -> None:
+    def test_rehearsal_allows_clean_branch_and_records_git_metadata(self) -> None:
         pr_repo = self.tmp / "pr-repo"
         pr_repo.mkdir()
         clean_env = pkg._clean_git_env()
@@ -631,7 +631,7 @@ class InstallDecisionTests(unittest.TestCase):
                 install_dir_override=self.install_dir,
                 relaunch_background=False,
                 receipt_path=self.receipt_path,
-                is_dev_auto_install=True,
+                is_local_install=True,
             )
 
         self.assertTrue(receipt["installed"])
@@ -1151,7 +1151,7 @@ class ReceiptSourceFingerprintTests(unittest.TestCase):
             self.assertRegex(fp, r"^[0-9a-f]{64}$")
 
             receipt = pkg.new_install_receipt(
-                pkg.IDENTITY_PROFILES["spawn-dev"],
+                pkg.IDENTITY_PROFILES["spawn"],
                 "0.1.1-dev.1",
                 git_branch=pkg.resolve_git_branch(repo),
                 git_commit=pkg.resolve_git_short_sha(repo),

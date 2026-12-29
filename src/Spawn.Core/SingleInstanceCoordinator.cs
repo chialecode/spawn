@@ -460,7 +460,7 @@ public sealed partial class SingleInstanceCoordinator : IAsyncDisposable, IDispo
     {
         char[] invalid = Path.GetInvalidFileNameChars();
         string cleaned = string.Concat(raw.Select(c => Array.IndexOf(invalid, c) >= 0 || char.IsWhiteSpace(c) ? '-' : c));
-        return string.IsNullOrWhiteSpace(cleaned) ? "spawn-dev" : cleaned;
+        return string.IsNullOrWhiteSpace(cleaned) ? "spawn-sandbox" : cleaned;
     }
 
     public async ValueTask DisposeAsync()

@@ -8260,7 +8260,7 @@
                                                        FontSize="{StaticResource FontSizeBody}"
                                                        FontWeight="SemiBold"
                                                        Foreground="{DynamicResource WarningAmberBrush}" />
-                                            <TextBlock Text="只有正式版会检查更新；开发版不会联网检查。"
+                                            <TextBlock Text="安装新版本前，请先保存正在进行的工作。"
                                                        FontSize="{StaticResource FontSizeCaption}"
                                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                                        TextWrapping="Wrap"
@@ -8601,7 +8601,7 @@
                                     Padding="0,16"
                                     Visibility="{Binding ShowDevWorkspaceBridge, Converter={StaticResource BoolToVis}}">
                                 <StackPanel>
-                                    <TextBlock Text="开发工作区桥接路径 (dev-workspace.json)" FontSize="{StaticResource FontSizeBody}" />
+                                    <TextBlock Text="源码工作区" FontSize="{StaticResource FontSizeBody}" />
                                     <TextBlock Text="{Binding WorkspaceBridgeSummaryText}"
                                                FontFamily="{StaticResource SpawnMonoFont}"
                                                FontSize="{StaticResource FontSizeCaption}"

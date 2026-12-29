@@ -154,7 +154,7 @@ pid_fb, in_job_fb, via_shell_fb = pkg.resolve_shell_launch_job_state(
 )
 assert (pid_fb, in_job_fb, via_shell_fb) == (4201, True, False)
 
-# 4. build_clean_app_env strips SPAWN_* overrides for real spawn-dev but preserves them for spawn-dev-test
+# 4. build_clean_app_env strips SPAWN_* overrides for the release but preserves them for spawn-dev-test
 dirty = {
     "PATH": "C:\\Windows\\System32",
     "SPAWN_DATA_DIR": "C:\\Temp\\isolated",
@@ -164,10 +164,10 @@ dirty = {
     "SPAWN_TEST_HEADLESS": "1",
     "SPAWN_MUTE_AUDIO": "1",
 }
-clean_dev = pkg.build_clean_app_env(pkg.IDENTITY_PROFILES["spawn-dev"], source_env=dirty)
-assert "PATH" in clean_dev
+clean_release = pkg.build_clean_app_env(pkg.IDENTITY_PROFILES["spawn"], source_env=dirty)
+assert "PATH" in clean_release
 for forbidden in ("SPAWN_DATA_DIR", "SPAWN_CHANNEL", "SPAWN_IDENTITY", "SPAWN_HEADLESS_TEST", "SPAWN_TEST_HEADLESS", "SPAWN_MUTE_AUDIO"):
-    assert forbidden not in clean_dev
+    assert forbidden not in clean_release
 
 kept_test = pkg.build_clean_app_env(pkg.IDENTITY_PROFILES["spawn-dev-test"], source_env=dirty)
 assert kept_test["SPAWN_DATA_DIR"] == dirty["SPAWN_DATA_DIR"]
@@ -196,10 +196,10 @@ assert bool(in_job_out.value) == pkg.is_current_process_in_any_job()
 assert pkg.is_current_process_in_any_job() == pkg.is_process_in_any_job(os.getpid())
 
 # 6. D-32 dev auto-install skip guards
-assert pkg.should_skip_dev_auto_install({"SPAWN_DEV_AUTO_INSTALL": "0"}) is not None
-assert pkg.should_skip_dev_auto_install({"CI": "true"}) is not None
-assert pkg.should_skip_dev_auto_install({"CI": "TRUE"}) is not None
-assert pkg.should_skip_dev_auto_install({}) is None
+assert pkg.should_skip_local_install({"SPAWN_AUTO_INSTALL": "0"}) is not None
+assert pkg.should_skip_local_install({"CI": "true"}) is not None
+assert pkg.should_skip_local_install({"CI": "TRUE"}) is not None
+assert pkg.should_skip_local_install({}) is None
 
 print(json.dumps({"ok": True, "selfInJob": bool(in_job_out.value)}))
 """;
@@ -380,7 +380,7 @@ print(json.dumps({"ok": True, "selfInJob": bool(in_job_out.value)}))
         {
             Path.Combine(localAppData, "spawn"),
             Path.Combine(localAppData, "Programs", "spawn"),
-            Path.Combine(localAppData, "spawn-dev"),
+            Path.Combine(localAppData, "spawn-sandbox"),
             Path.Combine(localAppData, "Programs", "spawn-dev"),
         };
 
@@ -655,7 +655,7 @@ print(json.dumps({"ok": True, "selfInJob": bool(in_job_out.value)}))
         psi.Environment["SPAWN_HEADLESS_TEST"] = "1";
         psi.Environment["SPAWN_MUTE_AUDIO"] = "1";
         psi.Environment.Remove("CI");
-        psi.Environment.Remove("SPAWN_DEV_AUTO_INSTALL");
+        psi.Environment.Remove("SPAWN_AUTO_INSTALL");
 
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start python process.");
         Task<string> outTask = proc.StandardOutput.ReadToEndAsync();

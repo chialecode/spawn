@@ -14,7 +14,7 @@ namespace Spawn.Core.Update;
 /// </summary>
 public sealed class UpdateService : IUpdateService
 {
-    public const string DevChannelStatusMessage = "本机安装包由本机更新";
+    public const string DevChannelStatusMessage = "此安装使用本机更新";
 
     private readonly SpawnPaths _paths;
     private readonly SpawnDatabase _database;

@@ -293,12 +293,13 @@ class ReleasePlanAndVersionTests(unittest.TestCase):
                 "0.1.1-dev.202611221435",
             )
 
-    def test_install_dev_honors_skip_guards(self) -> None:
-        for env_key, env_val in (("SPAWN_DEV_AUTO_INSTALL", "0"), ("CI", "true")):
+    def test_local_install_honors_skip_guards(self) -> None:
+        for env_key, env_val in (("SPAWN_AUTO_INSTALL", "0"), ("CI", "true")):
             with self.subTest(guard=f"{env_key}={env_val}"):
                 with tempfile.TemporaryDirectory(prefix="spawn-skip-guard-") as td:
-                    receipt = Path(td) / "install-dev.json"
+                    receipt = Path(td) / "install.json"
                     env = os.environ.copy()
+                    env.pop("SPAWN_AUTO_INSTALL", None)
                     env.pop("SPAWN_DEV_AUTO_INSTALL", None)
                     env.pop("CI", None)
                     env[env_key] = env_val
@@ -307,7 +308,7 @@ class ReleasePlanAndVersionTests(unittest.TestCase):
                             sys.executable,
                             "-B",
                             str(SCRIPTS_DIR / "package.py"),
-                            "--install-dev",
+                            "--install",
                             "--receipt-path",
                             str(receipt),
                         ],

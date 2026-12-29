@@ -44,7 +44,7 @@ if os.name == "nt":
 NEXT_BASE_VERSION = "0.1.1"
 QUIT_TIMEOUT_SECONDS = 30.0
 QUIT_POLL_SECONDS = 0.25
-# While SPAWN Dev shows a window the user is working in it: check every 2 s, give up after 10 min.
+# While SPAWN shows a window the user is working in it: check every 2 s, give up after 10 min.
 WINDOW_DEFER_TIMEOUT_SECONDS = 600.0
 WINDOW_DEFER_POLL_SECONDS = 2.0
 UNINSTALL_REMOVAL_TIMEOUT_SECONDS = 60.0
@@ -131,13 +131,6 @@ IDENTITY_PROFILES: dict[str, IdentityProfile] = {
         dev_like=False,
         default_shortcuts=True,
     ),
-    "spawn-dev": IdentityProfile(
-        identity="spawn-dev",
-        channel="dev",
-        display_name="SPAWN Dev",
-        dev_like=True,
-        default_shortcuts=True,
-    ),
     "spawn-test": IdentityProfile(
         identity="spawn-test",
         channel="release",
@@ -202,7 +195,7 @@ def build_clean_app_env(
 ) -> dict[str, str]:
     """Return an environment safe for invoking installed SPAWN binaries.
 
-    For real non-test identities (`spawn`, `spawn-dev`), strips test/override
+    For the installed release, strips test/override
     variables (`SPAWN_DATA_DIR`, `SPAWN_CHANNEL`, `SPAWN_IDENTITY`,
     `SPAWN_HEADLESS_TEST`, etc.) so `--quit-for-update` and detached fallback
     launches always address the real installed identity rather than a caller's
@@ -679,11 +672,11 @@ def compute_dev_version(
     return f"{next_rel}-dev.{ts}"
 
 
-def should_skip_dev_auto_install(env: dict[str, str] | None = None) -> str | None:
-    """Return skip reason when D-32 local dev auto-install must be skipped, else None."""
+def should_skip_local_install(env: dict[str, str] | None = None) -> str | None:
+    """Return skip reason when local auto-install must be skipped, else None."""
     source = os.environ if env is None else env
     if source.get("SPAWN_AUTO_INSTALL", source.get("SPAWN_DEV_AUTO_INSTALL", "")).strip() == "0":
-        return "SPAWN_DEV_AUTO_INSTALL=0: skipped local auto-install"
+        return "SPAWN_AUTO_INSTALL=0: skipped local auto-install"
     if source.get("CI", "").strip().lower() == "true":
         return "CI=true: skipped local auto-install on CI runner"
     return None
@@ -1453,27 +1446,22 @@ def launch_detached_background(
     raise RuntimeError(f"Failed to launch {exe_path} in background tray (lastError={err_b}).")
 
 
-def write_dev_workspace_bridge(
+def write_test_workspace_bridge(
     repo_root: Path,
     profile: IdentityProfile,
     version: str,
     data_dir_override: Path | None = None,
 ) -> Path | None:
-    """Write dev-workspace.json so installed SPAWN Dev finds .local/games & .local/secrets."""
-    if not profile.dev_like:
+    """Link an isolated test installation to its fixture directory."""
+    if not profile.dev_like or not profile.identity.endswith("-test"):
         return None
     env_data = os.environ.get("SPAWN_DATA_DIR", "").strip()
     if data_dir_override is not None:
         data_root = data_dir_override
     elif env_data:
         data_root = Path(env_data)
-    elif profile.identity.endswith("-test"):
-        return None
     else:
-        local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
-        if not local_app_data:
-            return None
-        data_root = Path(local_app_data) / profile.identity
+        return None
 
     data_root.mkdir(parents=True, exist_ok=True)
     bridge_path = data_root / "dev-workspace.json"
@@ -1737,11 +1725,11 @@ def install_package(
     install_dir_override: Path | None,
     relaunch_background: bool,
     receipt_path: Path,
-    is_dev_auto_install: bool | None = None,
+    is_local_install: bool | None = None,
 ) -> dict[str, object]:
     """Silently install setup_exe for profile and write the receipt.
 
-    Installs on first use too. For the automatic SPAWN Dev install, waits while its window is
+    Installs on first use too. For the automatic SPAWN install, waits while its window is
     open (up to 10 minutes, then skips with reason window_open); a copy running in the tray is
     asked to --quit-for-update (never force-killed).
     """
@@ -1766,9 +1754,9 @@ def install_package(
         )
         return receipt
 
-    effective_dev_auto = (profile.identity == "spawn-dev") if is_dev_auto_install is None else bool(is_dev_auto_install)
-    if effective_dev_auto:
-        skip_reason = should_skip_dev_auto_install()
+    automatic_install = profile.identity == "spawn" if is_local_install is None else is_local_install
+    if automatic_install:
+        skip_reason = should_skip_local_install()
         if skip_reason is not None:
             receipt["skipped"] = True
             receipt["reason"] = skip_reason
@@ -1797,7 +1785,7 @@ def install_package(
         receipt["installLocation"] = str(current_loc)
         probe_exe = current_loc / f"{profile.identity}.exe"
 
-        if effective_dev_auto:
+        if automatic_install:
             # An open window means the user is working in SPAWN: wait for it to close or hide
             # to the tray, bounded, before asking it to quit.
             was_open, still_open, waited_ms = wait_while_window_open(probe_exe)
@@ -1870,7 +1858,7 @@ def install_package(
                     f"Release installation must contain zero *.pdb files in {installed_loc}: {installed_pdbs}"
                 )
 
-        bridge_file = write_dev_workspace_bridge(repo_root, profile, expected_version)
+        bridge_file = write_test_workspace_bridge(repo_root, profile, expected_version)
         receipt["installed"] = True
         receipt["installLocation"] = str(installed_loc)
         receipt["installedExe"] = str(installed_exe)
@@ -2050,7 +2038,7 @@ def main() -> int:
     if profile.identity == "spawn" and not re.fullmatch(r"0[.]1[.][1-9][0-9]*", version):
         parser.error("Expected a stable SPAWN version 0.1.N")
     if local_release:
-        skip_reason = should_skip_dev_auto_install()
+        skip_reason = should_skip_local_install()
         if skip_reason is not None:
             skipped_receipt = new_install_receipt(
                 profile,
@@ -2110,7 +2098,7 @@ def main() -> int:
             install_dir_override=args.install_dir.resolve() if args.install_dir else None,
             relaunch_background=(not args.no_relaunch),
             receipt_path=receipt_path,
-            is_dev_auto_install=local_release,
+            is_local_install=local_release,
         )
 
     return 0

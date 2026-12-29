@@ -90,8 +90,8 @@ public sealed partial class UpdateViewModel : ObservableObject, IDisposable
         : ChannelText.ToUpperInvariant();
 
     public string ChannelDescriptionText => IsUpdateSupported
-        ? "正式版通道（GitHub Releases 每周签名构建 · ECDSA P-256 验签）"
-        : $"{DevChannelNoticeText}（当前通道：{ChannelText}，永不联网检查更新）";
+        ? "正式版（ECDSA P-256 签名验证）"
+        : $"{DevChannelNoticeText}（{ChannelText}）";
 
     public bool IsBusy => ServiceState is UpdateServiceState.Checking
         or UpdateServiceState.Downloading
@@ -123,19 +123,19 @@ public sealed partial class UpdateViewModel : ObservableObject, IDisposable
     public bool HasReleaseNotesUrl => HasReadyUpdate && !string.IsNullOrWhiteSpace(ReadyUpdate?.NotesUrl);
 
     public string InstallPolicyDescriptionText => !IsUpdateSupported
-        ? "开发版与源码运行不会执行应用内更新；本地提交后由 package.py --install-dev 自动重装。"
+        ? "使用本机安装包升级，应用会保留已有资料。"
         : AutoInstallWhenIdle
             ? "自动下载并校验签名；只在没有游戏、修改器、备份或清理在进行，且窗口已收到托盘时自动安装，否则只提醒。"
             : "只提醒：自动下载并校验签名后提醒你，不会自动重启。";
 
     public string LastCheckTimeText => !IsUpdateSupported
-        ? "开发版不检查"
+        ? "未启用在线检查"
         : LastCheckUtc.HasValue
             ? LastCheckUtc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
             : "尚未检查";
 
     public string NextCheckTimeText => !IsUpdateSupported
-        ? "开发版不检查"
+        ? "未启用在线检查"
         : !AutoCheckEnabled
             ? "自动检查已关闭"
             : NextCheckUtc.HasValue

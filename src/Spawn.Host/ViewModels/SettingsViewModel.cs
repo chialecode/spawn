@@ -496,7 +496,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         : "检测到有效 Steam 客户端后将自动列出本地账号";
 
     public string ScanDirectoriesSubtitleText => IsDevOrSourceBuild
-        ? "SPAWN 会在这些文件夹里找游戏（开发版还会自动加入开发工作区），能识别 GOG 离线版和本地单机游戏"
+        ? "SPAWN 会在这些文件夹里找游戏（源码运行时包含本机工作区），能识别 GOG 离线版和本地单机游戏"
         : "SPAWN 会在这些文件夹里找游戏，能识别 GOG 离线版、Steam 和免安装单机游戏";
 
     public bool ShowDevWorkspaceBridge => IsDevOrSourceBuild;
@@ -631,8 +631,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public string BuildChannelBadgeText => _buildSnapshot.Channel.ToUpperInvariant();
 
     public string ChannelDisplayName => _paths.IsDevelopment
-        ? $"开发版通道 ({_paths.Identity} · {_buildSnapshot.Channel})"
-        : $"正式版通道 ({_paths.Identity})";
+        ? $"源码沙箱 ({_paths.Identity} · {_buildSnapshot.Channel})"
+        : $"正式版 ({_paths.Identity})";
 
     public string InstallDirectoryPath => _buildSnapshot.InstallDirectory;
     public string DataRootPath => _paths.DataRoot;
@@ -641,7 +641,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public string WorkspaceBridgeSummaryText => !string.IsNullOrWhiteSpace(_paths.LocalWorkspaceRoot)
         ? _paths.LocalWorkspaceRoot!
-        : "未绑定开发工作区（标准独立运行模式）";
+        : "未指定本机工作区";
 
     public string OverlayVolumeDisplayText => OverlayMuteSound
         ? "静音 (0%)"
@@ -932,7 +932,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             return;
         }
 
-        string valueName = _paths.IsDevelopment ? "SPAWN-Dev" : "SPAWN";
+        string valueName = _paths.IsDevelopment ? "SPAWN-Sandbox" : "SPAWN";
         try
         {
             using RegistryKey? runKey = Registry.CurrentUser.CreateSubKey(WindowsRunRegistrySubKey, writable: true);
@@ -2150,7 +2150,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     {
         ScanDirectories.Clear();
 
-        string builtInNote = IsDevOrSourceBuild ? "开发工作区默认扫描目录（自动发现）" : "系统默认游戏库目录";
+        string builtInNote = IsDevOrSourceBuild ? "源码工作区默认扫描目录（自动发现）" : "系统默认游戏库目录";
         foreach (string builtIn in _paths.GetDefaultScanDirectories())
         {
             ScanDirectories.Add(new ScanDirectoryEntry(builtIn, builtInNote, IsRemovable: false));

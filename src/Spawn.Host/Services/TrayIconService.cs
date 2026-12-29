@@ -145,7 +145,7 @@ public sealed partial class TrayIconService : IDisposable
         _isHeadless = forceHeadless;
         _productTitle = !string.IsNullOrWhiteSpace(productTitleOverride)
             ? productTitleOverride.Trim()
-            : (isDevChannelOverride ? "SPAWN Dev" : "SPAWN");
+            : (isDevChannelOverride ? "SPAWN Sandbox" : "SPAWN");
         _currentTooltip = $"{_productTitle} · 运行就绪";
     }
 

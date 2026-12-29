@@ -760,7 +760,7 @@ def run_isolated_install_drill(
                 install_dir_override=install_dir,
                 relaunch_background=False,
                 receipt_path=receipt_path,
-                is_dev_auto_install=False,
+                is_local_install=False,
             )
             if not receipt.get("installed"):
                 raise RuntimeError(f"spawn-test install drill did not install: {receipt}")

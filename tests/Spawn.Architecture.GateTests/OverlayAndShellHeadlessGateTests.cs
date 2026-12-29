@@ -2652,7 +2652,7 @@ public sealed class OverlayAndShellHeadlessGateTests
             settingsVm.SelectedCategory = SettingsCategory.Updates;
             Assert.Equal("更新", settingsVm.CurrentCategoryTitle);
             Assert.True(settingsVm.Update.IsDevOrSourceChannel);
-            Assert.Equal("开发版由本机打包自动重装", settingsVm.Update.DevChannelNoticeText);
+            Assert.Equal("此安装使用本机更新", settingsVm.Update.DevChannelNoticeText);
             Assert.False(settingsVm.Update.CanExecutePrimaryAction);
             Assert.False(settingsVm.Update.ShowReadyBanner);
             Assert.Equal("1234567", settingsVm.Update.CommitShortShaText);

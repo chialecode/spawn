@@ -124,7 +124,7 @@ public sealed class SpawnPaths
         {
             Identity = isProduction
                 ? "spawn"
-                : (string.IsNullOrWhiteSpace(resolvedIdentity) ? "spawn-dev" : resolvedIdentity);
+                : (string.IsNullOrWhiteSpace(resolvedIdentity) ? "spawn-sandbox" : resolvedIdentity);
             ChannelName = Identity;
             IsDevelopment = !isProduction;
             IsIsolatedOverride = true;
@@ -148,7 +148,7 @@ public sealed class SpawnPaths
 
             Identity = isProduction
                 ? "spawn"
-                : (string.IsNullOrWhiteSpace(resolvedIdentity) ? "spawn-dev" : resolvedIdentity);
+                : (string.IsNullOrWhiteSpace(resolvedIdentity) ? "spawn-sandbox" : resolvedIdentity);
             ChannelName = Identity;
             IsDevelopment = !isProduction;
             IsIsolatedOverride = false;
@@ -163,7 +163,7 @@ public sealed class SpawnPaths
 
         if (IsDevelopment)
         {
-            LocalWorkspaceRoot = DiscoverWorkspaceRoot(workspaceRootHint, DataRoot, IsIsolatedOverride);
+            LocalWorkspaceRoot = DiscoverWorkspaceRoot(workspaceRootHint, DataRoot);
             if (!string.IsNullOrWhiteSpace(LocalWorkspaceRoot))
             {
                 string candidateGames = Path.Combine(LocalWorkspaceRoot, ".local", "games");
@@ -507,7 +507,7 @@ public sealed class SpawnPaths
         return null;
     }
 
-    private static string? DiscoverWorkspaceRoot(string? workspaceRootHint, string dataRoot, bool isIsolatedOverride)
+    private static string? DiscoverWorkspaceRoot(string? workspaceRootHint, string dataRoot)
     {
         // 1. Explicit caller hint takes top precedence.
         if (!string.IsNullOrWhiteSpace(workspaceRootHint) && Directory.Exists(workspaceRootHint))
@@ -519,7 +519,7 @@ public sealed class SpawnPaths
             }
         }
 
-        // 2. Bridge file inside active DataRoot (e.g., %LOCALAPPDATA%\spawn-dev\dev-workspace.json written by install-dev).
+        // 2. Explicit workspace bridge in an isolated fixture.
         string dataRootBridge = Path.Combine(dataRoot, DevWorkspaceFileName);
         string? bridgedRoot = TryReadDevWorkspaceFile(dataRootBridge);
         if (!string.IsNullOrWhiteSpace(bridgedRoot))
@@ -534,21 +534,6 @@ public sealed class SpawnPaths
             if (!string.IsNullOrWhiteSpace(walked))
             {
                 return walked;
-            }
-        }
-
-        // 4. Non-isolated dev fallback: check standard %LOCALAPPDATA%\spawn-dev\dev-workspace.json if custom dev identity is used.
-        if (!isIsolatedOverride)
-        {
-            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            if (!string.IsNullOrWhiteSpace(localAppData))
-            {
-                string sharedDevBridge = Path.Combine(localAppData, "spawn-dev", DevWorkspaceFileName);
-                string? fallbackBridged = TryReadDevWorkspaceFile(sharedDevBridge);
-                if (!string.IsNullOrWhiteSpace(fallbackBridged))
-                {
-                    return fallbackBridged;
-                }
             }
         }
 

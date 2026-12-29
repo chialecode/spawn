@@ -2,7 +2,7 @@
 ;   makensis -INPUTCHARSET UTF8 -WX -DSPAWN_IDENTITY=... installer/spawn.nsi
 ; Invariants:
 ;   1. Per-user, no UAC prompt: %LOCALAPPDATA%\Programs\<identity> (RequestExecutionLevel user).
-;   2. Each identity (spawn, spawn-dev, spawn-test, spawn-dev-test) has its own uninstall key
+;   2. Each identity (spawn, spawn-test, spawn-dev-test) has its own uninstall key
 ;      HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\app.desktop.<identity>,
 ;      mutexes, shortcuts and folder.
 ;   3. Never deletes user data (%LOCALAPPDATA%\spawn*): the uninstaller removes exactly the files
@@ -26,9 +26,9 @@
     !error "${NAME} must be defined (scripts/package.py passes it)"
   !endif
 !macroend
-!insertmacro SPAWN_REQUIRE SPAWN_IDENTITY       ; spawn, spawn-dev, spawn-test, spawn-dev-test
+!insertmacro SPAWN_REQUIRE SPAWN_IDENTITY       ; spawn, spawn-test, spawn-dev-test
 !insertmacro SPAWN_REQUIRE SPAWN_APP_ID         ; app.desktop.<identity>
-!insertmacro SPAWN_REQUIRE SPAWN_DISPLAY_NAME   ; SPAWN, SPAWN Dev, ...
+!insertmacro SPAWN_REQUIRE SPAWN_DISPLAY_NAME   ; SPAWN or isolated test name
 !insertmacro SPAWN_REQUIRE SPAWN_VERSION        ; DisplayVersion, e.g. 0.1.1-dev.202611240000
 !insertmacro SPAWN_REQUIRE SPAWN_FILE_VERSION   ; four numbers, e.g. 0.1.1.0
 !insertmacro SPAWN_REQUIRE SPAWN_ICON           ; channel icon

@@ -15,7 +15,7 @@ public sealed record SpawnBuildMetadataSnapshot(
 {
     public bool IsReleaseChannel => string.Equals(Channel, "release", StringComparison.OrdinalIgnoreCase);
     public bool IsDevOrSourceChannel => !IsReleaseChannel;
-    public string DisplayProductName => IsReleaseChannel ? "SPAWN" : "SPAWN Dev";
+    public string DisplayProductName => IsReleaseChannel ? "SPAWN" : "SPAWN Sandbox";
 }
 
 /// <summary>
@@ -73,7 +73,7 @@ public static class SpawnBuildInfo
 
     public static bool IsDevOrSourceChannel => !IsReleaseChannel;
 
-    public static string DisplayProductName => IsReleaseChannel ? "SPAWN" : "SPAWN Dev";
+    public static string DisplayProductName => IsReleaseChannel ? "SPAWN" : "SPAWN Sandbox";
 
     public static string InstallDirectory =>
         Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);

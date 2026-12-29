@@ -192,6 +192,7 @@ public sealed class PreUpdateBackupServiceTests
             new UpdateServiceOptions
             {
                 ChannelOverride = "release",
+                ManifestUri = new Uri("https://updates.example.invalid/latest.json"),
                 CurrentVersionOverride = "0.1.1",
             },
             preUpdateBackupService: failingBackup);

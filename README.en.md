@@ -10,9 +10,9 @@
 The resident app and achievement overlay never touch game memory; single-player trainers run only inside an on-demand isolated process.<br>
 Every library entry, save snapshot, and secret stays on your PC — zero accounts, zero telemetry.
 
-[![License](https://img.shields.io/badge/license-MIT-111111)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/spawn/ci.yml?label=CI&color=111111)](本地工程记录) ![Windows](https://img.shields.io/badge/Windows_10%2F11-0078D4?logo=windows&logoColor=white)
+[![License](https://img.shields.io/badge/license-MIT-111111)](LICENSE) ![Windows](https://img.shields.io/badge/Windows_10%2F11-0078D4?logo=windows&logoColor=white)
 
-**[Quick Start](#quick-start)** &nbsp;·&nbsp; **[Save Guide (zh-CN)](docs/guides/save-time-machine.md)** &nbsp;·&nbsp; **[Trainer Safety (zh-CN)](docs/guides/trainer-safety.md)** &nbsp;·&nbsp; **[Reference (zh-CN)](docs/reference/cli-and-env.md)** &nbsp;·&nbsp; **[Changelog](CHANGELOG.md)** &nbsp;·&nbsp; **Discussions** &nbsp;·&nbsp; [简体中文](README.md) · **English**
+**[Quick Start](#quick-start)** &nbsp;·&nbsp; **[Save Guide (zh-CN)](docs/guides/save-time-machine.md)** &nbsp;·&nbsp; **[Trainer Safety (zh-CN)](docs/guides/trainer-safety.md)** &nbsp;·&nbsp; **[Reference (zh-CN)](docs/reference/cli-and-env.md)** &nbsp;·&nbsp; **[Changelog](CHANGELOG.md)** &nbsp;·&nbsp; [简体中文](README.md) · **English**
 
 <br>
 
@@ -40,11 +40,10 @@ Supports Windows 10 (21H1+) and Windows 11 (64-bit) with non-elevated per-user i
 
 ## Quick Start
 
-**1 · Clone and launch**. SPAWN is under active development with no prebuilt GitHub Releases yet — run directly from source to try it out:
+**1 · Run from source**. SPAWN is under active development with no prebuilt GitHub Releases yet — run directly from source to try it out:
 
 ```powershell
-git clone 本地工程记录
-cd spawn
+# From the repository root
 dotnet run --project src/Spawn.Host
 ```
 
@@ -128,6 +127,6 @@ Release library records and save backups live locally under `%LOCALAPPDATA%\spaw
 
 ## Community & License
 
-Share questions, feedback, and ideas in **GitHub Discussions**; see [`CONTRIBUTING.md`](CONTRIBUTING.md) to contribute.
+For local development and review, see [Contributing](CONTRIBUTING.md). Report sensitive issues privately as described in [Security](SECURITY.md).
 
 Own source code and documentation are licensed under **[MIT](LICENSE)**; third-party notices live in [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt).

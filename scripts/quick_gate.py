@@ -14,7 +14,7 @@ and isolated temporary data directories (SPAWN_DATA_DIR / SPAWN_VAULT_DIR):
 Modes:
 - Default (auto, used by .githooks/pre-push): Tier 1 fast gate (skips Category=Installer
   and uses --fast Python subsets) unless packaging/asset/host-csproj/release paths changed
-  vs merge-base origin/main HEAD (or git detection fails, which fails safe to full).
+  vs the comparison base for local development (or git detection fails, which fails safe to full).
 - --fast: explicit Tier 1 fast gate (Category!=Installer, --fast Python subsets).
 - --inner: inner-loop dev gate (Category!=Installer&Category!=SlowIntegration, --fast Python subsets).
 - --full: full Stage Gate (all tests including Category=Installer + full Python suites).
@@ -314,7 +314,7 @@ def _normalize_repo_path(raw: str) -> str:
 
 
 def collect_changed_paths(repo_root: Path, env: dict[str, str] | None = None) -> list[str] | None:
-    """Return normalized paths changed vs merge-base (origin/main or main) plus working-tree changes.
+    """Return normalized paths changed vs merge-base (local~1, origin/main or main) plus working-tree changes.
 
     Returns None when git state cannot be determined (shallow clone, missing main ref, git error)
     so callers fail safe by escalating to full checks.
@@ -333,7 +333,8 @@ def collect_changed_paths(repo_root: Path, env: dict[str, str] | None = None) ->
         )
 
     merge_base: str | None = None
-    for base_ref in ("origin/main", "main"):
+    # Include the latest integrated commit as well as work on any branch based on local.
+    for base_ref in ("refs/heads/local~1", "origin/main", "main"):
         proc = run_git("merge-base", base_ref, "HEAD")
         if proc.returncode == 0:
             candidate = decode_child_output(proc.stdout).strip()

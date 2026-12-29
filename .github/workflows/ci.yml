@@ -1,16 +1,6 @@
 name: CI
 
-# The only required check of the `main-protection` ruleset. Keep the job name
-# `repository-quality` in exact sync with .github/rulesets/main.json
-# (`required_status_checks`: context = "repository-quality", integration_id = 15368).
-# No workflow-level path filters: documentation-only PRs must produce this check too
-# (handled via an in-job `scope` fast path that skips .NET/NSIS steps while keeping
-# DCO, check_docs.py, and git diff --check mandatory).
 on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:

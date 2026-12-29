@@ -1,6 +1,6 @@
 # 仓库地图与 `Spawn.sln` 依赖隔离规范
 
-实际落地进度以 `main` 上的代码与[需求追踪](../delivery/traceability.json)为准：`M1` 建立治理、架构契约、五大模块规格与 GitHub 配置基线；`M2` 起按本文件定义的物理隔离边界建立 `Spawn.sln` 多工程结构。
+实际落地进度以 `local` 上的代码与[需求追踪](../delivery/traceability.json)为准：`M1` 建立治理、架构契约、五大模块规格与 GitHub 配置基线；`M2` 起按本文件定义的物理隔离边界建立 `Spawn.sln` 多工程结构。
 
 ---
 

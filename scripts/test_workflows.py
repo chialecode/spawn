@@ -139,9 +139,7 @@ class WorkflowAndPolicyContractTests(unittest.TestCase):
         pr_rule = next(r for r in self.ruleset["rules"] if r["type"] == "pull_request")
         self.assertEqual(pr_rule["parameters"]["allowed_merge_methods"], ["squash"])
 
-        on_text = "\n".join(self.ci_blocks["on"][1:])
-        self.assertNotRegex(on_text, r"\bpaths(?:-ignore)?\s*:")
-        self.assertIn("pull_request:", on_text)
+        self.assertEqual(self.ci_blocks["on"][1:], ["  workflow_dispatch:"])
 
         perm_lines = [line.strip() for line in self.ci_blocks["permissions"][1:]]
         self.assertEqual(perm_lines, ["contents: read"])
@@ -188,12 +186,7 @@ class WorkflowAndPolicyContractTests(unittest.TestCase):
     def test_release_workflow_is_read_only_main_guarded_and_option_a(self) -> None:
         self.assertEqual(self.rel_blocks["name"], ["Release Build Check"])
         self.assertEqual(self.rel_blocks["permissions"], ["{}"])
-        on_text = "\n".join(self.rel_blocks["on"][1:])
-        self.assertIn('cron: "0 0 * * 1"', on_text)
-        self.assertIn("workflow_dispatch:", on_text)
-        self.assertNotIn("inputs:", on_text)
-        self.assertNotIn("push:", on_text)
-        self.assertNotIn("pull_request:", on_text)
+        self.assertEqual(self.rel_blocks["on"][1:], ["  workflow_dispatch:"])
 
         non_comment = "\n".join(_strip_comment(line) for line in self.rel_lines)
         self.assertNotRegex(non_comment, r"\b(?:contents|actions)\s*:\s*write\b")

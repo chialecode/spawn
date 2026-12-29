@@ -35,23 +35,23 @@ public sealed class ReleaseWorkflowGateTests
     private static readonly string[] ExpectedBuildNeeds = ["plan", "check"];
 
     [Fact]
-    public void ReleaseWorkflow_TriggersPermissionsAndConcurrency_EnforceStrictScheduleAndBareDispatchOnly()
+    public void ReleaseWorkflow_TriggersPermissionsAndConcurrency_EnforceBareDispatchOnly()
     {
         ParsedWorkflow workflow = LoadReleaseWorkflow();
 
         // 0. Workflow name MUST be Release Build Check.
         Assert.Equal("name: Release Build Check", workflow.GetTopLevelBlock("name").Trim());
 
-        // 1. Triggers: ONLY schedule ("0 0 * * 1") and bare workflow_dispatch (no inputs, no publish).
+        // Manual checks require no inputs and have no publication switch.
         Assert.Equal(
-            new HashSet<string>(StringComparer.Ordinal) { "schedule", "workflow_dispatch" },
+            new HashSet<string>(StringComparer.Ordinal) { "workflow_dispatch" },
             workflow.TriggerKeys);
         Assert.DoesNotContain("push", workflow.TriggerKeys);
         Assert.DoesNotContain("pull_request", workflow.TriggerKeys);
         Assert.DoesNotContain("pull_request_target", workflow.TriggerKeys);
 
         string onBlock = workflow.GetTopLevelBlock("on");
-        Assert.Matches(new Regex(@"-\s+cron:\s*[""']0 0 \* \* 1[""']", RegexOptions.Multiline), onBlock);
+        Assert.DoesNotContain("schedule", workflow.TriggerKeys);
 
         string workflowDispatchBlock = ExtractNestedMappingBlock(onBlock, "workflow_dispatch", parentIndent: 0);
         Assert.Equal("workflow_dispatch:", workflowDispatchBlock.Trim());
@@ -62,7 +62,7 @@ public sealed class ReleaseWorkflowGateTests
         string permissionsBlock = workflow.GetTopLevelBlock("permissions").Trim();
         Assert.Equal("permissions: {}", permissionsBlock);
 
-        // 3. Top-level concurrency MUST serialize weekly build checks without canceling in-progress runs.
+        // 3. Top-level concurrency MUST serialize build checks without canceling in-progress runs.
         string concurrencyBlock = workflow.GetTopLevelBlock("concurrency");
         Assert.Matches(new Regex(@"^\s+group:\s*release-build-check\s*$", RegexOptions.Multiline), concurrencyBlock);
         Assert.Matches(new Regex(@"^\s+cancel-in-progress:\s*false\s*$", RegexOptions.Multiline), concurrencyBlock);

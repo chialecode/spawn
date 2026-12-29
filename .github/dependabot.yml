@@ -1,7 +1,5 @@
 version: 2
-# Version updates check daily with no cooldown after upstream release.
-# Security advisories remain enabled via Dependabot security updates.
-# All GitHub Actions references in workflows are pinned to full 40-char commit SHAs.
+# Version update PRs are disabled. Keep ecosystem settings for manual reactivation.
 updates:
   - package-ecosystem: nuget
     directory: /
@@ -9,7 +7,7 @@ updates:
       interval: daily
       time: "02:00"
       timezone: Asia/Shanghai
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     rebase-strategy: disabled
     groups:
       dotnet:
@@ -34,7 +32,7 @@ updates:
       interval: daily
       time: "02:00"
       timezone: Asia/Shanghai
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 0
     rebase-strategy: disabled
     groups:
       actions:

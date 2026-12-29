@@ -1,31 +1,7 @@
-# Release Build Check workflow for SPAWN (ADR-0007 / D-36, Option A HEAD-changed gate).
-# - Triggers ONLY on Monday 00:00 UTC schedule and bare manual workflow_dispatch (no inputs).
-# - Never triggered by push, pull_request, or pull_request_target.
-# - Runs ONLY from refs/heads/main: every job (`plan`, `audit`, `check`, `build`) enforces
-#   `github.ref == 'refs/heads/main'`, and the `release` environment restricts deployment
-#   branches to `main` (issue #9).
-# - Option A weekly gate:
-#   - `plan` (ubuntu-24.04) compares `github.sha` against the latest successful run of
-#     `release.yml` on `main` (excluding current `GITHUB_RUN_ID`); manual `workflow_dispatch`
-#     always forces `run_heavy=true`, and empty history or API errors fail open to `run_heavy=true`.
-#   - Idle week (`run_heavy != 'true'`): runs lightweight Linux `audit` (NuGet `--vulnerable`
-#     audit, `check_docs.py`, `git diff --check`) and skips Windows `check` + `build`.
-#   - Active week / manual dispatch (`run_heavy == 'true'`): runs full Windows `check` (NuGet +
-#     NSIS caches, `--vulnerable` audit, full `dotnet test` incl. `Category=Installer`, full
-#     `test_package.py` incl. `IsolatedShortcutReinstallRuntimeTests`, `test_release.py`,
-#     `check_docs.py`) and `build` (NuGet + NSIS caches, signing, `--drill-install`, 7d artifact).
-# - Read-only everywhere: top-level `permissions: {}`; `plan` uses strictly `contents: read` +
-#   `actions: read`; `audit`, `check`, and `build` use strictly `contents: read` (zero write
-#   permissions and zero automatic GitHub Release creation).
-# - The update-signing private key secret (issue #9) is restricted exclusively to `build`
-#   under the `release` environment, written to a random RUNNER_TEMP file, and deleted in `finally`.
-# - Retains the 8-file release bundle as a 7-day GitHub Actions artifact (`actions/upload-artifact`).
-
 name: Release Build Check
 
+# Manual verification on main. Signing, artifact retention and read-only permissions are enforced below.
 on:
-  schedule:
-    - cron: "0 0 * * 1"
   workflow_dispatch:
 
 permissions: {}
